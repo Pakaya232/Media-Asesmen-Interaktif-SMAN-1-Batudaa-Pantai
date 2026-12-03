@@ -65,12 +65,18 @@ export function useRealtimeWebSocket(
     let reconnectTimer: number | null = null;
     let pingTimer: number | null = null;
     let disposed = false;
+    let consecutiveFailures = 0;
 
     const connect = () => {
       if (disposed) return;
+      let opened = false;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
-      ws = new WebSocket(wsUrl);
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        return;
+      }
 
       ws.onmessage = (ev) => {
         try {
@@ -82,6 +88,8 @@ export function useRealtimeWebSocket(
       };
 
       ws.onopen = () => {
+        opened = true;
+        consecutiveFailures = 0;
         pingTimer = window.setInterval(() => {
           if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'ping' }));
@@ -91,9 +99,13 @@ export function useRealtimeWebSocket(
 
       ws.onclose = () => {
         if (pingTimer) window.clearInterval(pingTimer);
-        if (!disposed) {
-          reconnectTimer = window.setTimeout(connect, 2500);
+        if (disposed) return;
+        if (!opened) {
+          consecutiveFailures += 1;
+          // Stop infinite reconnects on serverless platforms (e.g. Vercel) without WS upgrades
+          if (consecutiveFailures >= 2) return;
         }
+        reconnectTimer = window.setTimeout(connect, 2500);
       };
     };
 

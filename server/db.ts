@@ -1,7 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type {
   AttemptStatus,
   CheatLogEntry,
@@ -21,10 +23,24 @@ import type {
 } from '../src/types.ts';
 import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS } from '../src/types.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const DATA_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'sman1-tka-data')
+  : path.resolve(process.cwd(), 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const DB_PATH = path.join(DATA_DIR, 'asesmen.db');
 const SNAPSHOT_PATH = path.resolve(process.cwd(), 'server', 'seedSnapshot.json');
+const SNAPSHOT_CANDIDATES = [
+  SNAPSHOT_PATH,
+  path.resolve(__dirname, 'seedSnapshot.json'),
+  path.resolve(__dirname, '..', 'server', 'seedSnapshot.json'),
+  path.resolve(process.cwd(), 'seedSnapshot.json'),
+];
 
 export const db = new DatabaseSync(DB_PATH);
 
@@ -1587,9 +1603,10 @@ export function mergeSnapshotIntoDb(
 }
 
 function hydrateFromSeedSnapshotIfPresent(): boolean {
-  if (!fs.existsSync(SNAPSHOT_PATH)) return false;
+  const resolvedSnapshotPath = SNAPSHOT_CANDIDATES.find((candidate) => fs.existsSync(candidate));
+  if (!resolvedSnapshotPath) return false;
   try {
-    const raw = fs.readFileSync(SNAPSHOT_PATH, 'utf8');
+    const raw = fs.readFileSync(resolvedSnapshotPath, 'utf8');
     const parsed = JSON.parse(raw) as PortableDatabaseSnapshot;
     if (!parsed || typeof parsed !== 'object') return false;
     mergeSnapshotIntoDb(parsed, {
@@ -1621,7 +1638,7 @@ export function syncDevSnapshotIfApplicable(options?: {
   }
 
   // Persist snapshot into server/seedSnapshot.json in Development mode so Deploy/Update includes all inputted data
-  if (process.env.NODE_ENV !== 'production') {
+  if (!IS_SERVERLESS && process.env.NODE_ENV !== 'production') {
     try {
       const snap = buildPortableSnapshot();
       const tmpPath = `${SNAPSHOT_PATH}.tmp`;

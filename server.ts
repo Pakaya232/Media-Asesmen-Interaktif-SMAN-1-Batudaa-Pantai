@@ -53,9 +53,26 @@ function checkAndBroadcastTokenRotation() {
   }
 }
 
+const isServerless = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+);
+const SESSION_SIGNING_SECRET =
+  (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '30mb' }));
+
+if (isServerless) {
+  app.use('/api', (_req, _res, next) => {
+    try {
+      rotateExpiredTokensIfNeeded();
+    } catch {
+      // ignore transient errors
+    }
+    next();
+  });
+}
 
 interface AuthenticatedRequest extends Request {
   user?: UserAccount;
@@ -100,17 +117,70 @@ function broadcastSyncToAll(area: string) {
   }
 }
 
+function signSessionToken(userId: string, expiresAtMs: number): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      uid: userId,
+      exp: expiresAtMs,
+      jti: crypto.randomBytes(12).toString('hex'),
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `v1.${payload}.${sig}`;
+}
+
+function verifySignedSessionToken(token: string): { uid: string; exp: number } | null {
+  if (!token.startsWith('v1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  if (!payload || !sig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      uid?: string;
+      exp?: number;
+    };
+    if (!parsed.uid || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) {
+      return null;
+    }
+    return { uid: String(parsed.uid), exp: parsed.exp };
+  } catch {
+    return null;
+  }
+}
+
 function getUserByBearerToken(token: string | undefined): UserAccount | null {
   if (!token) return null;
   const session = db
     .prepare('SELECT user_id, expires_at FROM sessions WHERE token = ?')
     .get(token) as { user_id: string; expires_at: string } | undefined;
-  if (!session) return null;
-  if (new Date(session.expires_at).getTime() < Date.now()) {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
-    return null;
+
+  let userId: string | null = null;
+  if (session) {
+    if (new Date(session.expires_at).getTime() < Date.now()) {
+      db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+      return null;
+    }
+    userId = session.user_id;
+  } else {
+    const verified = verifySignedSessionToken(token);
+    if (!verified) return null;
+    userId = verified.uid;
   }
-  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id) as
+
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as
     | Record<string, unknown>
     | undefined;
   if (!userRow) return null;
@@ -242,9 +312,10 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     }
   }
 
-  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAtMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  const token = signSessionToken(user.id, expiresAtMs);
   const createdAt = nowIso();
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(expiresAtMs).toISOString();
   db.prepare('INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
     token,
     user.id,
@@ -2275,46 +2346,47 @@ app.post(
   }
 );
 
-// ---------- HTTP + WEBSOCKET + VITE SERVER ----------
-
-const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
-
-wss.on('connection', (ws, req) => {
-  const url = new URL(req.url || '/ws', 'http://localhost');
-  const cookies = parseCookies(req.headers.cookie);
-  const qToken = url.searchParams.get('token') || '';
-  const token = (qToken && qToken !== 'cookie-session' ? qToken : '') || cookies['tka_session'] || '';
-  const user = getUserByBearerToken(token);
-  if (!user) {
-    ws.close(4001, 'Unauthorized');
-    return;
-  }
-
-  const meta: WsClientMeta = { ws, user };
-  wsClients.add(meta);
-  refreshOnlineStudents();
-  broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
-
-  ws.on('message', (raw) => {
-    try {
-      const data = JSON.parse(String(raw));
-      if (data.type === 'ping') {
-        ws.send(JSON.stringify({ type: 'pong', timestamp: nowIso() }));
-      }
-    } catch {
-      // Ignore malformed frames
-    }
-  });
-
-  ws.on('close', () => {
-    wsClients.delete(meta);
-    refreshOnlineStudents();
-    broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
-  });
-});
+// ---------- HTTP + WEBSOCKET + VITE SERVER (LOCAL / DEDICATED NODE HOSTING) ----------
 
 async function startServer() {
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  wss.on('connection', (ws, req) => {
+    const url = new URL(req.url || '/ws', 'http://localhost');
+    const cookies = parseCookies(req.headers.cookie);
+    const qToken = url.searchParams.get('token') || '';
+    const token =
+      (qToken && qToken !== 'cookie-session' ? qToken : '') || cookies['tka_session'] || '';
+    const user = getUserByBearerToken(token);
+    if (!user) {
+      ws.close(4001, 'Unauthorized');
+      return;
+    }
+
+    const meta: WsClientMeta = { ws, user };
+    wsClients.add(meta);
+    refreshOnlineStudents();
+    broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+
+    ws.on('message', (raw) => {
+      try {
+        const data = JSON.parse(String(raw));
+        if (data.type === 'ping') {
+          ws.send(JSON.stringify({ type: 'pong', timestamp: nowIso() }));
+        }
+      } catch {
+        // Ignore malformed frames
+      }
+    });
+
+    ws.on('close', () => {
+      wsClients.delete(meta);
+      refreshOnlineStudents();
+      broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+    });
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
@@ -2352,4 +2424,12 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!isServerless) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+
+export { app };
+export default app;
