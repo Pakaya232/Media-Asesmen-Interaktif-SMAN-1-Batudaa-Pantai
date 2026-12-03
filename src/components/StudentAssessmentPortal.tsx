@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Award,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -9,9 +10,12 @@ import {
   FileText,
   Flag,
   KeyRound,
+  LayoutGrid,
+  Lock,
   LogOut,
   RotateCcw,
   ShieldAlert,
+  X,
 } from 'lucide-react';
 import type {
   BSStatement,
@@ -41,6 +45,12 @@ interface StudentQuestionView {
   durationSeconds: number;
 }
 
+interface CompletedSubjectGroup {
+  subject: string;
+  className: string;
+  attempts: ExamAttempt[];
+}
+
 interface StudentAssessmentPortalProps {
   token: string;
   currentUser: UserAccount;
@@ -62,59 +72,171 @@ export function StudentAssessmentPortal({
   const [phase, setPhase] = useState<'loading' | 'entry' | 'exam' | 'result'>('loading');
 
   // Entry Form State
+  const defaultUserClass = currentUser.classes[0] || DEFAULT_CLASSES[3] || 'XI-IPS-1';
   const [studentName, setStudentName] = useState(currentUser.fullName);
-  const [className, setClassName] = useState(currentUser.classes[0] || DEFAULT_CLASSES[3] || 'XI-IPS-1');
+  const [className, setClassName] = useState(defaultUserClass);
   const [absentNumber, setAbsentNumber] = useState('');
   const [tokenCode, setTokenCode] = useState('');
   const [entryError, setEntryError] = useState('');
   const [submittingEntry, setSubmittingEntry] = useState(false);
 
-  // Active Exam State
+  const [serverClasses, setServerClasses] = useState<string[]>(DEFAULT_CLASSES);
+  const [remedialEntryNotice, setRemedialEntryNotice] = useState<{
+    subject: string;
+    className: string;
+    attemptLabel: string;
+    score: number;
+    nextRemedialNum: number;
+  } | null>(null);
+
+  // Active Exam & Result State
   const [attempt, setAttempt] = useState<ExamAttempt | null>(null);
   const [allAttempts, setAllAttempts] = useState<ExamAttempt[]>([]);
+  const [completedGroups, setCompletedGroups] = useState<CompletedSubjectGroup[]>([]);
   const [questions, setQuestions] = useState<StudentQuestionView[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, StudentAnswerRecord>>({});
-  const [questionTimers, setQuestionTimers] = useState<Record<string, number>>({});
+
+  // Per-Test Timer (configured by Admin & Guru on Token Mapel)
+  const [testDurationSec, setTestDurationSec] = useState<number>(3600);
+  const [remainingTestSec, setRemainingTestSec] = useState<number>(3600);
+
   const [cheatCount, setCheatCount] = useState(0);
-  const [warningModal, setWarningModal] = useState<{ count: number; message: string } | null>(null);
+  const [warningModal, setWarningModal] = useState<{
+    count: number;
+    title: string;
+    message: string;
+  } | null>(null);
   const [cheatBanner, setCheatBanner] = useState('');
+  const [navigationNotice, setNavigationNotice] = useState('');
+  const [questionNavOpen, setQuestionNavOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [windowBlurred, setWindowBlurred] = useState(false);
   const [submittingExam, setSubmittingExam] = useState(false);
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [hasUnsyncedDraft, setHasUnsyncedDraft] = useState(false);
 
   const deviceType = useMemo(() => detectDeviceType(), []);
   const lastCheatTimestampRef = useRef(0);
   const attemptRef = useRef<ExamAttempt | null>(null);
   const answersRef = useRef(answers);
-  const timersRef = useRef(questionTimers);
+  const remainingSecRef = useRef(remainingTestSec);
   const indexRef = useRef(currentIndex);
+  const autoTimeoutTriggeredRef = useRef(false);
 
   attemptRef.current = attempt;
   answersRef.current = answers;
-  timersRef.current = questionTimers;
+  remainingSecRef.current = remainingTestSec;
   indexRef.current = currentIndex;
 
   // Keep WebSocket connected for real-time online presence
   useRealtimeWebSocket(token, () => {});
+
+  const saveDraftLocally = useCallback(
+    (
+      attemptId: string,
+      draftAnswers: Record<string, StudentAnswerRecord>,
+      draftRemainingSeconds: number,
+      draftIndex: number
+    ) => {
+      try {
+        localStorage.setItem(
+          `tka_draft_${attemptId}`,
+          JSON.stringify({
+            answers: draftAnswers,
+            remainingSeconds: draftRemainingSeconds,
+            currentQuestionIndex: draftIndex,
+            savedAt: Date.now(),
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    []
+  );
+
+  const clearDraftLocally = useCallback((attemptId: string) => {
+    try {
+      localStorage.removeItem(`tka_draft_${attemptId}`);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const hydrateExamState = useCallback(
     (res: {
       mode: string;
       attempt?: ExamAttempt;
       allAttempts?: ExamAttempt[];
+      completedGroups?: CompletedSubjectGroup[];
       questions?: StudentQuestionView[];
     }) => {
+      // Always clear stale blur/modals whenever transitioning into exam or result state
+      setWindowBlurred(false);
+      setWarningModal(null);
+      setNavigationNotice('');
+      setQuestionNavOpen(false);
+      autoTimeoutTriggeredRef.current = false;
+
+      if (Array.isArray(res.completedGroups)) {
+        setCompletedGroups(res.completedGroups);
+      }
+
       if (!res.attempt || !res.questions) {
         setPhase('entry');
         return;
       }
+
+      let mergedAnswers = res.attempt.answers || {};
+      const serverDuration = Math.max(60, res.attempt.testDurationSeconds || 3600);
+      let mergedRemaining = Math.max(0, res.attempt.remainingSeconds ?? serverDuration);
+      let mergedIndex = Math.max(
+        0,
+        Math.min(res.questions.length - 1, res.attempt.currentQuestionIndex || 0)
+      );
+
+      if (res.attempt.status === 'in_progress') {
+        try {
+          const rawDraft = localStorage.getItem(`tka_draft_${res.attempt.id}`);
+          if (rawDraft) {
+            const parsed = JSON.parse(rawDraft) as {
+              answers?: Record<string, StudentAnswerRecord>;
+              remainingSeconds?: number;
+              currentQuestionIndex?: number;
+            };
+            if (parsed.answers) {
+              mergedAnswers = { ...mergedAnswers, ...parsed.answers };
+            }
+            if (typeof parsed.remainingSeconds === 'number' && !Number.isNaN(parsed.remainingSeconds)) {
+              // Preserve the smaller remaining time so timer never resets backward
+              mergedRemaining = Math.max(0, Math.min(mergedRemaining, Math.floor(parsed.remainingSeconds)));
+            }
+            if (typeof parsed.currentQuestionIndex === 'number') {
+              mergedIndex = Math.max(
+                0,
+                Math.min(res.questions.length - 1, parsed.currentQuestionIndex)
+              );
+            }
+          }
+        } catch {
+          // ignore malformed local draft
+        }
+      } else {
+        clearDraftLocally(res.attempt.id);
+      }
+
       setAttempt(res.attempt);
       setAllAttempts(res.allAttempts || [res.attempt]);
       setQuestions(res.questions);
-      setAnswers(res.attempt.answers || {});
-      setQuestionTimers(res.attempt.questionTimers || {});
-      setCurrentIndex(res.attempt.currentQuestionIndex || 0);
+      setAnswers(mergedAnswers);
+      setTestDurationSec(serverDuration);
+      setRemainingTestSec(mergedRemaining);
+      remainingSecRef.current = mergedRemaining;
+      setCurrentIndex(mergedIndex);
       setCheatCount(res.attempt.cheatCount || 0);
 
       if (res.attempt.status === 'in_progress') {
@@ -123,44 +245,72 @@ export function StudentAssessmentPortal({
         setPhase('result');
       }
     },
-    []
+    [clearDraftLocally]
   );
 
   // Check if student already has an active or completed attempt on mount/refresh
+  const classListKey = currentUser.classes.join(',');
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const res = await apiFetch<{
-          mode: string;
-          attempt?: ExamAttempt;
-          allAttempts?: ExamAttempt[];
-          questions?: StudentQuestionView[];
-        }>('/api/exam/active', token);
+        const [res, clsRes] = await Promise.all([
+          apiFetch<{
+            mode: string;
+            attempt?: ExamAttempt;
+            allAttempts?: ExamAttempt[];
+            completedGroups?: CompletedSubjectGroup[];
+            questions?: StudentQuestionView[];
+            availableClasses?: string[];
+          }>('/api/exam/active', token),
+          apiFetch<{ classes: string[] }>('/api/classes', token).catch(() => ({
+            classes: DEFAULT_CLASSES,
+          })),
+        ]);
         if (!active) return;
+        const dynamicClasses =
+          clsRes.classes && clsRes.classes.length > 0
+            ? clsRes.classes
+            : res.availableClasses && res.availableClasses.length > 0
+              ? res.availableClasses
+              : DEFAULT_CLASSES;
+        setServerClasses(dynamicClasses);
+
+        if (Array.isArray(res.completedGroups)) {
+          setCompletedGroups(res.completedGroups);
+        }
+
         if (res.mode === 'none') {
+          setRemedialEntryNotice(null);
+          setWindowBlurred(false);
           setPhase('entry');
         } else {
+          setRemedialEntryNotice(null);
           hydrateExamState(res);
         }
       } catch {
-        if (active) setPhase('entry');
+        if (active) {
+          setWindowBlurred(false);
+          setPhase('entry');
+        }
       }
     })();
     return () => {
       active = false;
     };
-  }, [token, hydrateExamState]);
+  }, [token, currentUser.id, classListKey, hydrateExamState]);
 
   const handleEnterExam = async (e: React.FormEvent) => {
     e.preventDefault();
     setEntryError('');
     setSubmittingEntry(true);
+    setWindowBlurred(false);
     try {
       const res = await apiFetch<{
         mode: string;
         attempt: ExamAttempt;
         allAttempts: ExamAttempt[];
+        completedGroups?: CompletedSubjectGroup[];
         questions: StudentQuestionView[];
       }>('/api/exam/enter', token, {
         method: 'POST',
@@ -172,6 +322,10 @@ export function StudentAssessmentPortal({
           deviceType,
         }),
       });
+      setRemedialEntryNotice(null);
+      setNavigationNotice('');
+      setQuestionNavOpen(false);
+      setWindowBlurred(false);
       hydrateExamState(res);
     } catch (err) {
       setEntryError(err instanceof Error ? err.message : 'Gagal memulai asesmen.');
@@ -181,75 +335,136 @@ export function StudentAssessmentPortal({
   };
 
   const syncProgressToServer = useCallback(
-    async (overrideAnswers?: Record<string, StudentAnswerRecord>, overrideIndex?: number) => {
+    async (
+      overrideAnswers?: Record<string, StudentAnswerRecord>,
+      overrideIndex?: number,
+      useKeepalive = false
+    ) => {
       const att = attemptRef.current;
       if (!att || att.status !== 'in_progress') return;
+      const payloadAnswers = overrideAnswers ?? answersRef.current;
+      const payloadIndex = overrideIndex ?? indexRef.current;
+      const payloadRemaining = Math.max(0, remainingSecRef.current);
+
+      saveDraftLocally(att.id, payloadAnswers, payloadRemaining, payloadIndex);
+
       try {
         await apiFetch('/api/exam/save-progress', token, {
           method: 'POST',
+          keepalive: useKeepalive,
           body: JSON.stringify({
             attemptId: att.id,
-            currentQuestionIndex: overrideIndex ?? indexRef.current,
-            questionTimers: timersRef.current,
-            answers: overrideAnswers ?? answersRef.current,
+            currentQuestionIndex: payloadIndex,
+            remainingSeconds: payloadRemaining,
+            answers: payloadAnswers,
             deviceType,
           }),
         });
+        setHasUnsyncedDraft(false);
       } catch {
-        // Silent retry on next tick
+        setHasUnsyncedDraft(true);
       }
     },
-    [token, deviceType]
+    [token, deviceType, saveDraftLocally]
   );
 
+  // Sync queued answers automatically whenever internet reconnects or page unloads
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      syncProgressToServer();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    const handlePageHide = () => {
+      syncProgressToServer(undefined, undefined, true);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [syncProgressToServer]);
+
   const handleFinishExam = useCallback(
-    async (reason = 'Tidak dikerjakan') => {
+    async (reason = 'Tidak dikerjakan', autoTimeout = false) => {
       const att = attemptRef.current;
       if (!att || submittingExam) return;
       setSubmittingExam(true);
       setConfirmFinishOpen(false);
+      setWindowBlurred(false);
       try {
         const res = await apiFetch<{
           mode: string;
           attempt: ExamAttempt;
           allAttempts: ExamAttempt[];
+          completedGroups?: CompletedSubjectGroup[];
           questions: StudentQuestionView[];
         }>('/api/exam/submit', token, {
           method: 'POST',
           body: JSON.stringify({
             attemptId: att.id,
             answers: answersRef.current,
+            remainingSeconds: Math.max(0, remainingSecRef.current),
             reason,
+            autoTimeout,
           }),
         });
+        clearDraftLocally(att.id);
         hydrateExamState(res);
+      } catch (err) {
+        autoTimeoutTriggeredRef.current = false;
+        const msg = err instanceof Error ? err.message : 'Gagal mengumpulkan jawaban.';
+        setNavigationNotice(msg);
       } finally {
         setSubmittingExam(false);
       }
     },
-    [token, submittingExam, hydrateExamState]
+    [token, submittingExam, hydrateExamState, clearDraftLocally]
   );
 
   const reportCheatEvent = useCallback(
     async (
-      eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'SCREENSHOT_ATTEMPT' | 'COPY_PASTE_ATTEMPT' | 'CONTEXT_MENU' | 'DEVTOOLS_ATTEMPT',
+      eventType:
+        | 'TAB_SWITCH'
+        | 'WINDOW_BLUR'
+        | 'SCREENSHOT_ATTEMPT'
+        | 'COPY_PASTE_ATTEMPT'
+        | 'CONTEXT_MENU'
+        | 'DEVTOOLS_ATTEMPT',
       detail: string
     ) => {
       const att = attemptRef.current;
       if (!att || att.status !== 'in_progress') return;
 
-      const isExitStrike = eventType === 'TAB_SWITCH' || eventType === 'WINDOW_BLUR';
-      if (isExitStrike) {
+      const isStrikeEvent =
+        eventType === 'TAB_SWITCH' ||
+        eventType === 'WINDOW_BLUR' ||
+        eventType === 'SCREENSHOT_ATTEMPT' ||
+        eventType === 'COPY_PASTE_ATTEMPT' ||
+        eventType === 'DEVTOOLS_ATTEMPT';
+
+      if (isStrikeEvent) {
         const now = Date.now();
-        if (now - lastCheatTimestampRef.current < 900) return;
+        if (now - lastCheatTimestampRef.current < 1000) return;
         lastCheatTimestampRef.current = now;
       }
+
+      const currentQ = questions[indexRef.current];
 
       try {
         const res = await apiFetch<{
           cheatCount: number;
           terminated: boolean;
+          penaltyType?: 'none' | 'deduct_60' | 'cap_45' | 'terminated';
+          remainingSeconds?: number;
           attempt: ExamAttempt;
+          allAttempts?: ExamAttempt[];
+          completedGroups?: CompletedSubjectGroup[];
         }>('/api/exam/cheat', token, {
           method: 'POST',
           body: JSON.stringify({
@@ -257,24 +472,51 @@ export function StudentAssessmentPortal({
             eventType,
             detail,
             questionNumber: indexRef.current + 1,
+            currentQuestionId: currentQ?.id || '',
+            remainingSeconds: Math.max(0, remainingSecRef.current),
             deviceType,
           }),
         });
 
         setCheatCount(res.cheatCount);
+        if (typeof res.remainingSeconds === 'number') {
+          const safeRem = Math.max(0, res.remainingSeconds);
+          remainingSecRef.current = safeRem;
+          setRemainingTestSec(safeRem);
+          saveDraftLocally(att.id, answersRef.current, safeRem, indexRef.current);
+        }
+
+        if (Array.isArray(res.completedGroups)) {
+          setCompletedGroups(res.completedGroups);
+        }
+
         if (res.terminated) {
+          setWindowBlurred(false);
           setWarningModal(null);
-          const activeRes = await apiFetch<{
-            mode: string;
-            attempt?: ExamAttempt;
-            allAttempts?: ExamAttempt[];
-            questions?: StudentQuestionView[];
-          }>('/api/exam/active', token);
-          hydrateExamState(activeRes);
-        } else if (isExitStrike) {
+          clearDraftLocally(att.id);
+          setAttempt(res.attempt);
+          if (Array.isArray(res.allAttempts)) {
+            setAllAttempts(res.allAttempts);
+          } else {
+            setAllAttempts((prev) => {
+              const others = prev.filter((a) => a.id !== res.attempt.id);
+              return [res.attempt, ...others];
+            });
+          }
+          setPhase('result');
+        } else if (isStrikeEvent && res.penaltyType === 'deduct_60') {
           setWarningModal({
             count: res.cheatCount,
-            message: `Peringatan (${res.cheatCount}/3): Anda terdeteksi keluar dari halaman asesmen. Jika mencapai 3 kali keluar tab/aplikasi, tes otomatis diselesaikan!`,
+            title: `Peringatan Pelanggaran (${res.cheatCount}/3) — Waktu Tes Terpotong 1 Menit`,
+            message:
+              'Anda terdeteksi keluar dari tab atau melakukan kecurangan. Sisa waktu tes otomatis dipotong 1 menit (60 detik). Pelanggaran ke-2 akan memangkas waktu sisa menjadi 45 detik, dan ke-3 otomatis menyelesaikan tes.',
+          });
+        } else if (isStrikeEvent && res.penaltyType === 'cap_45') {
+          setWarningModal({
+            count: res.cheatCount,
+            title: `Peringatan Keras (${res.cheatCount}/3) — Sisa Waktu Tes 45 Detik`,
+            message:
+              'Pelanggaran ke-2 terdeteksi! Sisa waktu tes Anda sekarang tinggal 45 detik. Satu pelanggaran lagi akan otomatis menyelesaikan tes dan menyimpan nilai saat ini.',
           });
         } else {
           setCheatBanner(detail);
@@ -284,56 +526,26 @@ export function StudentAssessmentPortal({
         // ignore network hiccup
       }
     },
-    [token, deviceType, hydrateExamState]
+    [token, deviceType, questions, saveDraftLocally, clearDraftLocally]
   );
 
-  // Per-question Countdown Timer + Auto-Save Heartbeat (every 3s)
+  // Per-Test Countdown Timer + Auto-Save Heartbeat (every 3s) — clean side effects without nested state updates
   useEffect(() => {
     if (phase !== 'exam' || questions.length === 0) return;
 
     let tickCount = 0;
     const interval = window.setInterval(() => {
-      const currentQ = questions[indexRef.current];
-      if (!currentQ) return;
+      setNowMs(Date.now());
 
-      setQuestionTimers((prev) => {
-        const curRem = prev[currentQ.id] ?? currentQ.durationSeconds;
-        if (curRem <= 1) {
-          const updated = { ...prev, [currentQ.id]: 0 };
-          // Mark unanswered if timed out
-          setAnswers((prevAns) => {
-            const existing = prevAns[currentQ.id];
-            const hasAns =
-              existing &&
-              ((existing.selectedKeys && existing.selectedKeys.length > 0) ||
-                (existing.bsAnswers && Object.keys(existing.bsAnswers).length > 0) ||
-                (existing.matchingAnswers && Object.keys(existing.matchingAnswers).length > 0) ||
-                (existing.textAnswer && existing.textAnswer.trim().length > 0));
-            if (hasAns) return prevAns;
-            return {
-              ...prevAns,
-              [currentQ.id]: {
-                ...(existing || { questionId: currentQ.id, autoScoreRatio: 0, updatedAt: new Date().toISOString() }),
-                timedOut: true,
-                unansweredReason: 'Tidak dikerjakan (Habis Waktu)',
-                updatedAt: new Date().toISOString(),
-              },
-            };
-          });
+      const nextRem = Math.max(0, remainingSecRef.current - 1);
+      remainingSecRef.current = nextRem;
+      setRemainingTestSec(nextRem);
 
-          // Find next question that still has time remaining
-          const nextIdx = questions.findIndex(
-            (q, idx) => idx !== indexRef.current && (updated[q.id] ?? q.durationSeconds) > 0
-          );
-          if (nextIdx >= 0) {
-            setCurrentIndex(nextIdx);
-          } else {
-            handleFinishExam('Tidak dikerjakan (Habis Waktu)');
-          }
-          return updated;
-        }
-        return { ...prev, [currentQ.id]: curRem - 1 };
-      });
+      if (nextRem <= 0 && !autoTimeoutTriggeredRef.current) {
+        autoTimeoutTriggeredRef.current = true;
+        handleFinishExam('Tidak dikerjakan (Habis Waktu)', true);
+        return;
+      }
 
       tickCount++;
       if (tickCount % 3 === 0) {
@@ -342,18 +554,26 @@ export function StudentAssessmentPortal({
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [phase, questions, handleFinishExam, syncProgressToServer]);
+  }, [phase, questions.length, handleFinishExam, syncProgressToServer]);
 
   // Strict Anti-Cheat Listeners (Tab Switch, Window Blur, Copy/Paste, PrintScreen, Context Menu)
   useEffect(() => {
-    if (phase !== 'exam') return;
+    if (phase !== 'exam') {
+      setWindowBlurred(false);
+      return;
+    }
+
+    // Ensure exam starts cleanly focused whenever entering exam phase
+    setWindowBlurred(false);
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         setWindowBlurred(true);
+        syncProgressToServer(undefined, undefined, true);
         reportCheatEvent('TAB_SWITCH', 'Siswa berpindah tab atau meminimalkan browser');
       } else {
         setWindowBlurred(false);
+        syncProgressToServer();
       }
     };
 
@@ -410,6 +630,7 @@ export function StudentAssessmentPortal({
     document.addEventListener('contextmenu', onContextMenu, true);
 
     return () => {
+      setWindowBlurred(false);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
@@ -419,31 +640,89 @@ export function StudentAssessmentPortal({
       document.removeEventListener('paste', onCopyOrPaste, true);
       document.removeEventListener('contextmenu', onContextMenu, true);
     };
-  }, [phase, reportCheatEvent]);
+  }, [phase, reportCheatEvent, syncProgressToServer]);
 
   const currentQuestion = questions[currentIndex] || null;
   const currentAnswer = currentQuestion ? answers[currentQuestion.id] : undefined;
-  const currentTimerSec = currentQuestion
-    ? questionTimers[currentQuestion.id] ?? currentQuestion.durationSeconds
-    : 0;
-  const totalRemainingSec = Object.values(questionTimers).reduce((a, b) => a + Math.max(0, b), 0);
 
-  const answeredCount = useMemo(() => {
-    return questions.filter((q) => {
-      const a = answers[q.id];
+  const isQuestionAnswered = useCallback(
+    (qId: string, ansMap: Record<string, StudentAnswerRecord> = answers): boolean => {
+      const a = ansMap[qId];
       return Boolean(
         a &&
           ((a.selectedKeys && a.selectedKeys.length > 0) ||
             (a.bsAnswers && Object.keys(a.bsAnswers).length > 0) ||
-            (a.matchingAnswers && Object.keys(a.matchingAnswers).length > 0) ||
+            (a.matchingAnswers && Object.values(a.matchingAnswers).some((v) => Boolean(v))) ||
             (a.textAnswer && a.textAnswer.trim().length > 0))
       );
-    }).length;
-  }, [questions, answers]);
+    },
+    [answers]
+  );
+
+  const answeredCount = useMemo(() => {
+    return questions.filter((q) => isQuestionAnswered(q.id, answers)).length;
+  }, [questions, answers, isQuestionAnswered]);
+
+  // Wait timer based on Admin/Guru configured test duration (if >= 30m -> 10m wait, else 1/3 duration)
+  const minWaitSeconds = useMemo(() => {
+    return testDurationSec >= 1800 ? 600 : Math.floor(testDurationSec / 3);
+  }, [testDurationSec]);
+
+  const elapsedSeconds = attempt
+    ? Math.max(0, Math.floor((nowMs - new Date(attempt.startedAt).getTime()) / 1000))
+    : 0;
+  const remainingWaitSeconds = Math.max(0, minWaitSeconds - elapsedSeconds);
+
+  const firstUnansweredIndex = useMemo(() => {
+    return questions.findIndex((q) => !isQuestionAnswered(q.id, answers));
+  }, [questions, answers, isQuestionAnswered]);
+
+  const allQuestionsAnswered = firstUnansweredIndex === -1 && questions.length > 0;
+  const isFinishLockedByWaitTimer =
+    allQuestionsAnswered && remainingWaitSeconds > 0 && remainingTestSec > 0;
+
+  const navigateToQuestion = useCallback(
+    (targetIdx: number) => {
+      const clamped = Math.max(0, Math.min(questions.length - 1, targetIdx));
+      setCurrentIndex(clamped);
+      indexRef.current = clamped;
+      syncProgressToServer(undefined, clamped);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [questions.length, syncProgressToServer]
+  );
+
+  const attemptFinishFlow = useCallback(() => {
+    if (firstUnansweredIndex >= 0) {
+      setQuestionNavOpen(false);
+      navigateToQuestion(firstUnansweredIndex);
+      setNavigationNotice(
+        `Soal No. ${firstUnansweredIndex + 1} belum dijawab! Anda diarahkan ke soal tersebut terlebih dahulu sebelum dapat menyelesaikan tes.`
+      );
+      return;
+    }
+
+    if (isFinishLockedByWaitTimer) {
+      setNavigationNotice(
+        `Seluruh soal telah dijawab. Durasi tes ${Math.round(testDurationSec / 60)} menit — tombol Selesaikan Tes aktif setelah ${formatSeconds(minWaitSeconds)} pengerjaan (tunggu ${formatSeconds(remainingWaitSeconds)} lagi).`
+      );
+      return;
+    }
+
+    setNavigationNotice('');
+    setConfirmFinishOpen(true);
+  }, [
+    firstUnansweredIndex,
+    navigateToQuestion,
+    isFinishLockedByWaitTimer,
+    remainingWaitSeconds,
+    testDurationSec,
+    minWaitSeconds,
+  ]);
 
   const updateAnswerForCurrent = (patch: Partial<StudentAnswerRecord>) => {
     if (!currentQuestion) return;
-    if ((questionTimers[currentQuestion.id] ?? currentQuestion.durationSeconds) <= 0) return;
+    if (remainingTestSec <= 0) return;
 
     const nextAnswers: Record<string, StudentAnswerRecord> = {
       ...answers,
@@ -459,29 +738,35 @@ export function StudentAssessmentPortal({
         updatedAt: new Date().toISOString(),
       },
     };
+    answersRef.current = nextAnswers;
     setAnswers(nextAnswers);
     syncProgressToServer(nextAnswers, currentIndex);
   };
 
-  const handleStartRemedial = async () => {
-    if (!attempt) return;
+  const handleStartRemedial = async (targetSubject?: string, targetClass?: string) => {
+    const subj = targetSubject || attempt?.subject;
+    const cls = targetClass || attempt?.className;
+    if (!subj || !cls) return;
+    setWindowBlurred(false);
+    setEntryError('');
     try {
       const res = await apiFetch<{
         mode: string;
         attempt: ExamAttempt;
         allAttempts: ExamAttempt[];
+        completedGroups?: CompletedSubjectGroup[];
         questions: StudentQuestionView[];
       }>('/api/exam/remedial', token, {
         method: 'POST',
         body: JSON.stringify({
-          subject: attempt.subject,
-          className: attempt.className,
+          subject: subj,
+          className: cls,
           deviceType,
         }),
       });
       hydrateExamState(res);
     } catch (err) {
-      setEntryError(err instanceof Error ? err.message : 'Gagal memulai remedial.');
+      setNavigationNotice(err instanceof Error ? err.message : 'Gagal memulai remedial.');
     }
   };
 
@@ -495,7 +780,10 @@ export function StudentAssessmentPortal({
 
   // ---------- PHASE 1: PENGISIAN DATA & TOKEN ----------
   if (phase === 'entry') {
-    const classOptions = Array.from(new Set([...(currentUser.classes || []), ...DEFAULT_CLASSES]));
+    const classOptions =
+      currentUser.classes && currentUser.classes.length > 0
+        ? currentUser.classes
+        : serverClasses;
 
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
@@ -504,8 +792,28 @@ export function StudentAssessmentPortal({
             <span className="font-display text-lg font-bold text-slate-900">
               SMAN 1 Batudaa Pantai
             </span>
-            <div className="flex items-center gap-4 text-xs text-slate-600">
-              <span>Akun: <strong className="font-mono text-slate-900">{currentUser.username}</strong></span>
+            <div className="flex items-center gap-3 text-xs text-slate-600">
+              <span>
+                Akun: <strong className="font-mono text-slate-900">{currentUser.username}</strong>
+              </span>
+              {completedGroups.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstGrp = completedGroups[0];
+                    if (firstGrp && firstGrp.attempts.length > 0) {
+                      const latestAtt = firstGrp.attempts[firstGrp.attempts.length - 1];
+                      setAttempt(latestAtt);
+                      setAllAttempts(firstGrp.attempts);
+                    }
+                    setWindowBlurred(false);
+                    setPhase('result');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer"
+                >
+                  <FileText className="h-3.5 w-3.5" /> Lihat Nilai &amp; PDF ({completedGroups.length})
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onLogout}
@@ -522,12 +830,27 @@ export function StudentAssessmentPortal({
             <div>
               <p className="text-xs font-semibold text-sky-700">Portal Peserta Didik · TKA</p>
               <h1 className="font-display text-2xl font-bold text-slate-900 mt-1">
-                Pengisian Data &amp; Token Mata Pelajaran
+                {remedialEntryNotice
+                  ? `Masuk Kembali dengan Token — Status Remedial ${remedialEntryNotice.nextRemedialNum}`
+                  : 'Pengisian Data & Token Mata Pelajaran'}
               </h1>
               <p className="text-sm text-slate-500 mt-1">
-                Pastikan kelas sesuai dengan token yang diberikan oleh Guru mata pelajaran.
+                Masukkan token terbaru yang diberikan Guru (token diperbarui otomatis setiap 10 menit).
               </p>
             </div>
+
+            {remedialEntryNotice && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
+                <p className="font-bold">
+                  Rekap {remedialEntryNotice.attemptLabel} ({remedialEntryNotice.subject} · Skor:{' '}
+                  {remedialEntryNotice.score.toFixed(1)}) Sudah Tersimpan
+                </p>
+                <p>
+                  Masukkan Token Mata Pelajaran terbaru di bawah untuk langsung mengerjakan seluruh soal dengan status{' '}
+                  <strong>Remedial {remedialEntryNotice.nextRemedialNum}</strong>.
+                </p>
+              </div>
+            )}
 
             {entryError && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
@@ -586,7 +909,7 @@ export function StudentAssessmentPortal({
                     required
                     value={tokenCode}
                     onChange={(e) => setTokenCode(e.target.value.toUpperCase())}
-                    placeholder="Masukkan 6 digit token (cth: EKO101)"
+                    placeholder="Masukkan 6 digit token (berlaku 10 menit)"
                     className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2.5 text-sm font-mono uppercase tracking-widest"
                   />
                 </div>
@@ -595,8 +918,8 @@ export function StudentAssessmentPortal({
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 space-y-1">
                 <p className="font-semibold text-slate-800">Ketentuan Pelaksanaan Asesmen TKA:</p>
                 <p>• Soal dan pilihan jawaban diacak berbeda untuk setiap peserta didik.</p>
-                <p>• Dilarang menyalin (copy-paste), mengambil screenshot, atau pindah tab/aplikasi.</p>
-                <p>• Batas maksimal keluar tab adalah 3 kali; pelanggaran ke-3 otomatis menyelesaikan tes.</p>
+                <p>• Durasi waktu tes berlaku untuk keseluruhan soal sesuai pengaturan Guru/Admin.</p>
+                <p>• Dilarang menyalin (copy-paste), screenshot, atau keluar tab (1x: -1 mnt, 2x: sisa 45 dtk, 3x: selesai otomatis).</p>
                 <p>• Progres jawaban dan sisa waktu tersimpan permanen jika terjadi gangguan jaringan.</p>
               </div>
 
@@ -614,30 +937,91 @@ export function StudentAssessmentPortal({
     );
   }
 
-  // ---------- PHASE 3: HASIL AKHIR, REMEDIAL & KARTU PDF ----------
+  // ---------- PHASE 3: HASIL AKHIR, REMEDIAL & KARTU PDF (TERSEDIA SAAT LOGIN KEMBALI) ----------
   if (phase === 'result' && attempt) {
-    const isPassed = attempt.score >= 70;
-    const canRemedial = !isPassed && attempt.attemptNumber < 4;
-    const sortedAttempts = [...allAttempts].sort((a, b) => a.attemptNumber - b.attemptNumber);
+    const activeGroup =
+      completedGroups.find(
+        (g) => g.subject === attempt.subject && g.className === attempt.className
+      ) || null;
+    const displayAttempts = activeGroup ? activeGroup.attempts : allAttempts;
+    const sortedAttempts = [...displayAttempts].sort((a, b) => a.attemptNumber - b.attemptNumber);
+    const latestAttempt = sortedAttempts[sortedAttempts.length - 1] || attempt;
+
+    const isPassed = latestAttempt.score >= 70;
+    const canRemedial = !isPassed && latestAttempt.attemptNumber < 4;
 
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
         <header className="bg-white border-b border-slate-200 px-6 py-4">
-          <div className="max-w-4xl mx-auto flex items-center justify-between gap-6">
+          <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-4">
             <span className="font-display text-lg font-bold text-slate-900">
               SMAN 1 Batudaa Pantai
             </span>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              <LogOut className="h-3.5 w-3.5" /> Keluar Portal
-            </button>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAbsentNumber(latestAttempt.absentNumber || '');
+                  setClassName(latestAttempt.className || defaultUserClass);
+                  setTokenCode('');
+                  setRemedialEntryNotice(null);
+                  setWindowBlurred(false);
+                  setPhase('entry');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer"
+              >
+                <KeyRound className="h-3.5 w-3.5" /> Masuk dengan Token
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <LogOut className="h-3.5 w-3.5" /> Keluar Portal
+              </button>
+            </div>
           </div>
         </header>
 
         <main className="flex-1 max-w-4xl mx-auto w-full p-6 space-y-6">
+          {/* Subject switcher if student has finished multiple subjects */}
+          {completedGroups.length > 1 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600 px-1">Pilih Hasil Mapel:</span>
+              {completedGroups.map((grp) => {
+                const latestGrpAtt = grp.attempts[grp.attempts.length - 1];
+                const isSelected =
+                  grp.subject === latestAttempt.subject && grp.className === latestAttempt.className;
+                return (
+                  <button
+                    key={`${grp.subject}::${grp.className}`}
+                    type="button"
+                    onClick={() => {
+                      if (latestGrpAtt) {
+                        setAttempt(latestGrpAtt);
+                        setAllAttempts(grp.attempts);
+                      }
+                    }}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {grp.subject} ({grp.className}) ·{' '}
+                    <span className="font-mono">{latestGrpAtt?.score.toFixed(1)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {navigationNotice && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-950">
+              {navigationNotice}
+            </div>
+          )}
+
           <section className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
             <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 mx-auto">
               <Award className="h-8 w-8" />
@@ -648,13 +1032,14 @@ export function StudentAssessmentPortal({
             </h1>
 
             <p className="text-sm text-slate-600">
-              {attempt.studentName} · {attempt.className} (Absen {attempt.absentNumber}) ·{' '}
-              <strong>{attempt.subject}</strong> · {attempt.attemptLabel}
+              {latestAttempt.studentName} · {latestAttempt.className} (Absen{' '}
+              {latestAttempt.absentNumber}) · <strong>{latestAttempt.subject}</strong> ·{' '}
+              {latestAttempt.attemptLabel}
             </p>
 
-            {attempt.status === 'terminated_cheat' && (
+            {latestAttempt.status === 'terminated_cheat' && (
               <div className="max-w-lg mx-auto rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
-                Tes diselesaikan otomatis karena mencapai batas 3x keluar dari halaman/tab asesmen. Soal yang belum dikerjakan ditandai kosong.
+                Tes diselesaikan otomatis karena mencapai batas 3x keluar dari halaman/tab asesmen. Nilai tetap tersimpan dan dapat diunduh; untuk mengulang Anda perlu mengisi Token kembali dengan status Remedial.
               </div>
             )}
 
@@ -665,7 +1050,7 @@ export function StudentAssessmentPortal({
                   isPassed ? 'text-emerald-700' : 'text-amber-700'
                 }`}
               >
-                {attempt.score.toFixed(1)}
+                {latestAttempt.score.toFixed(1)}
               </p>
               <p className="text-sm font-semibold mt-2 text-slate-800">
                 {isPassed
@@ -679,27 +1064,54 @@ export function StudentAssessmentPortal({
                 type="button"
                 onClick={() =>
                   downloadStudentResultPdf(
-                    attempt.studentName,
-                    attempt.studentUsername,
-                    attempt.className,
-                    attempt.absentNumber,
-                    attempt.subject,
+                    latestAttempt.studentName,
+                    latestAttempt.studentUsername,
+                    latestAttempt.className,
+                    latestAttempt.absentNumber,
+                    latestAttempt.subject,
                     sortedAttempts
                   )
                 }
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800"
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
               >
                 <FileText className="h-4 w-4" /> Unduh Kartu Hasil Pekerjaan (PDF)
               </button>
 
-              {canRemedial && (
+              {latestAttempt.status === 'terminated_cheat' && latestAttempt.attemptNumber < 4 ? (
                 <button
                   type="button"
-                  onClick={handleStartRemedial}
-                  className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-3 text-sm font-semibold text-white hover:bg-amber-700"
+                  onClick={() => {
+                    setAbsentNumber(latestAttempt.absentNumber || '');
+                    setClassName(latestAttempt.className);
+                    setTokenCode('');
+                    setWindowBlurred(false);
+                    setRemedialEntryNotice({
+                      subject: latestAttempt.subject,
+                      className: latestAttempt.className,
+                      attemptLabel: latestAttempt.attemptLabel,
+                      score: latestAttempt.score,
+                      nextRemedialNum: latestAttempt.attemptNumber,
+                    });
+                    setPhase('entry');
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-3 text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
                 >
-                  <RotateCcw className="h-4 w-4" /> Kerjakan Remedial (Tahap {attempt.attemptNumber})
+                  <KeyRound className="h-4 w-4" /> Kembali Isi Token (Status Remedial{' '}
+                  {latestAttempt.attemptNumber})
                 </button>
+              ) : (
+                canRemedial && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleStartRemedial(latestAttempt.subject, latestAttempt.className)
+                    }
+                    className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-3 text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" /> Kerjakan Remedial (Tahap{' '}
+                    {latestAttempt.attemptNumber})
+                  </button>
+                )
               )}
             </div>
           </section>
@@ -708,7 +1120,7 @@ export function StudentAssessmentPortal({
           <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200">
               <h2 className="font-display text-base font-bold text-slate-900">
-                Riwayat Pengerjaan (Nilai Murni &amp; Remedial 1 - 3)
+                Riwayat Pengerjaan — {latestAttempt.subject} (Nilai Murni &amp; Remedial 1 - 3)
               </h2>
             </div>
             <div className="overflow-x-auto">
@@ -756,17 +1168,16 @@ export function StudentAssessmentPortal({
   }
 
   // ---------- PHASE 2: TKA EXAM ENGINE ----------
-  const isCurrentTimedOut = currentTimerSec <= 0;
   const progressPct =
     questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
   return (
     <div
       className={`min-h-screen bg-slate-100 flex flex-col tka-exam-protected ${
-        windowBlurred ? 'blur-md' : ''
+        windowBlurred && phase === 'exam' ? 'blur-md' : ''
       }`}
     >
-      {/* TKA Exam Header */}
+      {/* TKA Exam Header (Per-Test Timer) */}
       <header className="bg-slate-900 text-white px-5 py-3.5 sticky top-0 z-30 border-b border-slate-800">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
@@ -798,11 +1209,14 @@ export function StudentAssessmentPortal({
 
           <div className="flex items-center gap-4">
             <div className="text-right">
-              <p className="text-[10px] text-slate-400">Waktu Soal Ini / Total</p>
-              <p className="font-mono text-sm font-bold tabular-nums text-amber-300 flex items-center gap-1.5">
+              <p className="text-[10px] text-slate-400">Sisa Waktu Tes</p>
+              <p
+                className={`font-mono text-sm font-bold tabular-nums flex items-center gap-1.5 ${
+                  remainingTestSec <= 60 ? 'text-red-400' : 'text-amber-300'
+                }`}
+              >
                 <Clock className="h-3.5 w-3.5" />
-                {formatSeconds(currentTimerSec)} <span className="text-slate-500">/</span>{' '}
-                <span className="text-slate-200">{formatSeconds(totalRemainingSec)}</span>
+                {formatSeconds(remainingTestSec)}
               </p>
             </div>
 
@@ -819,14 +1233,51 @@ export function StudentAssessmentPortal({
 
             <button
               type="button"
-              onClick={() => setConfirmFinishOpen(true)}
-              className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+              disabled={isFinishLockedByWaitTimer}
+              onClick={attemptFinishFlow}
+              className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                isFinishLockedByWaitTimer
+                  ? 'bg-slate-700 text-slate-200 cursor-not-allowed'
+                  : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
+              }`}
             >
-              Selesaikan Tes
+              {isFinishLockedByWaitTimer ? (
+                <>
+                  <Lock className="h-3.5 w-3.5" /> Tunggu {formatSeconds(remainingWaitSeconds)}
+                </>
+              ) : (
+                'Selesaikan Tes'
+              )}
             </button>
           </div>
         </div>
       </header>
+
+      {/* Minimized Top-Right Floating Question Number Box */}
+      <div className="fixed top-[70px] right-4 z-30">
+        <button
+          type="button"
+          onClick={() => setQuestionNavOpen(true)}
+          title="Klik untuk membuka Daftar Nomor Soal"
+          className="rounded-xl border border-slate-300 bg-white/95 backdrop-blur-xs shadow-md px-3 py-2 flex items-center gap-2.5 hover:bg-slate-50 cursor-pointer transition-all"
+        >
+          <LayoutGrid className="h-4 w-4 text-sky-700 shrink-0" />
+          <div className="text-left leading-tight">
+            <p className="text-[11px] font-bold text-slate-900">
+              No. {currentIndex + 1}/{questions.length}
+            </p>
+            <p className="text-[10px] font-mono text-emerald-700 tabular-nums">
+              {answeredCount} terjawab
+            </p>
+          </div>
+        </button>
+      </div>
+
+      {(!isOnline || hasUnsyncedDraft) && (
+        <div className="bg-amber-600 text-white text-xs font-semibold text-center py-2 px-4">
+          Gangguan koneksi terdeteksi — jawaban &amp; sisa waktu tes Anda tersimpan aman di perangkat dan otomatis tersinkron ke server saat koneksi pulih.
+        </div>
+      )}
 
       {cheatBanner && (
         <div className="bg-red-700 text-white text-xs font-semibold text-center py-2 px-4">
@@ -834,36 +1285,67 @@ export function StudentAssessmentPortal({
         </div>
       )}
 
-      {/* TKA Two-Column Assessment Layout */}
-      <main className="flex-1 max-w-7xl mx-auto w-full p-4 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Main Question Stage */}
-        <section className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-6 md:p-8 space-y-6">
+      {navigationNotice && (
+        <div className="bg-amber-100 border-b border-amber-300 text-amber-950 text-xs font-semibold py-2.5 px-4">
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+            <span>{navigationNotice}</span>
+            <button
+              type="button"
+              onClick={() => setNavigationNotice('')}
+              className="underline text-[11px] shrink-0"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isFinishLockedByWaitTimer && (
+        <div className="bg-sky-50 border-b border-sky-200 text-sky-950 text-xs py-2 px-4">
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Semua soal terjawab. Durasi tes:{' '}
+              <strong>{Math.round(testDurationSec / 60)} menit</strong> — tombol Selesaikan Tes aktif setelah{' '}
+              <strong>{formatSeconds(minWaitSeconds)}</strong> waktu pengerjaan.
+            </span>
+            <span className="font-mono font-bold text-sky-800">
+              Aktif dalam: {formatSeconds(remainingWaitSeconds)}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* TKA Full-Width Question Stage */}
+      <main className="flex-1 max-w-5xl mx-auto w-full p-4 md:p-6 pt-14 md:pt-8">
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 md:p-8 space-y-6">
           {currentQuestion && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
-                <div className="flex items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-mono font-bold text-slate-900 text-sm">
-                    SOAL NO. {currentIndex + 1}
+                    SOAL NO. {currentIndex + 1} DARI {questions.length}
                   </span>
-                  <span className="text-slate-300" aria-hidden="true">·</span>
-                  <span className="font-semibold text-sky-800">
-                    {QUESTION_TYPE_LABELS[currentQuestion.type]}
+                  <span className="text-slate-300" aria-hidden="true">
+                    ·
                   </span>
+                  {currentQuestion.type === 'PGK' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
+                      PILIHAN GANDA KOMPLEKS · LEBIH DARI 1 JAWABAN (3 OPSI)
+                    </span>
+                  ) : currentQuestion.type === 'PG' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800">
+                      PILIHAN GANDA BIASA · PILIH 1 JAWABAN
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-sky-800">
+                      {QUESTION_TYPE_LABELS[currentQuestion.type]}
+                    </span>
+                  )}
                 </div>
-                <span
-                  className={`font-mono text-xs font-semibold tabular-nums ${
-                    currentTimerSec <= 20 ? 'text-red-600' : 'text-slate-500'
-                  }`}
-                >
-                  Sisa waktu soal: {formatSeconds(currentTimerSec)}
+                <span className="font-mono text-xs text-slate-500 tabular-nums">
+                  Sisa waktu tes: <strong className="text-slate-900">{formatSeconds(remainingTestSec)}</strong>
                 </span>
               </div>
-
-              {isCurrentTimedOut && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900">
-                  Waktu pengerjaan untuk soal nomor ini telah habis. Jawaban untuk soal ini terkunci.
-                </div>
-              )}
 
               {/* Stimulus & Question Text (100% synced with Teacher's Bank Soal) */}
               <RichQuestionRenderer
@@ -874,9 +1356,26 @@ export function StudentAssessmentPortal({
 
               {/* Answer Input Widgets by Question Type */}
               <div className="pt-4 border-t border-slate-100">
-                {/* a. Pilihan Ganda (5 options, 1 answer) */}
+                {/* a. Pilihan Ganda (5 options, 1 answer — Radio style) */}
                 {currentQuestion.type === 'PG' && (
                   <div className="space-y-2.5">
+                    <div className="flex items-center justify-between text-xs text-slate-600 pb-1">
+                      <span className="font-semibold text-sky-900">
+                        Pilih <strong>1 jawaban</strong> yang paling benar:
+                      </span>
+                      <span className="font-mono text-slate-500">
+                        Pilihan Anda:{' '}
+                        <strong className="text-slate-900">
+                          {currentAnswer?.selectedKeys?.[0]
+                            ? ['A', 'B', 'C', 'D', 'E'][
+                                currentQuestion.options.findIndex(
+                                  (o) => o.id === currentAnswer.selectedKeys?.[0]
+                                )
+                              ] || currentAnswer.selectedKeys[0]
+                            : 'Belum dipilih'}
+                        </strong>
+                      </span>
+                    </div>
                     {currentQuestion.options.map((opt, idx) => {
                       const labelLetter = ['A', 'B', 'C', 'D', 'E'][idx] || opt.id;
                       const selected = currentAnswer?.selectedKeys?.[0] === opt.id;
@@ -884,7 +1383,6 @@ export function StudentAssessmentPortal({
                         <button
                           key={opt.id}
                           type="button"
-                          disabled={isCurrentTimedOut}
                           onClick={() => updateAnswerForCurrent({ selectedKeys: [opt.id] })}
                           className={`w-full text-left rounded-xl border p-4 flex items-start gap-3.5 transition-colors cursor-pointer ${
                             selected
@@ -893,10 +1391,10 @@ export function StudentAssessmentPortal({
                           }`}
                         >
                           <span
-                            className={`h-7 w-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 ${
+                            className={`h-7 w-7 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 border-2 ${
                               selected
-                                ? 'bg-sky-700 text-white'
-                                : 'bg-slate-100 text-slate-700 border border-slate-300'
+                                ? 'bg-sky-700 border-sky-700 text-white'
+                                : 'bg-white border-slate-300 text-slate-700'
                             }`}
                           >
                             {labelLetter}
@@ -908,61 +1406,91 @@ export function StudentAssessmentPortal({
                   </div>
                 )}
 
-                {/* b. Pilihan Ganda Kompleks (5 options, 3 answers) */}
-                {currentQuestion.type === 'PGK' && (
-                  <div className="space-y-3">
-                    <p className="text-xs font-semibold text-slate-600">
-                      Pilih tepat 3 jawaban benar (Terpilih:{' '}
-                      <span className="font-mono text-slate-900">
-                        {currentAnswer?.selectedKeys?.length || 0}/3
-                      </span>
-                      )
-                    </p>
-                    {currentQuestion.options.map((opt, idx) => {
-                      const labelLetter = ['A', 'B', 'C', 'D', 'E'][idx] || opt.id;
-                      const currentKeys = currentAnswer?.selectedKeys || [];
-                      const selected = currentKeys.includes(opt.id);
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          disabled={isCurrentTimedOut}
-                          onClick={() => {
-                            if (selected) {
-                              updateAnswerForCurrent({
-                                selectedKeys: currentKeys.filter((k) => k !== opt.id),
-                              });
-                            } else if (currentKeys.length < 3) {
-                              updateAnswerForCurrent({
-                                selectedKeys: [...currentKeys, opt.id],
-                              });
-                            }
-                          }}
-                          className={`w-full text-left rounded-xl border p-4 flex items-start gap-3.5 transition-colors cursor-pointer ${
-                            selected
-                              ? 'border-sky-600 bg-sky-50 text-slate-900'
-                              : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
-                          }`}
-                        >
-                          <span
-                            className={`h-7 w-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 ${
+                {/* b. Pilihan Ganda Kompleks (5 options, 3 answers — Distinct Checkbox Card & Multi-Select Banner) */}
+                {currentQuestion.type === 'PGK' && (() => {
+                  const currentKeys = currentAnswer?.selectedKeys || [];
+                  const reachedMax = currentKeys.length >= 3;
+                  return (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-xs text-indigo-950">
+                          <p className="font-bold">
+                            PILIHAN GANDA KOMPLEKS (Lebih dari 1 Jawaban)
+                          </p>
+                          <p className="text-indigo-800 mt-0.5">
+                            Centang <strong>tepat 3 opsi jawaban</strong> yang benar di bawah ini.
+                            {reachedMax
+                              ? ' (Maksimal 3 opsi tercapai — klik opsi tercentang untuk mengganti)'
+                              : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {[0, 1, 2].map((slot) => (
+                            <span
+                              key={slot}
+                              className={`h-6 px-2 rounded border text-[11px] font-mono font-bold flex items-center justify-center ${
+                                slot < currentKeys.length
+                                  ? 'bg-indigo-700 border-indigo-700 text-white'
+                                  : 'bg-white border-indigo-300 text-indigo-400'
+                              }`}
+                            >
+                              {slot < currentKeys.length ? '✓' : slot + 1}
+                            </span>
+                          ))}
+                          <span className="ml-1 font-mono text-xs font-bold text-indigo-950">
+                            {currentKeys.length}/3
+                          </span>
+                        </div>
+                      </div>
+
+                      {currentQuestion.options.map((opt, idx) => {
+                        const labelLetter = ['A', 'B', 'C', 'D', 'E'][idx] || opt.id;
+                        const selected = currentKeys.includes(opt.id);
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              if (selected) {
+                                updateAnswerForCurrent({
+                                  selectedKeys: currentKeys.filter((k) => k !== opt.id),
+                                });
+                              } else if (currentKeys.length < 3) {
+                                updateAnswerForCurrent({
+                                  selectedKeys: [...currentKeys, opt.id],
+                                });
+                              }
+                            }}
+                            className={`w-full text-left rounded-xl border-2 p-4 flex items-start gap-3.5 transition-colors cursor-pointer ${
                               selected
-                                ? 'bg-sky-700 text-white'
-                                : 'bg-slate-100 text-slate-700 border border-slate-300'
+                                ? 'border-indigo-600 bg-indigo-50/70 text-slate-900'
+                                : reachedMax
+                                  ? 'border-slate-200 bg-slate-50/60 text-slate-500 hover:bg-slate-50'
+                                  : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/20 text-slate-800'
                             }`}
                           >
-                            {selected ? '✓' : labelLetter}
-                          </span>
-                          <RichQuestionRenderer html={opt.textHtml} className="text-sm pt-0.5" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                            <span
+                              className={`h-7 w-7 rounded-md font-mono text-xs font-bold flex items-center justify-center shrink-0 border-2 ${
+                                selected
+                                  ? 'bg-indigo-700 border-indigo-700 text-white'
+                                  : 'bg-white border-indigo-300 text-indigo-700'
+                              }`}
+                            >
+                              {selected ? <Check className="h-4 w-4" /> : labelLetter}
+                            </span>
+                            <div className="flex-1 pt-0.5">
+                              <RichQuestionRenderer html={opt.textHtml} className="text-sm" />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* c. Benar - Salah (3 statements) */}
                 {currentQuestion.type === 'BS' && (
-                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="border border-slate-200 rounded-xl overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead className="bg-slate-50 text-xs font-semibold text-slate-700 border-b border-slate-200">
                         <tr>
@@ -977,15 +1505,16 @@ export function StudentAssessmentPortal({
                           return (
                             <tr key={st.id}>
                               <td className="p-3.5 text-slate-800">
-                                <span className="font-mono font-bold text-slate-500 mr-2">
-                                  {idx + 1}.
-                                </span>
-                                {st.textHtml}
+                                <div className="flex items-start gap-2">
+                                  <span className="font-mono font-bold text-slate-500 shrink-0">
+                                    {idx + 1}.
+                                  </span>
+                                  <RichQuestionRenderer html={st.textHtml} className="text-sm" />
+                                </div>
                               </td>
                               <td className="p-3.5 text-center">
                                 <button
                                   type="button"
-                                  disabled={isCurrentTimedOut}
                                   onClick={() =>
                                     updateAnswerForCurrent({
                                       bsAnswers: {
@@ -994,7 +1523,7 @@ export function StudentAssessmentPortal({
                                       },
                                     })
                                   }
-                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
                                     val === true
                                       ? 'bg-emerald-600 text-white border-emerald-600'
                                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
@@ -1006,7 +1535,6 @@ export function StudentAssessmentPortal({
                               <td className="p-3.5 text-center">
                                 <button
                                   type="button"
-                                  disabled={isCurrentTimedOut}
                                   onClick={() =>
                                     updateAnswerForCurrent({
                                       bsAnswers: {
@@ -1015,7 +1543,7 @@ export function StudentAssessmentPortal({
                                       },
                                     })
                                   }
-                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
                                     val === false
                                       ? 'bg-red-600 text-white border-red-600'
                                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
@@ -1032,62 +1560,120 @@ export function StudentAssessmentPortal({
                   </div>
                 )}
 
-                {/* d. Menjodohkan (3 statements, 5 options) */}
-                {currentQuestion.type === 'MENJODOHKAN' && (
-                  <div className="space-y-4">
-                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
-                      <p className="text-xs font-bold text-slate-700 mb-2">Daftar 5 Opsi Jawaban:</p>
-                      {currentQuestion.options.map((opt, idx) => (
-                        <div key={opt.id} className="text-xs text-slate-700 flex items-start gap-2">
-                          <span className="font-mono font-bold text-slate-900">
-                            {['A', 'B', 'C', 'D', 'E'][idx]}.
-                          </span>
-                          <RichQuestionRenderer html={opt.textHtml} className="text-xs" />
-                        </div>
-                      ))}
-                    </div>
+                {/* d. Menjodohkan (3 statements, 5 options — 1-to-1 unique option lock) */}
+                {currentQuestion.type === 'MENJODOHKAN' && (() => {
+                  const chosenMap = currentAnswer?.matchingAnswers || {};
+                  const optionOwnerIndex = new Map<string, number>();
+                  currentQuestion.matchingStatements.forEach((item, sIdx) => {
+                    const pairedOpt = chosenMap[item.id];
+                    if (pairedOpt && !optionOwnerIndex.has(pairedOpt)) {
+                      optionOwnerIndex.set(pairedOpt, sIdx);
+                    }
+                  });
 
-                    <div className="space-y-2.5">
-                      {currentQuestion.matchingStatements.map((ms, idx) => {
-                        const chosen = currentAnswer?.matchingAnswers?.[ms.id] || '';
-                        return (
-                          <div
-                            key={ms.id}
-                            className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                          >
-                            <p className="text-sm text-slate-800">
-                              <span className="font-mono font-bold text-slate-500 mr-2">
-                                P{idx + 1}.
-                              </span>
-                              {ms.textHtml}
-                            </p>
-                            <select
-                              disabled={isCurrentTimedOut}
-                              value={chosen}
-                              onChange={(e) =>
-                                updateAnswerForCurrent({
-                                  matchingAnswers: {
-                                    ...(currentAnswer?.matchingAnswers || {}),
-                                    [ms.id]: e.target.value,
-                                  },
-                                })
-                              }
-                              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold bg-white sm:w-64 shrink-0"
+                  return (
+                    <div className="space-y-4">
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                          <p className="text-xs font-bold text-slate-700">
+                            Daftar 5 Opsi Jawaban (Setiap opsi hanya dapat dijodohkan ke 1 pernyataan):
+                          </p>
+                        </div>
+                        {currentQuestion.options.map((opt, idx) => {
+                          const ownerIdx = optionOwnerIndex.get(opt.id);
+                          const letter = ['A', 'B', 'C', 'D', 'E'][idx] || opt.id;
+                          return (
+                            <div
+                              key={opt.id}
+                              className={`text-xs flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
+                                ownerIdx !== undefined
+                                  ? 'bg-sky-50 text-sky-900 border border-sky-200'
+                                  : 'text-slate-700'
+                              }`}
                             >
-                              <option value="">-- Pilih Pasangan --</option>
-                              {currentQuestion.options.map((opt, oIdx) => (
-                                <option key={opt.id} value={opt.id}>
-                                  {['A', 'B', 'C', 'D', 'E'][oIdx]}.{' '}
-                                  {opt.textHtml.replace(/<[^>]+>/g, '').slice(0, 60)}
+                              <div className="flex items-start gap-2">
+                                <span className="font-mono font-bold text-slate-900 shrink-0">
+                                  {letter}.
+                                </span>
+                                <RichQuestionRenderer html={opt.textHtml} className="text-xs" />
+                              </div>
+                              {ownerIdx !== undefined && (
+                                <span className="font-mono text-[11px] font-bold text-sky-700 shrink-0">
+                                  Dipasangkan ke P{ownerIdx + 1}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {currentQuestion.matchingStatements.map((ms, idx) => {
+                          const chosen = chosenMap[ms.id] || '';
+                          return (
+                            <div
+                              key={ms.id}
+                              className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            >
+                              <div className="text-sm text-slate-800 flex items-start gap-2">
+                                <span className="font-mono font-bold text-slate-500 shrink-0">
+                                  P{idx + 1}.
+                                </span>
+                                <RichQuestionRenderer html={ms.textHtml} className="text-sm" />
+                              </div>
+                              <select
+                                value={chosen}
+                                onChange={(e) => {
+                                  const nextOptId = e.target.value;
+                                  const nextMap: Record<string, string> = { ...chosenMap };
+                                  if (!nextOptId) {
+                                    delete nextMap[ms.id];
+                                  } else {
+                                    // Safety check: prevent duplicate selection across statements
+                                    const takenIdx = optionOwnerIndex.get(nextOptId);
+                                    if (takenIdx !== undefined && takenIdx !== idx) {
+                                      return;
+                                    }
+                                    nextMap[ms.id] = nextOptId;
+                                  }
+                                  updateAnswerForCurrent({ matchingAnswers: nextMap });
+                                }}
+                                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold bg-white sm:w-72 shrink-0"
+                              >
+                                <option value="">
+                                  {chosen ? '-- Kosongkan / Lepas Pasangan --' : '-- Pilih Pasangan --'}
                                 </option>
-                              ))}
-                            </select>
-                          </div>
-                        );
-                      })}
+                                {currentQuestion.options.map((opt, oIdx) => {
+                                  const ownerIdx = optionOwnerIndex.get(opt.id);
+                                  const isTakenElsewhere =
+                                    ownerIdx !== undefined && ownerIdx !== idx;
+                                  const letter = ['A', 'B', 'C', 'D', 'E'][oIdx] || opt.id;
+                                  const plainPreview = opt.textHtml
+                                    .replace(/<[^>]+>/g, ' ')
+                                    .replace(/\s+/g, ' ')
+                                    .trim()
+                                    .slice(0, 50);
+                                  return (
+                                    <option
+                                      key={opt.id}
+                                      value={opt.id}
+                                      disabled={isTakenElsewhere}
+                                    >
+                                      {letter}. {plainPreview}
+                                      {isTakenElsewhere
+                                        ? ` (Sudah dipakai di P${ownerIdx + 1})`
+                                        : ''}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* e. Isian Singkat (Ketik manual saja, anti copy-paste) */}
                 {currentQuestion.type === 'ISIAN' && (
@@ -1097,7 +1683,6 @@ export function StudentAssessmentPortal({
                     </label>
                     <input
                       type="text"
-                      disabled={isCurrentTimedOut}
                       value={currentAnswer?.textAnswer || ''}
                       onChange={(e) => updateAnswerForCurrent({ textAnswer: e.target.value })}
                       onPaste={(e) => {
@@ -1122,7 +1707,6 @@ export function StudentAssessmentPortal({
                     </label>
                     <textarea
                       rows={6}
-                      disabled={isCurrentTimedOut}
                       value={currentAnswer?.textAnswer || ''}
                       onChange={(e) => updateAnswerForCurrent({ textAnswer: e.target.value })}
                       onPaste={(e) => {
@@ -1145,12 +1729,8 @@ export function StudentAssessmentPortal({
                 <button
                   type="button"
                   disabled={currentIndex === 0}
-                  onClick={() => {
-                    const prev = Math.max(0, currentIndex - 1);
-                    setCurrentIndex(prev);
-                    syncProgressToServer(undefined, prev);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  onClick={() => navigateToQuestion(currentIndex - 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" /> Soal Sebelumnya
                 </button>
@@ -1158,7 +1738,7 @@ export function StudentAssessmentPortal({
                 <button
                   type="button"
                   onClick={() => updateAnswerForCurrent({ isFlagged: !currentAnswer?.isFlagged })}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold cursor-pointer ${
                     currentAnswer?.isFlagged
                       ? 'border-amber-500 bg-amber-50 text-amber-800'
                       : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -1172,93 +1752,125 @@ export function StudentAssessmentPortal({
                   <button
                     type="button"
                     onClick={() => {
-                      const next = Math.min(questions.length - 1, currentIndex + 1);
-                      setCurrentIndex(next);
-                      syncProgressToServer(undefined, next);
+                      setNavigationNotice('');
+                      navigateToQuestion(currentIndex + 1);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
                   >
                     Simpan &amp; Lanjut <ChevronRight className="h-4 w-4" />
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setConfirmFinishOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    disabled={isFinishLockedByWaitTimer}
+                    onClick={attemptFinishFlow}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-xs font-semibold ${
+                      isFinishLockedByWaitTimer
+                        ? 'bg-slate-300 text-slate-600 cursor-not-allowed'
+                        : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
+                    }`}
                   >
-                    <CheckCircle2 className="h-4 w-4" /> Kumpulkan Jawaban
+                    {isFinishLockedByWaitTimer ? (
+                      <>
+                        <Lock className="h-4 w-4" /> Selesai Aktif dalam{' '}
+                        {formatSeconds(remainingWaitSeconds)}
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" /> Kumpulkan Jawaban
+                      </>
+                    )}
                   </button>
                 )}
               </div>
             </>
           )}
         </section>
-
-        {/* Right Sidebar: TKA Question Number Grid */}
-        <aside className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 sticky top-20">
-          <div>
-            <h2 className="font-display text-sm font-bold text-slate-900">Daftar Nomor Soal</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Klik nomor untuk berpindah soal. Pekerjaan tersimpan otomatis.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-5 gap-2">
-            {questions.map((q, idx) => {
-              const rec = answers[q.id];
-              const isAnswered = Boolean(
-                rec &&
-                  ((rec.selectedKeys && rec.selectedKeys.length > 0) ||
-                    (rec.bsAnswers && Object.keys(rec.bsAnswers).length > 0) ||
-                    (rec.matchingAnswers && Object.keys(rec.matchingAnswers).length > 0) ||
-                    (rec.textAnswer && rec.textAnswer.trim().length > 0))
-              );
-              const isCurrent = idx === currentIndex;
-              const isTimedOut = (questionTimers[q.id] ?? q.durationSeconds) <= 0;
-
-              let cls = 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50';
-              if (rec?.isFlagged) cls = 'bg-amber-100 border-amber-400 text-amber-900';
-              else if (isAnswered) cls = 'bg-emerald-600 border-emerald-600 text-white';
-              else if (isTimedOut) cls = 'bg-red-50 border-red-300 text-red-700';
-
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => {
-                    setCurrentIndex(idx);
-                    syncProgressToServer(undefined, idx);
-                  }}
-                  className={`h-10 rounded-lg border font-mono text-xs font-bold transition-all ${cls} ${
-                    isCurrent ? 'ring-2 ring-slate-900 ring-offset-2' : ''
-                  }`}
-                >
-                  {idx + 1}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="border-t border-slate-100 pt-4 text-xs text-slate-600 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span>Terjawab</span>
-              <span className="font-mono font-bold text-emerald-700 tabular-nums">{answeredCount}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Belum Terjawab</span>
-              <span className="font-mono font-bold text-slate-700 tabular-nums">
-                {questions.length - answeredCount}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Perangkat Aktif</span>
-              <span className="font-medium text-slate-800">{deviceType}</span>
-            </div>
-          </div>
-        </aside>
       </main>
 
-      {/* 3-STRIKE EXIT TAB WARNING MODAL */}
+      {/* POPUP DAFTAR NOMOR SOAL (MINIMIZED TOP-RIGHT TRIGGER) */}
+      {questionNavOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 flex items-start justify-end p-4 pt-20 sm:p-6 sm:pt-20"
+          onClick={() => setQuestionNavOpen(false)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-6 space-y-4 shadow-xl max-h-[82vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="font-display text-sm font-bold text-slate-900">Daftar Nomor Soal</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Klik nomor untuk berpindah soal. Pekerjaan tersimpan otomatis.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuestionNavOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-5 gap-2">
+              {questions.map((q, idx) => {
+                const rec = answers[q.id];
+                const isAnswered = isQuestionAnswered(q.id, answers);
+                const isCurrent = idx === currentIndex;
+
+                let cls = 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50';
+                if (rec?.isFlagged) cls = 'bg-amber-100 border-amber-400 text-amber-900';
+                else if (isAnswered) cls = 'bg-emerald-600 border-emerald-600 text-white';
+
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => {
+                      setQuestionNavOpen(false);
+                      navigateToQuestion(idx);
+                    }}
+                    className={`h-10 rounded-lg border font-mono text-xs font-bold transition-all cursor-pointer ${cls} ${
+                      isCurrent ? 'ring-2 ring-slate-900 ring-offset-2' : ''
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="border-t border-slate-100 pt-3 text-xs text-slate-600 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span>Terjawab</span>
+                <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                  {answeredCount}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Belum Terjawab</span>
+                <span className="font-mono font-bold text-slate-700 tabular-nums">
+                  {questions.length - answeredCount}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Syarat Min. Selesai</span>
+                <span className="font-mono font-semibold text-slate-800">
+                  {formatSeconds(minWaitSeconds)} ({formatSeconds(elapsedSeconds)} berlalu)
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Perangkat Aktif</span>
+                <span className="font-medium text-slate-800">{deviceType}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3-STRIKE EXIT TAB / CHEAT WARNING MODAL */}
       {warningModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4">
           <div className="bg-white border border-red-300 rounded-2xl max-w-md w-full p-6 space-y-4 text-center">
@@ -1266,13 +1878,16 @@ export function StudentAssessmentPortal({
               <ShieldAlert className="h-6 w-6" />
             </div>
             <h3 className="font-display text-lg font-bold text-red-900">
-              Peringatan Keluar Tab ({warningModal.count}/3)
+              {warningModal.title}
             </h3>
             <p className="text-sm text-slate-700">{warningModal.message}</p>
             <button
               type="button"
-              onClick={() => setWarningModal(null)}
-              className="w-full rounded-lg bg-red-700 py-2.5 text-sm font-semibold text-white hover:bg-red-800"
+              onClick={() => {
+                setWindowBlurred(false);
+                setWarningModal(null);
+              }}
+              className="w-full rounded-lg bg-red-700 py-2.5 text-sm font-semibold text-white hover:bg-red-800 cursor-pointer"
             >
               Saya Mengerti, Kembali ke Soal
             </button>
@@ -1292,7 +1907,7 @@ export function StudentAssessmentPortal({
             </div>
             <p className="text-sm text-slate-600">
               Anda telah menjawab <strong>{answeredCount}</strong> dari{' '}
-              <strong>{questions.length}</strong> soal. Soal yang belum diisi akan ditandai kosong. Yakin ingin mengumpulkan sekarang?
+              <strong>{questions.length}</strong> soal. Yakin ingin mengumpulkan seluruh jawaban sekarang?
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -1305,7 +1920,7 @@ export function StudentAssessmentPortal({
               <button
                 type="button"
                 disabled={submittingExam}
-                onClick={() => handleFinishExam('Tidak dikerjakan')}
+                onClick={() => handleFinishExam('Tidak dikerjakan', false)}
                 className="px-5 py-2 rounded-lg bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
               >
                 {submittingExam ? 'Mengumpulkan...' : 'Ya, Selesaikan Tes'}

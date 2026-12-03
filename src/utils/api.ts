@@ -24,12 +24,14 @@ export async function apiFetch<T = unknown>(
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
+  headers.set('X-Requested-With', 'XMLHttpRequest');
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
   const res = await fetch(url, {
     ...options,
+    credentials: 'include',
     headers,
   });
 

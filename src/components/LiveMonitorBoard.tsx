@@ -125,7 +125,7 @@ export function LiveMonitorBoard({
             <div className="space-y-3 overflow-y-auto flex-1">
               {grouped.notStarted.map((s) => (
                 <div
-                  key={s.studentId}
+                  key={`${s.studentId}::${s.subject}::${s.className}`}
                   className="rounded-xl bg-slate-800/70 border border-slate-700/70 p-4 flex items-center justify-between"
                 >
                   <div>
@@ -163,7 +163,7 @@ export function LiveMonitorBoard({
                   s.totalQuestions > 0 ? Math.round((s.answeredCount / s.totalQuestions) * 100) : 0;
                 return (
                   <div
-                    key={s.studentId}
+                    key={`${s.studentId}::${s.subject}::${s.className}`}
                     className="rounded-xl bg-slate-800 border border-slate-700 p-4 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -219,7 +219,7 @@ export function LiveMonitorBoard({
             <div className="space-y-3 overflow-y-auto flex-1">
               {grouped.completed.map((s) => (
                 <div
-                  key={s.studentId}
+                  key={`${s.studentId}::${s.subject}::${s.className}`}
                   className="rounded-xl bg-slate-800 border border-slate-700 p-4 flex items-center justify-between gap-3"
                 >
                   <div>
@@ -360,7 +360,7 @@ export function LiveMonitorBoard({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {students.map((s) => (
-                <tr key={s.studentId} className="hover:bg-slate-50">
+                <tr key={`${s.studentId}::${s.subject}::${s.className}`} className="hover:bg-slate-50">
                   <td className="px-4 py-3">
                     <p className="font-semibold text-slate-900">{s.fullName}</p>
                     <p className="text-xs font-mono text-slate-500">

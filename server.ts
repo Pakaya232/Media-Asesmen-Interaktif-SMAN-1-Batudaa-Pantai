@@ -6,24 +6,35 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  addClassGlobally,
   buildLiveMonitorData,
+  buildPortableSnapshot,
   buildQuestionAnalysis,
   buildSyncDiagnostics,
   computeAutoScoreRatio,
+  computeTokenExpiresAt,
   db,
+  deleteClassGlobally,
   genId,
   generateRandomStudentUsername,
   generateTokenCode,
   getAttemptLabel,
+  getClassList,
+  getDbInstanceMeta,
   hashPassword,
+  mergeSnapshotIntoDb,
   nowIso,
   recalculateAttemptScore,
+  renameClassGlobally,
+  rotateExpiredTokensIfNeeded,
   rowToAttempt,
   rowToQuestion,
+  rowToToken,
   rowToUser,
   sanitizeQuestionForStudent,
   seedDatabaseIfNeeded,
   shuffleArray,
+  syncDevSnapshotIfApplicable,
   verifyPassword,
 } from './server/db.ts';
 import type { ExamAttempt, Question, StudentAnswerRecord, UserAccount } from './src/types.ts';
@@ -31,7 +42,15 @@ import { DEFAULT_QUESTION_DURATION } from './src/types.ts';
 
 seedDatabaseIfNeeded();
 
+function checkAndBroadcastTokenRotation() {
+  if (rotateExpiredTokensIfNeeded()) {
+    syncDevSnapshotIfApplicable({ incrementMutation: false });
+    broadcastSyncToAll('tokens');
+  }
+}
+
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '30mb' }));
 
 interface AuthenticatedRequest extends Request {
@@ -96,9 +115,65 @@ function getUserByBearerToken(token: string | undefined): UserAccount | null {
   return user;
 }
 
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function buildSessionCookieHeader(req: Request, token: string, maxAgeSeconds: number): string {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const attrs = [
+    `tka_session=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttps) {
+    attrs.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    attrs.push('SameSite=Lax');
+  }
+  return attrs.join('; ');
+}
+
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies['tka_session'] || '';
+  const token = bearerToken || cookieToken;
+
+  // Enforce CSRF protection when authenticating via cookie on mutating routes
+  if (!bearerToken && cookieToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    const hasCustomHeader = req.headers['x-requested-with'] === 'XMLHttpRequest';
+    const origin = req.headers.origin || '';
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    let originMatches = false;
+    if (origin && expectedHost) {
+      try {
+        originMatches = new URL(origin).host === expectedHost;
+      } catch {
+        originMatches = false;
+      }
+    }
+    if (!hasCustomHeader && !originMatches) {
+      res.status(403).json({ error: 'Permintaan tidak terverifikasi.' });
+      return;
+    }
+  }
+
   const user = getUserByBearerToken(token);
   if (!user) {
     res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
@@ -147,7 +222,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
   const token = crypto.randomBytes(32).toString('hex');
   const createdAt = nowIso();
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   db.prepare('INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
     token,
     user.id,
@@ -155,6 +230,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     createdAt
   );
 
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(req, token, 30 * 24 * 60 * 60));
   res.json({ token, user });
 });
 
@@ -162,11 +238,12 @@ app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res: Respo
   if (req.sessionToken) {
     db.prepare('DELETE FROM sessions WHERE token = ?').run(req.sessionToken);
   }
+  res.setHeader('Set-Cookie', buildSessionCookieHeader(req, '', 0));
   res.json({ ok: true });
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  res.json({ user: req.user });
+  res.json({ user: req.user, token: req.sessionToken });
 });
 
 // ---------- USER MANAGEMENT (ADMIN & TEACHER) ----------
@@ -250,10 +327,83 @@ app.post('/api/users', requireAuth, requireRole('admin', 'teacher'), (req: Authe
   );
 
   const created = rowToUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id) as Record<string, unknown>);
+  syncDevSnapshotIfApplicable();
   broadcastSyncToAll('users');
   broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
   res.status(201).json({ user: created });
 });
+
+app.post(
+  '/api/users/bulk-students',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const className = String(req.body?.className || '').trim();
+    const rawStudents = Array.isArray(req.body?.students) ? req.body.students : [];
+
+    if (!className) {
+      res.status(400).json({ error: 'Kelas tujuan wajib dipilih.' });
+      return;
+    }
+    if (rawStudents.length === 0) {
+      res.status(400).json({ error: 'Daftar murid tidak boleh kosong.' });
+      return;
+    }
+
+    const defaultHash = hashPassword('Murid123');
+    const createdAt = nowIso();
+    const insertStmt = db.prepare(
+      `INSERT INTO users (id, username, password_hash, full_name, role, subjects_json, classes_json, is_active, created_at)
+       VALUES (?, ?, ?, ?, 'student', '[]', ?, 1, ?)`
+    );
+
+    const createdUsers: UserAccount[] = [];
+    const seenUsernames = new Set<string>();
+
+    db.exec('BEGIN');
+    try {
+      for (const item of rawStudents) {
+        const fullName = String(item?.fullName || '').trim();
+        if (!fullName) continue;
+
+        let username = String(item?.username || '').trim();
+        if (username) {
+          const dup = db.prepare('SELECT id FROM users WHERE lower(username) = lower(?)').get(username);
+          if (dup || seenUsernames.has(username.toLowerCase())) {
+            username = '';
+          }
+        }
+        if (!username) {
+          do {
+            username = generateRandomStudentUsername();
+          } while (seenUsernames.has(username.toLowerCase()));
+        }
+        seenUsernames.add(username.toLowerCase());
+
+        const id = genId('usr_murid');
+        insertStmt.run(id, username, defaultHash, fullName, JSON.stringify([className]), createdAt);
+
+        const row = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as Record<string, unknown>;
+        createdUsers.push(rowToUser(row));
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan daftar murid.' });
+      return;
+    }
+
+    if (createdUsers.length === 0) {
+      res.status(400).json({ error: 'Tidak ada nama murid valid untuk ditambahkan.' });
+      return;
+    }
+
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('users');
+    broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+    res.status(201).json({ users: createdUsers, count: createdUsers.length });
+  }
+);
 
 app.put('/api/users/:id', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
   const targetRow = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id) as
@@ -305,6 +455,7 @@ app.put('/api/users/:id', requireAuth, requireRole('admin', 'teacher'), (req: Au
   }
 
   const updated = rowToUser(db.prepare('SELECT * FROM users WHERE id = ?').get(target.id) as Record<string, unknown>);
+  syncDevSnapshotIfApplicable();
   broadcastSyncToAll('users');
   broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
   res.json({ user: updated });
@@ -356,6 +507,7 @@ app.delete('/api/users/:id', requireAuth, requireRole('admin', 'teacher'), (req:
     return;
   }
   db.prepare('DELETE FROM users WHERE id = ?').run(target.id);
+  syncDevSnapshotIfApplicable({ deletedId: target.id });
   broadcastSyncToAll('users');
   broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
   res.json({ ok: true });
@@ -364,6 +516,64 @@ app.delete('/api/users/:id', requireAuth, requireRole('admin', 'teacher'), (req:
 app.get('/api/users/generate-username', requireAuth, requireRole('admin', 'teacher'), (_req, res: Response) => {
   res.json({ username: generateRandomStudentUsername() });
 });
+
+// ---------- CLASS MANAGEMENT ROUTES (ADMIN & TEACHER) ----------
+
+app.get('/api/classes', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  res.json({ classes: getClassList() });
+});
+
+app.post('/api/classes', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) {
+    res.status(400).json({ error: 'Nama kelas wajib diisi.' });
+    return;
+  }
+  const classes = addClassGlobally(name, req.user);
+  syncDevSnapshotIfApplicable();
+  broadcastSyncToAll('classes');
+  res.status(201).json({ classes });
+});
+
+app.put('/api/classes', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  const oldName = String(req.body?.oldName || '').trim();
+  const newName = String(req.body?.newName || '').trim();
+  if (!oldName || !newName) {
+    res.status(400).json({ error: 'Nama kelas lama dan nama kelas baru wajib diisi.' });
+    return;
+  }
+  try {
+    const result = renameClassGlobally(oldName, newName);
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('classes');
+    broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengubah nama kelas.' });
+  }
+});
+
+app.delete(
+  '/api/classes/:name',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const name = decodeURIComponent(String(req.params.name || '')).trim();
+    if (!name) {
+      res.status(400).json({ error: 'Nama kelas wajib diisi.' });
+      return;
+    }
+    try {
+      const result = deleteClassGlobally(name);
+      syncDevSnapshotIfApplicable();
+      broadcastSyncToAll('classes');
+      broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus kelas.' });
+    }
+  }
+);
 
 // ---------- QUESTIONS BANK ROUTES ----------
 
@@ -490,6 +700,7 @@ app.post('/api/questions', requireAuth, requireRole('admin', 'teacher'), (req: A
     q.updatedAt
   );
 
+  syncDevSnapshotIfApplicable();
   broadcastSyncToAll('questions');
   res.status(201).json({ question: q });
 });
@@ -542,6 +753,7 @@ app.post(
       created.push(q);
     }
 
+    syncDevSnapshotIfApplicable();
     broadcastSyncToAll('questions');
     res.status(201).json({ questions: created, count: created.length });
   }
@@ -603,6 +815,7 @@ app.put(
     const updated = rowToQuestion(
       db.prepare('SELECT * FROM questions WHERE id = ?').get(existing.id) as Record<string, unknown>
     );
+    syncDevSnapshotIfApplicable();
     broadcastSyncToAll('questions');
     res.json({ question: updated });
   }
@@ -629,6 +842,7 @@ app.delete(
       return;
     }
     db.prepare('DELETE FROM questions WHERE id = ?').run(existing.id);
+    syncDevSnapshotIfApplicable({ deletedId: existing.id });
     broadcastSyncToAll('questions');
     res.json({ ok: true });
   }
@@ -637,6 +851,8 @@ app.delete(
 // ---------- TOKEN MANAGEMENT ROUTES ----------
 
 app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  checkAndBroadcastTokenRotation();
+
   const rows = db
     .prepare(
       `SELECT t.*, u.full_name as teacher_name,
@@ -647,17 +863,7 @@ app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Authe
     )
     .all() as Array<Record<string, unknown>>;
 
-  let tokens = rows.map((r) => ({
-    id: String(r.id),
-    token: String(r.token),
-    teacherId: String(r.teacher_id),
-    teacherName: r.teacher_name ? String(r.teacher_name) : undefined,
-    subject: String(r.subject),
-    className: String(r.class_name),
-    isActive: Number(r.is_active) === 1,
-    createdAt: String(r.created_at),
-    questionCount: Number(r.question_count || 0),
-  }));
+  let tokens = rows.map(rowToToken);
 
   if (req.user!.role === 'teacher') {
     tokens = tokens.filter(
@@ -670,6 +876,9 @@ app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Authe
 app.post('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
   const subject = String(req.body?.subject || '').trim();
   const className = String(req.body?.className || '').trim();
+  const rawDur = Number(req.body?.durationMinutes);
+  const durationMinutes = Number.isFinite(rawDur) && rawDur >= 1 ? Math.min(300, Math.round(rawDur)) : 60;
+
   if (!subject || !className) {
     res.status(400).json({ error: 'Mata pelajaran dan kelas wajib dipilih.' });
     return;
@@ -687,42 +896,62 @@ app.post('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Auth
 
   if (existing) {
     const newCode = generateTokenCode();
-    db.prepare('UPDATE tokens SET token = ?, is_active = 1 WHERE id = ?').run(newCode, String(existing.id));
+    const expiresAt = computeTokenExpiresAt();
+    db.prepare(
+      'UPDATE tokens SET token = ?, is_active = 1, duration_minutes = ?, expires_at = ? WHERE id = ?'
+    ).run(newCode, durationMinutes, expiresAt, String(existing.id));
+    syncDevSnapshotIfApplicable();
     broadcastSyncToAll('tokens');
-    res.json({
-      token: {
-        id: String(existing.id),
-        token: newCode,
-        teacherId: String(existing.teacher_id),
-        subject,
-        className,
-        isActive: true,
-        createdAt: String(existing.created_at),
-      },
-    });
+    const updatedRow = db.prepare('SELECT * FROM tokens WHERE id = ?').get(String(existing.id)) as Record<string, unknown>;
+    res.json({ token: rowToToken(updatedRow) });
     return;
   }
 
   const id = genId('tok');
   const code = generateTokenCode();
   const createdAt = nowIso();
+  const expiresAt = computeTokenExpiresAt();
   db.prepare(
-    'INSERT INTO tokens (id, token, teacher_id, subject, class_name, is_active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
-  ).run(id, code, req.user!.id, subject, className, createdAt);
+    'INSERT INTO tokens (id, token, teacher_id, subject, class_name, is_active, duration_minutes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)'
+  ).run(id, code, req.user!.id, subject, className, durationMinutes, expiresAt, createdAt);
 
+  syncDevSnapshotIfApplicable();
   broadcastSyncToAll('tokens');
-  res.status(201).json({
-    token: {
-      id,
-      token: code,
-      teacherId: req.user!.id,
-      subject,
-      className,
-      isActive: true,
-      createdAt,
-    },
-  });
+  const insertedRow = db.prepare('SELECT * FROM tokens WHERE id = ?').get(id) as Record<string, unknown>;
+  res.status(201).json({ token: rowToToken(insertedRow) });
 });
+
+app.put(
+  '/api/tokens/:id/duration',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Token tidak ditemukan.' });
+      return;
+    }
+    if (
+      req.user!.role === 'teacher' &&
+      (!req.user!.subjects.includes(String(row.subject)) || !req.user!.classes.includes(String(row.class_name)))
+    ) {
+      res.status(403).json({ error: 'Anda tidak memiliki akses mengubah durasi token ini.' });
+      return;
+    }
+    const rawDur = Number(req.body?.durationMinutes);
+    if (!Number.isFinite(rawDur) || rawDur < 1 || rawDur > 300) {
+      res.status(400).json({ error: 'Durasi tes harus antara 1 sampai 300 menit.' });
+      return;
+    }
+    const durationMinutes = Math.round(rawDur);
+    db.prepare('UPDATE tokens SET duration_minutes = ? WHERE id = ?').run(durationMinutes, String(row.id));
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('tokens');
+    res.json({ durationMinutes });
+  }
+);
 
 app.put(
   '/api/tokens/:id/toggle',
@@ -737,7 +966,15 @@ app.put(
       return;
     }
     const nextActive = Number(row.is_active) === 1 ? 0 : 1;
-    db.prepare('UPDATE tokens SET is_active = ? WHERE id = ?').run(nextActive, String(row.id));
+    if (nextActive === 1) {
+      db.prepare('UPDATE tokens SET is_active = 1, expires_at = ? WHERE id = ?').run(
+        computeTokenExpiresAt(),
+        String(row.id)
+      );
+    } else {
+      db.prepare('UPDATE tokens SET is_active = 0 WHERE id = ?').run(String(row.id));
+    }
+    syncDevSnapshotIfApplicable();
     broadcastSyncToAll('tokens');
     res.json({ isActive: nextActive === 1 });
   }
@@ -756,9 +993,15 @@ app.post(
       return;
     }
     const code = generateTokenCode();
-    db.prepare('UPDATE tokens SET token = ?, is_active = 1 WHERE id = ?').run(code, String(row.id));
+    const expiresAt = computeTokenExpiresAt();
+    db.prepare('UPDATE tokens SET token = ?, is_active = 1, expires_at = ? WHERE id = ?').run(
+      code,
+      expiresAt,
+      String(row.id)
+    );
+    syncDevSnapshotIfApplicable();
     broadcastSyncToAll('tokens');
-    res.json({ token: code });
+    res.json({ token: code, expiresAt });
   }
 );
 
@@ -767,7 +1010,9 @@ app.delete(
   requireAuth,
   requireRole('admin', 'teacher'),
   (req: AuthenticatedRequest, res: Response) => {
-    db.prepare('DELETE FROM tokens WHERE id = ?').run(req.params.id);
+    const id = String(req.params.id);
+    db.prepare('DELETE FROM tokens WHERE id = ?').run(id);
+    syncDevSnapshotIfApplicable({ deletedId: id });
     broadcastSyncToAll('tokens');
     res.json({ ok: true });
   }
@@ -851,43 +1096,97 @@ function finalizeAttempt(attempt: ExamAttempt, status: 'completed' | 'terminated
   return draftAttempt;
 }
 
+function sanitizeIncomingAnswersForQuestion(
+  q: Question | undefined,
+  merged: StudentAnswerRecord
+): StudentAnswerRecord {
+  if (q?.type === 'MENJODOHKAN' && merged.matchingAnswers) {
+    // Enforce uniqueness: each optionId can only be paired with one statement
+    const clean: Record<string, string> = {};
+    const used = new Set<string>();
+    for (const [stId, optId] of Object.entries(merged.matchingAnswers)) {
+      if (!optId || used.has(optId)) continue;
+      used.add(optId);
+      clean[stId] = optId;
+    }
+    merged.matchingAnswers = clean;
+  }
+  return merged;
+}
+
+function buildCompletedGroups(attempts: ExamAttempt[]) {
+  const map = new Map<string, { subject: string; className: string; attempts: ExamAttempt[] }>();
+  for (const att of attempts) {
+    if (att.status === 'in_progress') continue;
+    const key = `${att.subject}::${att.className}`;
+    if (!map.has(key)) {
+      map.set(key, { subject: att.subject, className: att.className, attempts: [] });
+    }
+    map.get(key)!.attempts.push(att);
+  }
+  return Array.from(map.values()).map((g) => ({
+    ...g,
+    attempts: g.attempts.sort((a, b) => a.attemptNumber - b.attemptNumber),
+  }));
+}
+
 app.get('/api/exam/active', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
   const student = req.user!;
+  const availableClasses = student.classes.length > 0 ? student.classes : getClassList();
   const rows = db
-    .prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC, started_at DESC')
+    .prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY last_heartbeat_at DESC, attempt_number DESC')
     .all(student.id) as Array<Record<string, unknown>>;
 
   if (rows.length === 0) {
-    res.json({ mode: 'none', availableClasses: student.classes });
+    res.json({ mode: 'none', availableClasses, completedGroups: [] });
     return;
   }
 
-  const attempts = rows.map(rowToAttempt);
+  let attempts = rows.map(rowToAttempt);
+  const activeAttempt = attempts.find((a) => a.status === 'in_progress');
+
+  if (activeAttempt) {
+    if (activeAttempt.remainingSeconds <= 0) {
+      const finalized = finalizeAttempt(activeAttempt, 'completed', 'Tidak dikerjakan (Habis Waktu)');
+      syncDevSnapshotIfApplicable();
+      broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+      attempts = attempts.map((a) => (a.id === finalized.id ? finalized : a));
+    } else {
+      const sameScopeAttempts = attempts.filter(
+        (a) => a.subject === activeAttempt.subject && a.className === activeAttempt.className
+      );
+      res.json({
+        mode: 'resume',
+        attempt: activeAttempt,
+        allAttempts: sameScopeAttempts,
+        completedGroups: buildCompletedGroups(attempts),
+        questions: buildOrderedQuestionsForAttempt(activeAttempt),
+        availableClasses,
+      });
+      return;
+    }
+  }
+
   const latest = attempts[0];
   const sameScopeAttempts = attempts.filter(
     (a) => a.subject === latest.subject && a.className === latest.className
   );
-  const questions = buildOrderedQuestionsForAttempt(latest);
 
-  if (latest.status === 'in_progress') {
-    res.json({
-      mode: 'resume',
-      attempt: latest,
-      allAttempts: sameScopeAttempts,
-      questions,
-    });
-    return;
-  }
-
+  // Always return result view on re-login so students can view their earned scores & download PDFs
   res.json({
     mode: 'result',
     attempt: latest,
     allAttempts: sameScopeAttempts,
-    questions,
+    completedGroups: buildCompletedGroups(attempts),
+    questions: buildOrderedQuestionsForAttempt(latest),
+    availableClasses,
   });
 });
 
 app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
+  // Rotate any expired 10-minute tokens BEFORE validating the submitted code
+  checkAndBroadcastTokenRotation();
+
   const student = req.user!;
   const studentName = String(req.body?.studentName || student.fullName).trim();
   const className = String(req.body?.className || student.classes[0] || '').trim();
@@ -905,7 +1204,9 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     | undefined;
 
   if (!tokenRow) {
-    res.status(404).json({ error: `Token "${tokenCode}" tidak ditemukan. Periksa kembali token dari Guru.` });
+    res.status(404).json({
+      error: `Token "${tokenCode}" tidak ditemukan atau telah kadaluarsa (batas waktu token 10 menit dan telah diacak ulang). Minta token terbaru kepada Guru.`,
+    });
     return;
   }
   if (Number(tokenRow.is_active) !== 1) {
@@ -917,6 +1218,8 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
   const tokenClass = String(tokenRow.class_name);
   const tokenTeacherId = String(tokenRow.teacher_id);
   const tokenId = String(tokenRow.id);
+  const durationMinutes = Math.max(1, Number(tokenRow.duration_minutes || 60));
+  const configuredTestSeconds = durationMinutes * 60;
 
   if (tokenClass !== className) {
     res.status(403).json({
@@ -932,12 +1235,15 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     return;
   }
 
-  // Update student profile full name if edited on entry form
   if (studentName !== student.fullName) {
     db.prepare('UPDATE users SET full_name = ? WHERE id = ?').run(studentName, student.id);
   }
 
-  // Check if student (or matching studentName + className) already has attempts for this subject & class
+  const allStudentAttemptRows = db
+    .prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC')
+    .all(student.id) as Array<Record<string, unknown>>;
+  const allStudentAttempts = allStudentAttemptRows.map(rowToAttempt);
+
   const existingRows = db
     .prepare(
       `SELECT * FROM exam_attempts
@@ -947,20 +1253,22 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     )
     .all(tokenSubject, tokenClass, student.id, studentName) as Array<Record<string, unknown>>;
 
+  let priorAttempts: ExamAttempt[] = [];
+  let nextAttemptNumber = 1;
+
   if (existingRows.length > 0) {
     const allAttempts = existingRows.map(rowToAttempt);
     const latest = allAttempts[0];
 
     if (latest.status === 'in_progress') {
-      // Check if all timers are 0
-      const totalRem = Object.values(latest.questionTimers).reduce((a, b) => a + Math.max(0, b), 0);
-      if (totalRem <= 0) {
+      if (latest.remainingSeconds <= 0) {
         const finalized = finalizeAttempt(latest, 'completed', 'Tidak dikerjakan (Habis Waktu)');
         broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
         res.json({
           mode: 'result',
           attempt: finalized,
           allAttempts: [finalized, ...allAttempts.slice(1)],
+          completedGroups: buildCompletedGroups([finalized, ...allStudentAttempts.filter((a) => a.id !== finalized.id)]),
           questions: buildOrderedQuestionsForAttempt(finalized),
         });
         return;
@@ -977,22 +1285,31 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
         mode: 'resume',
         attempt: latest,
         allAttempts,
+        completedGroups: buildCompletedGroups(allStudentAttempts),
         questions: buildOrderedQuestionsForAttempt(latest),
       });
       return;
     }
 
-    // Already finished -> show result directly!
-    res.json({
-      mode: 'result',
-      attempt: latest,
-      allAttempts,
-      questions: buildOrderedQuestionsForAttempt(latest),
-    });
-    return;
+    // After 3x cheat termination (or remedial token entry when < 70), go straight into Remedial on all questions
+    if (
+      (latest.status === 'terminated_cheat' || latest.score < 70) &&
+      latest.attemptNumber < 4
+    ) {
+      priorAttempts = allAttempts;
+      nextAttemptNumber = latest.attemptNumber + 1;
+    } else {
+      res.json({
+        mode: 'result',
+        attempt: latest,
+        allAttempts,
+        completedGroups: buildCompletedGroups(allStudentAttempts),
+        questions: buildOrderedQuestionsForAttempt(latest),
+      });
+      return;
+    }
   }
 
-  // Load questions for (subject, className)
   const qRows = db
     .prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ? ORDER BY created_at ASC')
     .all(tokenSubject, tokenClass) as Array<Record<string, unknown>>;
@@ -1008,10 +1325,8 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
   const shuffledQuestions = shuffleArray(questions);
   const questionOrder = shuffledQuestions.map((q) => q.id);
   const optionOrders: Record<string, string[]> = {};
-  const questionTimers: Record<string, number> = {};
 
   for (const q of shuffledQuestions) {
-    questionTimers[q.id] = q.durationSeconds || DEFAULT_QUESTION_DURATION[q.type];
     if (q.options.length > 0) {
       optionOrders[q.id] = shuffleArray(q.options.map((o) => o.id));
     }
@@ -1030,13 +1345,15 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     tokenCode,
     teacherId: tokenTeacherId,
     subject: tokenSubject,
-    attemptNumber: 1,
-    attemptLabel: getAttemptLabel(1),
+    attemptNumber: nextAttemptNumber,
+    attemptLabel: getAttemptLabel(nextAttemptNumber),
     status: 'in_progress',
     questionOrder,
     optionOrders,
     currentQuestionIndex: 0,
-    questionTimers,
+    questionTimers: {},
+    testDurationSeconds: configuredTestSeconds,
+    remainingSeconds: configuredTestSeconds,
     answers: {},
     cheatCount: 0,
     score: 0,
@@ -1051,9 +1368,9 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
       id, student_id, student_username, student_name, class_name, absent_number,
       token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
       status, question_order_json, option_orders_json, current_question_index,
-      question_timers_json, answers_json, cheat_count, score, device_type,
+      question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
       started_at, finished_at, last_heartbeat_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     attempt.id,
     attempt.studentId,
@@ -1072,6 +1389,8 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     JSON.stringify(attempt.optionOrders),
     attempt.currentQuestionIndex,
     JSON.stringify(attempt.questionTimers),
+    attempt.testDurationSeconds,
+    attempt.remainingSeconds,
     JSON.stringify(attempt.answers),
     attempt.cheatCount,
     attempt.score,
@@ -1081,12 +1400,14 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     attempt.lastHeartbeatAt
   );
 
+  syncDevSnapshotIfApplicable();
   broadcastToStaff({ type: 'monitor:update', timestamp: ts });
 
   res.status(201).json({
     mode: 'started',
     attempt,
-    allAttempts: [attempt],
+    allAttempts: [attempt, ...priorAttempts],
+    completedGroups: buildCompletedGroups(allStudentAttempts),
     questions: buildOrderedQuestionsForAttempt(attempt),
   });
 });
@@ -1112,10 +1433,16 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
   const latest = allAttempts[0];
 
   if (latest.status === 'in_progress') {
+    const allStudentRows = (
+      db.prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC').all(student.id) as Array<
+        Record<string, unknown>
+      >
+    ).map(rowToAttempt);
     res.json({
       mode: 'resume',
       attempt: latest,
       allAttempts,
+      completedGroups: buildCompletedGroups(allStudentRows),
       questions: buildOrderedQuestionsForAttempt(latest),
     });
     return;
@@ -1140,14 +1467,19 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     return;
   }
 
+  const tokRow = db
+    .prepare('SELECT duration_minutes FROM tokens WHERE subject = ? AND class_name = ? LIMIT 1')
+    .get(subject, className) as { duration_minutes?: number } | undefined;
+  const configuredTestSeconds = tokRow?.duration_minutes
+    ? Math.max(1, Number(tokRow.duration_minutes)) * 60
+    : latest.testDurationSeconds || 3600;
+
   const questions = qRows.map(rowToQuestion);
   const shuffledQuestions = shuffleArray(questions);
   const questionOrder = shuffledQuestions.map((q) => q.id);
   const optionOrders: Record<string, string[]> = {};
-  const questionTimers: Record<string, number> = {};
 
   for (const q of shuffledQuestions) {
-    questionTimers[q.id] = q.durationSeconds || DEFAULT_QUESTION_DURATION[q.type];
     if (q.options.length > 0) {
       optionOrders[q.id] = shuffleArray(q.options.map((o) => o.id));
     }
@@ -1172,7 +1504,9 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     questionOrder,
     optionOrders,
     currentQuestionIndex: 0,
-    questionTimers,
+    questionTimers: {},
+    testDurationSeconds: configuredTestSeconds,
+    remainingSeconds: configuredTestSeconds,
     answers: {},
     cheatCount: 0,
     score: 0,
@@ -1187,9 +1521,9 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
       id, student_id, student_username, student_name, class_name, absent_number,
       token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
       status, question_order_json, option_orders_json, current_question_index,
-      question_timers_json, answers_json, cheat_count, score, device_type,
+      question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
       started_at, finished_at, last_heartbeat_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     attempt.id,
     attempt.studentId,
@@ -1208,6 +1542,8 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     JSON.stringify(attempt.optionOrders),
     attempt.currentQuestionIndex,
     JSON.stringify(attempt.questionTimers),
+    attempt.testDurationSeconds,
+    attempt.remainingSeconds,
     JSON.stringify(attempt.answers),
     attempt.cheatCount,
     attempt.score,
@@ -1217,12 +1553,20 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     attempt.lastHeartbeatAt
   );
 
+  syncDevSnapshotIfApplicable();
   broadcastToStaff({ type: 'monitor:update', timestamp: ts });
+
+  const allStudentRows = (
+    db.prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC').all(student.id) as Array<
+      Record<string, unknown>
+    >
+  ).map(rowToAttempt);
 
   res.status(201).json({
     mode: 'started',
     attempt,
     allAttempts: [attempt, ...allAttempts],
+    completedGroups: buildCompletedGroups(allStudentRows),
     questions: buildOrderedQuestionsForAttempt(attempt),
   });
 });
@@ -1263,21 +1607,22 @@ app.post(
     if (incomingAnswers && typeof incomingAnswers === 'object') {
       for (const [qId, ans] of Object.entries(incomingAnswers)) {
         const q = qMap.get(qId);
-        const merged: StudentAnswerRecord = {
+        const merged = sanitizeIncomingAnswersForQuestion(q, {
           ...(nextAnswers[qId] || { questionId: qId, autoScoreRatio: 0, updatedAt: ts }),
           ...ans,
           questionId: qId,
           updatedAt: ts,
-        };
+        });
         merged.autoScoreRatio = q ? computeAutoScoreRatio(q, merged) : 0;
         nextAnswers[qId] = merged;
       }
     }
 
-    const nextTimers =
-      req.body?.questionTimers && typeof req.body.questionTimers === 'object'
-        ? { ...attempt.questionTimers, ...req.body.questionTimers }
-        : attempt.questionTimers;
+    // Preserve smaller remainingSeconds so time never jumps backwards
+    const nextRemaining =
+      typeof req.body?.remainingSeconds === 'number' && !Number.isNaN(req.body.remainingSeconds)
+        ? Math.max(0, Math.min(attempt.remainingSeconds, Math.floor(req.body.remainingSeconds)))
+        : attempt.remainingSeconds;
 
     const currentQuestionIndex =
       typeof req.body?.currentQuestionIndex === 'number'
@@ -1288,7 +1633,7 @@ app.post(
     const draftAttempt: ExamAttempt = {
       ...attempt,
       answers: nextAnswers,
-      questionTimers: nextTimers,
+      remainingSeconds: nextRemaining,
       currentQuestionIndex,
       deviceType,
       lastHeartbeatAt: ts,
@@ -1297,11 +1642,11 @@ app.post(
 
     db.prepare(
       `UPDATE exam_attempts
-       SET current_question_index = ?, question_timers_json = ?, answers_json = ?, score = ?, device_type = ?, last_heartbeat_at = ?
+       SET current_question_index = ?, remaining_seconds = ?, answers_json = ?, score = ?, device_type = ?, last_heartbeat_at = ?
        WHERE id = ?`
     ).run(
       currentQuestionIndex,
-      JSON.stringify(nextTimers),
+      nextRemaining,
       JSON.stringify(nextAnswers),
       draftAttempt.score,
       deviceType,
@@ -1310,7 +1655,7 @@ app.post(
     );
 
     broadcastToStaff({ type: 'monitor:update', timestamp: ts });
-    res.json({ ok: true, score: draftAttempt.score });
+    res.json({ ok: true, score: draftAttempt.score, remainingSeconds: nextRemaining });
   }
 );
 
@@ -1332,11 +1677,55 @@ app.post('/api/exam/cheat', requireAuth, requireRole('student'), (req: Authentic
 
   let attempt = rowToAttempt(row);
   if (attempt.status !== 'in_progress') {
-    res.json({ attempt, terminated: true });
+    res.json({
+      attempt,
+      terminated: true,
+      cheatCount: attempt.cheatCount,
+      remainingSeconds: attempt.remainingSeconds,
+    });
     return;
   }
 
+  let nextRemaining =
+    typeof req.body?.remainingSeconds === 'number' && !Number.isNaN(req.body.remainingSeconds)
+      ? Math.max(0, Math.min(attempt.remainingSeconds, Math.floor(req.body.remainingSeconds)))
+      : attempt.remainingSeconds;
+
   const ts = nowIso();
+  const strikeEventTypes = new Set([
+    'TAB_SWITCH',
+    'WINDOW_BLUR',
+    'SCREENSHOT_ATTEMPT',
+    'COPY_PASTE_ATTEMPT',
+    'DEVTOOLS_ATTEMPT',
+  ]);
+  const countsTowardStrike = strikeEventTypes.has(eventType);
+
+  let isRapidDuplicate = false;
+  if (countsTowardStrike) {
+    const recentStrike = db
+      .prepare(
+        `SELECT created_at FROM cheat_logs
+         WHERE attempt_id = ? AND event_type IN ('TAB_SWITCH', 'WINDOW_BLUR', 'SCREENSHOT_ATTEMPT', 'COPY_PASTE_ATTEMPT', 'DEVTOOLS_ATTEMPT')
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(attempt.id) as { created_at: string } | undefined;
+    if (recentStrike && Date.now() - new Date(recentStrike.created_at).getTime() < 900) {
+      isRapidDuplicate = true;
+    }
+  }
+
+  if (isRapidDuplicate) {
+    res.json({
+      cheatCount: attempt.cheatCount,
+      terminated: false,
+      penaltyType: 'none',
+      remainingSeconds: nextRemaining,
+      attempt,
+    });
+    return;
+  }
+
   const logId = genId('log');
   db.prepare(
     `INSERT INTO cheat_logs (id, attempt_id, student_id, student_name, class_name, subject, event_type, detail, question_number, device_type, created_at)
@@ -1355,27 +1744,37 @@ app.post('/api/exam/cheat', requireAuth, requireRole('student'), (req: Authentic
     ts
   );
 
-  // Count tab switches & window exits toward the 3-strike limit
-  const countsTowardStrike = eventType === 'TAB_SWITCH' || eventType === 'WINDOW_BLUR';
   let nextCheatCount = attempt.cheatCount;
+  let penaltyType: 'none' | 'deduct_60' | 'cap_45' | 'terminated' = 'none';
+
   if (countsTowardStrike) {
     nextCheatCount += 1;
-    db.prepare('UPDATE exam_attempts SET cheat_count = ?, last_heartbeat_at = ? WHERE id = ?').run(
-      nextCheatCount,
-      ts,
-      attempt.id
-    );
     attempt.cheatCount = nextCheatCount;
+
+    if (nextCheatCount === 1) {
+      nextRemaining = Math.max(0, nextRemaining - 60);
+      penaltyType = 'deduct_60';
+    } else if (nextCheatCount === 2) {
+      nextRemaining = Math.min(nextRemaining, 45);
+      penaltyType = 'cap_45';
+    }
+
+    attempt.remainingSeconds = nextRemaining;
+    db.prepare(
+      'UPDATE exam_attempts SET cheat_count = ?, remaining_seconds = ?, last_heartbeat_at = ? WHERE id = ?'
+    ).run(nextCheatCount, nextRemaining, ts, attempt.id);
   }
 
   let terminated = false;
   if (nextCheatCount >= 3) {
+    penaltyType = 'terminated';
     attempt = finalizeAttempt(
       attempt,
       'terminated_cheat',
       'Tidak dikerjakan (Terlalu banyak keluar masuk tab/aplikasi)'
     );
     terminated = true;
+    syncDevSnapshotIfApplicable();
   }
 
   broadcastToStaff({
@@ -1398,12 +1797,29 @@ app.post('/api/exam/cheat', requireAuth, requireRole('student'), (req: Authentic
   });
   broadcastToStaff({ type: 'monitor:update', timestamp: ts });
 
-  res.json({ cheatCount: nextCheatCount, terminated, attempt });
+  const allStudentRows = (
+    db
+      .prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC')
+      .all(attempt.studentId) as Array<Record<string, unknown>>
+  ).map(rowToAttempt);
+
+  res.json({
+    cheatCount: nextCheatCount,
+    terminated,
+    penaltyType,
+    remainingSeconds: nextRemaining,
+    attempt,
+    allAttempts: allStudentRows.filter(
+      (a) => a.subject === attempt.subject && a.className === attempt.className
+    ),
+    completedGroups: buildCompletedGroups(allStudentRows),
+  });
 });
 
 app.post('/api/exam/submit', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
   const attemptId = String(req.body?.attemptId || '');
   const reason = String(req.body?.reason || 'Tidak dikerjakan');
+  const autoTimeout = Boolean(req.body?.autoTimeout);
   const row = db
     .prepare('SELECT * FROM exam_attempts WHERE id = ? AND student_id = ?')
     .get(attemptId, req.user!.id) as Record<string, unknown> | undefined;
@@ -1423,37 +1839,90 @@ app.post('/api/exam/submit', requireAuth, requireRole('student'), (req: Authenti
       return [q.id, q];
     }));
 
+    if (typeof req.body?.remainingSeconds === 'number' && !Number.isNaN(req.body.remainingSeconds)) {
+      attempt.remainingSeconds = Math.max(
+        0,
+        Math.min(attempt.remainingSeconds, Math.floor(req.body.remainingSeconds))
+      );
+    }
+
     if (req.body?.answers && typeof req.body.answers === 'object') {
       const ts = nowIso();
       for (const [qId, ans] of Object.entries(req.body.answers as Record<string, Partial<StudentAnswerRecord>>)) {
         const q = qMap.get(qId);
-        const merged: StudentAnswerRecord = {
+        const merged = sanitizeIncomingAnswersForQuestion(q, {
           ...(attempt.answers[qId] || { questionId: qId, autoScoreRatio: 0, updatedAt: ts }),
           ...ans,
           questionId: qId,
           updatedAt: ts,
-        };
+        });
         merged.autoScoreRatio = q ? computeAutoScoreRatio(q, merged) : 0;
         attempt.answers[qId] = merged;
       }
     }
 
+    if (!autoTimeout && attempt.remainingSeconds > 0) {
+      // Enforce answering ALL questions before manual completion
+      for (let i = 0; i < attempt.questionOrder.length; i++) {
+        const qId = attempt.questionOrder[i];
+        const ans = attempt.answers[qId];
+        const hasResp =
+          ans &&
+          ((ans.selectedKeys && ans.selectedKeys.length > 0) ||
+            (ans.bsAnswers && Object.keys(ans.bsAnswers).length > 0) ||
+            (ans.matchingAnswers && Object.keys(ans.matchingAnswers).length > 0) ||
+            (ans.textAnswer && ans.textAnswer.trim().length > 0));
+        if (!hasResp) {
+          res.status(400).json({
+            error: `Soal No. ${i + 1} belum dijawab. Anda harus mengerjakan semua soal terlebih dahulu.`,
+            unansweredIndex: i,
+          });
+          return;
+        }
+      }
+
+      // Minimum completion wait time based on Admin/Guru configured test duration
+      const testDurationSeconds = attempt.testDurationSeconds || 3600;
+      const minWaitSeconds =
+        testDurationSeconds >= 1800 ? 600 : Math.floor(testDurationSeconds / 3);
+      const elapsedSeconds = Math.max(
+        0,
+        Math.floor((Date.now() - new Date(attempt.startedAt).getTime()) / 1000)
+      );
+      if (elapsedSeconds + 2 < minWaitSeconds) {
+        const waitLeft = minWaitSeconds - elapsedSeconds;
+        res.status(400).json({
+          error: `Tombol Selesaikan Tes belum aktif. Tunggu ${Math.ceil(waitLeft)} detik lagi sebelum mengumpulkan jawaban.`,
+          remainingWaitSeconds: waitLeft,
+        });
+        return;
+      }
+    }
+
+    db.prepare('UPDATE exam_attempts SET remaining_seconds = ? WHERE id = ?').run(
+      attempt.remainingSeconds,
+      attempt.id
+    );
     attempt = finalizeAttempt(attempt, 'completed', reason);
+    syncDevSnapshotIfApplicable();
     broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
   }
 
-  const allAttempts = (
+  const allStudentRows = (
     db
-      .prepare(
-        'SELECT * FROM exam_attempts WHERE student_id = ? AND subject = ? AND class_name = ? ORDER BY attempt_number DESC'
-      )
-      .all(attempt.studentId, attempt.subject, attempt.className) as Array<Record<string, unknown>>
+      .prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC')
+      .all(attempt.studentId) as Array<Record<string, unknown>>
   ).map(rowToAttempt);
+
+  const allAttempts = allStudentRows.filter(
+    (a) => a.subject === attempt.subject && a.className === attempt.className
+  );
 
   res.json({
     mode: 'result',
     attempt,
     allAttempts,
+    completedGroups: buildCompletedGroups(allStudentRows),
     questions: buildOrderedQuestionsForAttempt(attempt),
   });
 });
@@ -1633,6 +2102,7 @@ app.post(
       attempt.id
     );
 
+    syncDevSnapshotIfApplicable();
     broadcastSyncToAll('rekap');
     res.json({ ok: true, score: newScore, attempt: { ...attempt, score: newScore } });
   }
@@ -1651,6 +2121,76 @@ app.get(
   }
 );
 
+// ---------- PERSISTENT SNAPSHOT BACKUP & RESTORE (DEV + DEPLOY) ----------
+
+app.get(
+  '/api/system/backup',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const scope =
+      req.user!.role === 'teacher'
+        ? { role: 'teacher' as const, subjects: req.user!.subjects, classes: req.user!.classes }
+        : undefined;
+    const dbMeta = getDbInstanceMeta();
+    const snapshot = buildPortableSnapshot(scope);
+    res.json({ dbMeta, snapshot });
+  }
+);
+
+app.post(
+  '/api/system/restore',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const incoming = req.body?.snapshot;
+    if (!incoming || typeof incoming !== 'object') {
+      res.status(400).json({ error: 'Format file backup tidak valid.' });
+      return;
+    }
+
+    const mode = req.body?.mode === 'manual_import' ? 'manual_import' : 'auto_merge';
+    const allowOverwrite = mode === 'manual_import' && req.body?.overwrite === true;
+    const scope =
+      req.user!.role === 'teacher'
+        ? { role: 'teacher' as const, subjects: req.user!.subjects, classes: req.user!.classes }
+        : undefined;
+
+    try {
+      const restored = mergeSnapshotIntoDb(incoming, {
+        scope,
+        respectLocalDeletes: mode !== 'manual_import',
+        allowOverwrite,
+        fallbackTeacherId: req.user!.id,
+      });
+
+      const totalChanged =
+        restored.usersAdded +
+        restored.tokensAdded +
+        restored.questionsAdded +
+        restored.attemptsAdded +
+        restored.cheatLogsAdded;
+
+      if (totalChanged > 0 || allowOverwrite) {
+        syncDevSnapshotIfApplicable({ incrementMutation: true });
+        broadcastSyncToAll('system_restore');
+        broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+      }
+
+      res.json({
+        ok: true,
+        restored,
+        totalChanged,
+        dbMeta: getDbInstanceMeta(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gagal memulihkan cadangan data.',
+      });
+    }
+  }
+);
+
 // ---------- HTTP + WEBSOCKET + VITE SERVER ----------
 
 const server = http.createServer(app);
@@ -1658,7 +2198,9 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url || '/ws', 'http://localhost');
-  const token = url.searchParams.get('token') || '';
+  const cookies = parseCookies(req.headers.cookie);
+  const qToken = url.searchParams.get('token') || '';
+  const token = (qToken && qToken !== 'cookie-session' ? qToken : '') || cookies['tka_session'] || '';
   const user = getUserByBearerToken(token);
   if (!user) {
     ws.close(4001, 'Unauthorized');
@@ -1710,6 +2252,15 @@ async function startServer() {
       }
     });
   }
+
+  // Rotate expired 10-minute tokens automatically every 15 seconds
+  setInterval(() => {
+    try {
+      checkAndBroadcastTokenRotation();
+    } catch {
+      // ignore transient errors
+    }
+  }, 15000);
 
   const PORT = Number(process.env.PORT || 3000);
   server.listen(PORT, '0.0.0.0', () => {

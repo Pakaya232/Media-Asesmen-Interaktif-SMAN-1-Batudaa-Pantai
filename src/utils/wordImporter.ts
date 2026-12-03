@@ -22,7 +22,6 @@ function ommlNodeToLatex(node: Element): string {
   }
 
   if (local === 'f') {
-    // Fraction: <m:num> / <m:den>
     const num = Array.from(node.children).find((c) => c.localName === 'num');
     const den = Array.from(node.children).find((c) => c.localName === 'den');
     const numTxt = num ? childrenToLatex(num) : '';
@@ -98,7 +97,6 @@ async function preprocessDocxWithMathAndAlignments(
   const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
   const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
-  // Extract paragraph alignments in order
   const alignments: string[] = [];
   const paragraphs = Array.from(xmlDoc.getElementsByTagNameNS(W_NS, 'p'));
   for (const p of paragraphs) {
@@ -111,7 +109,6 @@ async function preprocessDocxWithMathAndAlignments(
     else alignments.push('left');
   }
 
-  // Replace every <m:oMath> with a <w:r><w:t>$...$</w:t></w:r> so Mammoth preserves equations!
   const oMaths = Array.from(xmlDoc.getElementsByTagName('*')).filter(
     (el) => el.localName === 'oMath'
   );
@@ -153,6 +150,74 @@ function stripTags(html: string): string {
   return (div.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
+function extractReferencedQuestionNumbers(text: string): number[] | null {
+  const norm = text.replace(/\s+/g, ' ').trim();
+  const match = norm.match(
+    /(?:(?:untuk\s+(?:menjawab\s+)?)?(?:soal|pertanyaan)\s*(?:nomor|no\.?)?\s*|nomor\s+|no\.?\s+)([0-9]+(?:\s*(?:,|dan|&|-|–|—|s\.?d\.?|s\/d)\s*[0-9]+)*)/i
+  );
+  if (!match) return null;
+
+  const expr = match[1];
+  const nums = new Set<number>();
+  const parts = expr.split(/\s*(?:,|dan|&)\s*/i);
+  for (const part of parts) {
+    const range = part.match(/(\d+)\s*(?:-|–|—|s\.?d\.?|s\/d)\s*(\d+)/i);
+    if (range) {
+      const start = Number(range[1]);
+      const end = Number(range[2]);
+      if (start > 0 && end >= start && end - start <= 100) {
+        for (let n = start; n <= end; n++) nums.add(n);
+      }
+    } else {
+      const single = part.match(/\b(\d+)\b/);
+      if (single) {
+        const n = Number(single[1]);
+        if (n > 0 && n <= 200) nums.add(n);
+      }
+    }
+  }
+  return nums.size > 0 ? Array.from(nums) : null;
+}
+
+function isStimulusHeaderText(text: string): boolean {
+  const norm = text.trim();
+  if (!norm) return false;
+  if (/^(?:WACANA|STIMULUS|TEKS\s+(?:BACAAN|WACANA|INFORMASI)?|INFOGRAFIS|KASUS|CERITA|ARTIKEL|KUTIPAN|ILUSTRASI|GAMBAR|TABEL|GRAFIK)\b/i.test(norm)) {
+    return true;
+  }
+  if (
+    /(?:bacalah|cermatilah|perhatikan(?:lah)?|simak(?:lah)?|amati(?:lah)?)\s+(?:wacana|teks|stimulus|kutipan|paragraf|artikel|berita|dialog|percakapan|tabel|grafik|gambar|ilustrasi|data|kasus|kisah|ayat|hadis)/i.test(
+      norm
+    ) &&
+    /(?:untuk\s+(?:menjawab\s+)?soal|soal\s+nomor|nomor\s+\d+|berikut\s*!|berikut\s*:)/i.test(norm)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isQuestionMetaSkipLine(text: string): boolean {
+  return /^(?:Pembahasan|Penjelasan|Indikator|Materi|Tingkat\s*Kesukaran|Level\s*Kognitif|Kompetensi\s*Dasar|Skor|Bobot)\s*[:=]/i.test(
+    text.trim()
+  );
+}
+
+function isTemplateBannerLine(text: string): boolean {
+  return /^(?:FORMAT TEMPLATE IMPOR SOAL|Simpan dokumen ini sebagai \.docx)/i.test(text.trim());
+}
+
+function startsNewQuestionElement(el: Element): { matches: boolean; qNum: number | null } {
+  const text = (el.textContent || '').trim();
+  const numMatch = text.match(/^(?:Soal\s*)?(?:No\.?\s*)?(\d+)\s*[\.\):]\s+/i);
+  if (numMatch) {
+    return { matches: true, qNum: Number(numMatch[1]) };
+  }
+  if (/^\[(PGK|PG|BS|MENJODOHKAN|ISIAN|URAIAN)\]/i.test(text)) {
+    return { matches: true, qNum: null };
+  }
+  return { matches: false, qNum: null };
+}
+
 function parseSingleQuestionBlock(
   blockElements: Element[],
   subject: string,
@@ -160,7 +225,6 @@ function parseSingleQuestionBlock(
 ): ImportedQuestionDraft | null {
   if (blockElements.length === 0) return null;
 
-  // Detect explicit type marker like [PG], [PGK], [BS], [MENJODOHKAN], [ISIAN], [URAIAN]
   const fullPlain = blockElements.map((el) => el.textContent || '').join('\n');
   let detectedType: QuestionType = 'PG';
 
@@ -183,6 +247,7 @@ function parseSingleQuestionBlock(
   let shortAnswerKey = '';
   let essayKeywords = '';
   let inOptionsSection = false;
+  let sawFirstQuestionHeading = false;
 
   for (const el of blockElements) {
     const tag = el.tagName.toLowerCase();
@@ -190,13 +255,14 @@ function parseSingleQuestionBlock(
     const text = (el.textContent || '').trim();
 
     if (!text && !el.querySelector('img, table')) continue;
+    if (isQuestionMetaSkipLine(text)) continue;
 
-    // Clean leading question number (e.g. "1. " or "Soal 1:") & type marker from first text element
-    let cleanedHtml = rawHtml
-      .replace(/\[(PGK|PG|BS|MENJODOHKAN|ISIAN|URAIAN)\]/gi, '')
-      .replace(/(<p[^>]*>)\s*(?:Soal\s*)?\d+\s*[\.\):]\s*/i, '$1');
+    let cleanedHtml = rawHtml.replace(/\[(PGK|PG|BS|MENJODOHKAN|ISIAN|URAIAN)\]/gi, '');
+    if (!sawFirstQuestionHeading && /^(?:Soal\s*)?(?:No\.?\s*)?\d+\s*[\.\):]\s*/i.test(text)) {
+      cleanedHtml = cleanedHtml.replace(/(<p[^>]*>)\s*(?:Soal\s*)?(?:No\.?\s*)?\d+\s*[\.\):]\s*/i, '$1');
+      sawFirstQuestionHeading = true;
+    }
 
-    // Check Kunci / Jawaban line
     const kunciMatch = text.match(/^(?:Kunci(?:\s*Jawaban)?|Jawaban)\s*[:=]\s*(.+)$/i);
     if (kunciMatch) {
       const val = kunciMatch[1].trim();
@@ -219,7 +285,18 @@ function parseSingleQuestionBlock(
           const m = pair.match(/(?:\d+\s*[-=:>]\s*)?([A-E1-5])/i);
           if (m && matchingStatements[idx]) {
             const code = m[1].toUpperCase();
-            const mapNum: Record<string, string> = { A: 'M1', B: 'M2', C: 'M3', D: 'M4', E: 'M5', '1': 'M1', '2': 'M2', '3': 'M3', '4': 'M4', '5': 'M5' };
+            const mapNum: Record<string, string> = {
+              A: 'M1',
+              B: 'M2',
+              C: 'M3',
+              D: 'M4',
+              E: 'M5',
+              '1': 'M1',
+              '2': 'M2',
+              '3': 'M3',
+              '4': 'M4',
+              '5': 'M5',
+            };
             matchingStatements[idx].correctOptionId = mapNum[code] || 'M1';
           }
         });
@@ -231,13 +308,17 @@ function parseSingleQuestionBlock(
       continue;
     }
 
-    // Keep tables and images inside stimulus
     if (tag === 'table' || el.querySelector('table') || (!text && el.querySelector('img'))) {
-      // Check if it's a Benar-Salah table (3 statement rows)
       if (detectedType === 'BS' && tag === 'table') {
-        const rows = Array.from(el.querySelectorAll('tr')).slice(1); // skip header
-        if (rows.length >= 2 && rows.length <= 5) {
-          rows.forEach((tr, idx) => {
+        const rows = Array.from(el.querySelectorAll('tr'));
+        const firstRowText = (rows[0]?.textContent || '').toUpperCase();
+        const looksLikeBsTable =
+          firstRowText.includes('PERNYATAAN') ||
+          firstRowText.includes('BENAR') ||
+          firstRowText.includes('SALAH') ||
+          firstRowText.includes('STATUS');
+        if (looksLikeBsTable && rows.length >= 3 && rows.length <= 6) {
+          rows.slice(1).forEach((tr, idx) => {
             const cells = Array.from(tr.querySelectorAll('td, th'));
             if (cells.length >= 1) {
               const stmtText = cells[0].innerHTML.trim();
@@ -257,7 +338,6 @@ function parseSingleQuestionBlock(
       continue;
     }
 
-    // Detect PG/PGK/Menjodohkan Option lines: A. ..., B. ..., etc.
     const optMatch = text.match(/^([A-E])\s*[\.\)]\s*(.+)$/i);
     if (optMatch && (detectedType === 'PG' || detectedType === 'PGK' || detectedType === 'MENJODOHKAN')) {
       inOptionsSection = true;
@@ -274,9 +354,9 @@ function parseSingleQuestionBlock(
       continue;
     }
 
-    // Detect BS or Menjodohkan numbered statements: S1. ..., P1. ..., or (-) ...
     const stmtMatch = text.match(/^(?:P|S|Pernyataan)\s*(\d+)\s*[\.\):]\s*(.+)$/i);
     if (stmtMatch && (detectedType === 'BS' || detectedType === 'MENJODOHKAN')) {
+      inOptionsSection = true;
       const idx = Number(stmtMatch[1]);
       let bodyText = el.innerHTML.replace(/^(?:P|S|Pernyataan)\s*\d+\s*[\.\):]\s*/i, '').trim();
       if (detectedType === 'BS') {
@@ -306,7 +386,6 @@ function parseSingleQuestionBlock(
     }
   }
 
-  // Normalize structure to exact TKA rules
   if (detectedType === 'PG' || detectedType === 'PGK') {
     const letters = ['A', 'B', 'C', 'D', 'E'];
     while (options.length < 5) {
@@ -365,6 +444,12 @@ function parseSingleQuestionBlock(
   };
 }
 
+function buildStimulusHtmlFromElements(elements: Element[]): string {
+  const inner = elements.map((el) => el.outerHTML).join('\n').trim();
+  if (!inner) return '';
+  return `<div class="tka-stimulus-box" style="background:#f8fafc;border-left:4px solid #0284c7;padding:12px 14px;border-radius:8px;margin-bottom:12px;">\n${inner}\n</div>`;
+}
+
 export async function parseWordDocumentToQuestions(
   file: File,
   subject: string,
@@ -390,28 +475,184 @@ export async function parseWordDocumentToQuestions(
   const root = doc.body.firstElementChild;
   if (!root) return { questions: [], rawHtmlPreview: alignedHtml };
 
-  const blocks: Element[][] = [];
-  let currentBlock: Element[] = [];
-
+  // Flatten top-level children; unwrap <ol> only if its <li> items look like numbered questions
+  const flattenedChildren: Element[] = [];
   for (const child of Array.from(root.children)) {
-    const text = (child.textContent || '').trim();
-    const startsNewQuestion =
-      /^(?:Soal\s*)?\d+\s*[\.\):]\s+/i.test(text) ||
-      /^\[(PGK|PG|BS|MENJODOHKAN|ISIAN|URAIAN)\]/i.test(text);
+    if (child.tagName.toLowerCase() === 'ol') {
+      const items = Array.from(child.children).filter((li) => li.tagName.toLowerCase() === 'li');
+      const olText = items.map((li) => li.textContent || '').join('\n');
+      const looksLikeQuestionList =
+        items.length > 0 &&
+        (/\[(PGK|PG|BS|MENJODOHKAN|ISIAN|URAIAN)\]/i.test(olText) ||
+          items.some((li) => /\n\s*[A-E]\s*[\.\)]/m.test(li.textContent || '')));
+      if (looksLikeQuestionList) {
+        items.forEach((li, liIdx) => {
+          const p = doc.createElement('p');
+          p.style.textAlign = 'justify';
+          p.innerHTML = `${liIdx + 1}. ${li.innerHTML}`;
+          flattenedChildren.push(p);
+        });
+        continue;
+      }
+    }
+    flattenedChildren.push(child);
+  }
 
-    if (startsNewQuestion && currentBlock.length > 0) {
-      blocks.push(currentBlock);
-      currentBlock = [child];
-    } else {
-      currentBlock.push(child);
+  interface QuestionBlockRecord {
+    qNum: number | null;
+    elements: Element[];
+  }
+  interface StimulusRecord {
+    html: string;
+    targetNumbers: number[] | null;
+    nextBlockIndex: number;
+  }
+
+  const questionBlocks: QuestionBlockRecord[] = [];
+  const stimulusRecords: StimulusRecord[] = [];
+
+  let currentBlock: QuestionBlockRecord | null = null;
+  let currentSawOptionsOrKunci = false;
+  let currentClosed = false;
+  let pendingStimulusEls: Element[] = [];
+  let pendingStimulusRefs: number[] | null = null;
+
+  const flushPendingStimulus = (nextBlockIndex: number) => {
+    const meaningful = pendingStimulusEls.filter((el) => {
+      const txt = (el.textContent || '').trim();
+      if (!txt && !el.querySelector('img, table')) return false;
+      if (isTemplateBannerLine(txt)) return false;
+      if (el.tagName.toLowerCase() === 'hr') return false;
+      return true;
+    });
+    if (meaningful.length > 0) {
+      const html = buildStimulusHtmlFromElements(meaningful);
+      if (html) {
+        stimulusRecords.push({
+          html,
+          targetNumbers: pendingStimulusRefs,
+          nextBlockIndex,
+        });
+      }
+    }
+    pendingStimulusEls = [];
+    pendingStimulusRefs = null;
+  };
+
+  for (const child of flattenedChildren) {
+    const tag = child.tagName.toLowerCase();
+    const text = (child.textContent || '').trim();
+
+    if (tag === 'hr') {
+      if (currentBlock && currentSawOptionsOrKunci) {
+        currentClosed = true;
+      }
+      continue;
+    }
+
+    if (!text && !child.querySelector('img, table')) continue;
+
+    const qStart = startsNewQuestionElement(child);
+    if (qStart.matches) {
+      if (currentBlock) {
+        questionBlocks.push(currentBlock);
+      }
+      if (pendingStimulusEls.length > 0) {
+        flushPendingStimulus(questionBlocks.length);
+      }
+      currentBlock = { qNum: qStart.qNum, elements: [child] };
+      currentSawOptionsOrKunci = false;
+      currentClosed = false;
+      continue;
+    }
+
+    if (!currentBlock || currentClosed) {
+      if (isQuestionMetaSkipLine(text) || isTemplateBannerLine(text)) continue;
+      pendingStimulusEls.push(child);
+      if (isStimulusHeaderText(text) || /nomor\s+\d+/i.test(text)) {
+        const refs = extractReferencedQuestionNumbers(text);
+        if (refs && refs.length > 0) {
+          pendingStimulusRefs = refs;
+        }
+      }
+      continue;
+    }
+
+    // Inside an active question block
+    if (currentSawOptionsOrKunci && isStimulusHeaderText(text)) {
+      // Stimulus for the NEXT question(s) started immediately after options without a Kunci line!
+      questionBlocks.push(currentBlock);
+      currentBlock = null;
+      currentSawOptionsOrKunci = false;
+      currentClosed = false;
+
+      pendingStimulusEls.push(child);
+      const refs = extractReferencedQuestionNumbers(text);
+      if (refs && refs.length > 0) {
+        pendingStimulusRefs = refs;
+      }
+      continue;
+    }
+
+    currentBlock.elements.push(child);
+
+    if (
+      /^[A-E]\s*[\.\)]\s*.+/i.test(text) ||
+      /^(?:P|S|Pernyataan)\s*\d+\s*[\.\):]\s*.+/i.test(text)
+    ) {
+      currentSawOptionsOrKunci = true;
+    } else if (/^(?:Kunci(?:\s*Jawaban)?|Jawaban)\s*[:=]\s*/i.test(text)) {
+      currentSawOptionsOrKunci = true;
+      currentClosed = true;
+    } else if (tag === 'table') {
+      const firstRowText = (child.querySelector('tr')?.textContent || '').toUpperCase();
+      if (
+        firstRowText.includes('PERNYATAAN') ||
+        firstRowText.includes('BENAR') ||
+        firstRowText.includes('STATUS')
+      ) {
+        currentSawOptionsOrKunci = true;
+      }
     }
   }
-  if (currentBlock.length > 0) {
-    blocks.push(currentBlock);
+
+  if (currentBlock) {
+    questionBlocks.push(currentBlock);
   }
 
-  const parsed = blocks
-    .map((b) => parseSingleQuestionBlock(b, subject, className))
+  const parsedEntries = questionBlocks.map((blk, idx) => ({
+    qNum: blk.qNum ?? idx + 1,
+    blockIndex: idx,
+    draft: parseSingleQuestionBlock(blk.elements, subject, className),
+  }));
+
+  // Attach captured stimuli (both shared number-referenced and preceding single stimuli)
+  for (const stim of stimulusRecords) {
+    if (stim.targetNumbers && stim.targetNumbers.length > 0) {
+      const targetSet = new Set(stim.targetNumbers);
+      let matchedAny = false;
+      for (const entry of parsedEntries) {
+        if (entry.draft && (targetSet.has(entry.qNum) || targetSet.has(entry.blockIndex + 1))) {
+          entry.draft.promptHtml = `${stim.html}\n${entry.draft.promptHtml}`;
+          matchedAny = true;
+        }
+      }
+      if (!matchedAny) {
+        const fallback = parsedEntries[stim.nextBlockIndex];
+        if (fallback?.draft) {
+          fallback.draft.promptHtml = `${stim.html}\n${fallback.draft.promptHtml}`;
+        }
+      }
+    } else {
+      const target = parsedEntries[stim.nextBlockIndex];
+      if (target?.draft) {
+        target.draft.promptHtml = `${stim.html}\n${target.draft.promptHtml}`;
+      }
+    }
+  }
+
+  const parsed = parsedEntries
+    .map((e) => e.draft)
     .filter((q): q is ImportedQuestionDraft => q !== null);
 
   return {
@@ -428,9 +669,12 @@ export function downloadWordTemplateDoc() {
   <head><meta charset="utf-8"><title>Template Soal TKA SMAN 1 Batudaa Pantai</title></head>
   <body style="font-family: Calibri, sans-serif; font-size: 11pt;">
     <p><b>FORMAT TEMPLATE IMPOR SOAL OTOMATIS TKA — SMAN 1 BATUDAA PANTAI</b></p>
-    <p>Simpan dokumen ini sebagai <b>.docx</b> di Microsoft Word setelah mengedit soal, gambar, grafik, tabel, atau rumus matematika.</p>
+    <p>Simpan dokumen ini sebagai .docx di Microsoft Word setelah mengedit stimulus, soal, gambar, grafik, tabel, atau rumus matematika.</p>
     <hr/>
-    <p style="text-align: justify;">1. [PG] Perhatikan fungsi permintaan $Q_d = 80 - 2P$. Jika harga barang naik dari Rp15 menjadi Rp20, maka jumlah barang yang diminta adalah...</p>
+    <p><b>WACANA 1 — Bacalah teks berikut untuk menjawab soal nomor 1 dan 2!</b></p>
+    <p style="text-align: justify;">Pada kuartal ketiga tahun berjalan, harga komoditas cabai rawit di wilayah Gorontalo berfluktuasi akibat perubahan musim. Diketahui fungsi permintaan pasar memenuhi $Q_d = 80 - 2P$.</p>
+
+    <p style="text-align: justify;">1. [PG] Jika harga barang naik dari Rp15 menjadi Rp20, maka jumlah barang yang diminta berdasarkan Wacana 1 adalah...</p>
     <p>A. 30 unit</p>
     <p>B. 40 unit</p>
     <p>C. 50 unit</p>
@@ -438,7 +682,7 @@ export function downloadWordTemplateDoc() {
     <p>E. 70 unit</p>
     <p>Kunci: B</p>
 
-    <p style="text-align: justify;">2. [PGK] Pilih 3 instrumen kebijakan fiskal yang dilakukan pemerintah untuk mengatasi resesi ekonomi!</p>
+    <p style="text-align: justify;">2. [PGK] Pilih 3 instrumen kebijakan fiskal yang dilakukan pemerintah untuk mengatasi gejolak harga dan resesi ekonomi!</p>
     <p>A. Menurunkan tarif pajak penghasilan</p>
     <p>B. Meningkatkan belanja infrastruktur negara</p>
     <p>C. Memberikan subsidi UMKM dan bantuan langsung</p>

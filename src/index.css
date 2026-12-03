@@ -27,6 +27,9 @@
 .tka-rich-content {
   line-height: 1.7;
   color: #1E293B;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
 }
 
 .tka-rich-content p {
@@ -39,6 +42,7 @@
 
 .tka-rich-content table {
   width: 100%;
+  max-width: 100%;
   border-collapse: collapse;
   margin: 0.85rem 0;
   font-size: 0.92rem;
@@ -50,6 +54,7 @@
   padding: 0.5rem 0.75rem;
   text-align: left;
   vertical-align: top;
+  word-break: break-word;
 }
 
 .tka-rich-content th {

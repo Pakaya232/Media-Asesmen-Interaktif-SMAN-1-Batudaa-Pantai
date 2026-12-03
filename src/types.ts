@@ -77,6 +77,8 @@ export interface SubjectToken {
   subject: string;
   className: string;
   isActive: boolean;
+  durationMinutes: number;
+  expiresAt: string;
   createdAt: string;
   questionCount?: number;
 }
@@ -114,7 +116,9 @@ export interface ExamAttempt {
   questionOrder: string[];
   optionOrders: Record<string, string[]>; // questionId -> shuffled option ids
   currentQuestionIndex: number;
-  questionTimers: Record<string, number>; // questionId -> remaining seconds
+  questionTimers: Record<string, number>; // legacy/optional per-question map
+  testDurationSeconds: number; // Per-test duration configured by Admin/Guru
+  remainingSeconds: number; // Live remaining seconds for the whole test
   answers: Record<string, StudentAnswerRecord>;
   cheatCount: number;
   score: number; // 0..100
@@ -182,6 +186,25 @@ export interface SyncDiagnosticIssue {
   fixAction?: string;
 }
 
+export interface DbInstanceMeta {
+  dbInstanceId: string;
+  runtimeMutations: number;
+}
+
+export interface PortableDatabaseSnapshot {
+  formatVersion: 1;
+  exportedAt: string;
+  dbInstanceId: string;
+  runtimeMutations: number;
+  classes?: string[];
+  users: UserAccount[];
+  tokens: SubjectToken[];
+  questions: Question[];
+  examAttempts: ExamAttempt[];
+  cheatLogs: CheatLogEntry[];
+  deletedIds?: string[];
+}
+
 export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   PG: 'Pilihan Ganda (5 Opsi, 1 Benar)',
   PGK: 'Pilihan Ganda Kompleks (5 Opsi, 3 Benar)',
@@ -201,6 +224,7 @@ export const DEFAULT_QUESTION_DURATION: Record<QuestionType, number> = {
 };
 
 export const DEFAULT_SUBJECTS = [
+  'Agama Islam',
   'Ekonomi',
   'Akuntansi',
   'Matematika',
@@ -220,6 +244,7 @@ export const DEFAULT_CLASSES = [
   'XI-IPS-1',
   'XI-IPS-2',
   'XI-IPA-1',
+  'XII',
   'XII-IPS-1',
   'XII-IPS-2',
   'XII-IPA-1',

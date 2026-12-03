@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
-import { Download, FileUp, Trash2, UploadCloud, X } from 'lucide-react';
-import type { Question, QuestionType } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, Edit3, FileUp, PlusCircle, Trash2, UploadCloud, X } from 'lucide-react';
+import type { QuestionType } from '../types';
 import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS, QUESTION_TYPE_LABELS } from '../types';
 import {
   downloadWordTemplateDoc,
@@ -34,7 +34,23 @@ export function WordImportModal({
   const [fileName, setFileName] = useState('');
   const [drafts, setDrafts] = useState<ImportedQuestionDraft[]>([]);
   const [error, setError] = useState('');
+  const [editingPromptIndex, setEditingPromptIndex] = useState<number | null>(null);
+  const [sharedStimulusOpen, setSharedStimulusOpen] = useState(false);
+  const [sharedStimulusText, setSharedStimulusText] = useState('');
+  const [sharedTargetNums, setSharedTargetNums] = useState('1');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!subjectChoices.includes(subject) && subjectChoices.length > 0) {
+      setSubject(subjectChoices[0]);
+    }
+  }, [subjectChoices, subject]);
+
+  useEffect(() => {
+    if (!classChoices.includes(className) && classChoices.length > 0) {
+      setClassName(classChoices[0]);
+    }
+  }, [classChoices, className]);
 
   if (!isOpen) return null;
 
@@ -55,11 +71,48 @@ export function WordImportModal({
         );
       }
       setDrafts(questions);
+      setEditingPromptIndex(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal membaca dokumen Word.');
     } finally {
       setParsing(false);
     }
+  };
+
+  const handleApplySharedStimulus = () => {
+    const cleanText = sharedStimulusText.trim();
+    if (!cleanText || drafts.length === 0) return;
+
+    const indices = new Set<number>();
+    const parts = sharedTargetNums.split(/[,;\s]+/).map((p) => p.trim()).filter(Boolean);
+    for (const part of parts) {
+      const range = part.match(/^(\d+)-(\d+)$/);
+      if (range) {
+        const s = Number(range[1]);
+        const e = Number(range[2]);
+        for (let n = s; n <= e; n++) {
+          if (n >= 1 && n <= drafts.length) indices.add(n - 1);
+        }
+      } else {
+        const n = Number(part);
+        if (n >= 1 && n <= drafts.length) indices.add(n - 1);
+      }
+    }
+    if (indices.size === 0) return;
+
+    const paragraphs = cleanText
+      .split(/\n+/)
+      .map((line) => `<p style="text-align: justify;">${line.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`)
+      .join('\n');
+    const stimBox = `<div class="tka-stimulus-box" style="background:#f8fafc;border-left:4px solid #0284c7;padding:12px 14px;border-radius:8px;margin-bottom:12px;">\n${paragraphs}\n</div>`;
+
+    setDrafts((prev) =>
+      prev.map((q, idx) =>
+        indices.has(idx) ? { ...q, promptHtml: `${stimBox}\n${q.promptHtml}` } : q
+      )
+    );
+    setSharedStimulusText('');
+    setSharedStimulusOpen(false);
   };
 
   const handleConfirm = async () => {
@@ -85,10 +138,10 @@ export function WordImportModal({
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
           <div>
             <h3 className="font-display text-lg font-bold text-slate-900">
-              Impor Soal Otomatis dari Dokumen Word (.docx)
+              Impor Soal &amp; Stimulus Otomatis dari Dokumen Word (.docx)
             </h3>
             <p className="text-xs text-slate-500">
-              Mengonversi teks rata kiri-kanan, gambar, grafik, tabel, dan rumus matematika secara utuh ke Bank Soal TKA.
+              Menyalin wacana/stimulus, teks rata kiri-kanan, gambar, grafik, tabel, dan rumus matematika secara utuh ke Bank Soal TKA.
             </p>
           </div>
           <button
@@ -154,13 +207,13 @@ export function WordImportModal({
             <UploadCloud className="h-9 w-9 text-slate-400 mx-auto mb-2" />
             <p className="text-sm font-semibold text-slate-800">
               {parsing
-                ? 'Sedang membaca dan mengonversi isi dokumen Word...'
+                ? 'Sedang membaca dan mengonversi isi & stimulus dokumen Word...'
                 : fileName
                   ? `File dipilih: ${fileName} (Klik untuk ganti)`
                   : 'Klik di sini untuk memilih dokumen Word (.docx)'}
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Mendukung gambar tertanam, tabel terstruktur, paragraf rata kiri-kanan, dan rumus Equation Word (OMML / LaTeX).
+              Otomatis mendeteksi Wacana/Stimulus di atas soal, gambar tertanam, tabel terstruktur, paragraf rata kiri-kanan, dan rumus Equation Word.
             </p>
             <input
               ref={fileRef}
@@ -173,126 +226,224 @@ export function WordImportModal({
 
           {drafts.length > 0 && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                <h4 className="text-sm font-bold text-slate-900">
-                  Hasil Konversi Dokumen ({drafts.length} Soal Terdeteksi)
-                </h4>
-                <span className="text-xs text-slate-500">
-                  Periksa jenis soal & kunci jawaban sebelum menyimpan permanen.
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Hasil Konversi Dokumen ({drafts.length} Soal Terdeteksi)
+                  </h4>
+                  <span className="text-xs text-slate-500">
+                    Periksa stimulus, jenis soal, dan kunci jawaban sebelum menyimpan permanen.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSharedStimulusOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                >
+                  <PlusCircle className="h-3.5 w-3.5" /> Sisipkan Stimulus Tambahan ke Soal
+                </button>
               </div>
 
-              {drafts.map((q, idx) => (
-                <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono text-xs font-bold text-slate-900">
-                        Soal #{idx + 1}
-                      </span>
-                      <select
-                        value={q.type}
-                        onChange={(e) => {
-                          const nextType = e.target.value as QuestionType;
-                          const next = [...drafts];
-                          next[idx] = {
-                            ...q,
-                            type: nextType,
-                            durationSeconds: DEFAULT_QUESTION_DURATION[nextType],
-                          };
-                          setDrafts(next);
-                        }}
-                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium"
-                      >
-                        {(Object.keys(QUESTION_TYPE_LABELS) as QuestionType[]).map((qt) => (
-                          <option key={qt} value={qt}>
-                            {QUESTION_TYPE_LABELS[qt]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+              {sharedStimulusOpen && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold text-sky-950">
+                      Sisipkan Stimulus / Wacana ke Nomor Soal Tertentu
+                    </p>
                     <button
                       type="button"
-                      onClick={() => setDrafts(drafts.filter((_, i) => i !== idx))}
-                      className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"
+                      onClick={() => setSharedStimulusOpen(false)}
+                      className="text-xs text-sky-800 hover:underline"
                     >
-                      <Trash2 className="h-3.5 w-3.5" /> Hapus dari daftar
+                      Tutup
                     </button>
                   </div>
-
-                  <div className="bg-white rounded-lg border border-slate-200 p-4">
-                    <RichQuestionRenderer html={q.promptHtml} className="text-sm" />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Nomor Soal Tujuan (contoh: 1, 2 atau 1-5)
+                    </label>
+                    <input
+                      type="text"
+                      value={sharedTargetNums}
+                      onChange={(e) => setSharedTargetNums(e.target.value)}
+                      placeholder="Contoh: 1, 2, 3 atau 1-5"
+                      className="w-full sm:w-64 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono"
+                    />
                   </div>
-
-                  {(q.type === 'PG' || q.type === 'PGK') && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      {q.options.map((opt) => (
-                        <div
-                          key={opt.id}
-                          className={`rounded border px-3 py-2 flex items-start gap-2 ${
-                            q.correctKeys.includes(opt.id)
-                              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                              : 'border-slate-200 bg-white text-slate-700'
-                          }`}
-                        >
-                          <span className="font-mono font-bold">{opt.id}.</span>
-                          <RichQuestionRenderer html={opt.textHtml} className="text-xs" />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {q.type === 'BS' && (
-                    <div className="text-xs space-y-1 bg-white rounded border border-slate-200 p-3">
-                      {q.bsStatements.map((s, si) => (
-                        <div key={si} className="flex items-center justify-between gap-2">
-                          <span>
-                            P{si + 1}. {s.textHtml}
-                          </span>
-                          <span className="font-semibold text-slate-800">
-                            {s.correct ? 'Benar' : 'Salah'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {q.type === 'MENJODOHKAN' && (
-                    <div className="text-xs space-y-1 bg-white rounded border border-slate-200 p-3">
-                      {q.matchingStatements.map((ms, mi) => (
-                        <div key={mi} className="flex items-center justify-between gap-2">
-                          <span>
-                            P{mi + 1}. {ms.textHtml}
-                          </span>
-                          <span className="font-mono font-semibold text-sky-700">
-                            → {ms.correctOptionId}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {q.type === 'ISIAN' && (
-                    <div className="text-xs text-slate-700">
-                      Kunci Isian Singkat:{' '}
-                      <span className="font-mono font-semibold">{q.shortAnswerKey || '(Belum diisi)'}</span>
-                    </div>
-                  )}
-
-                  {q.type === 'URAIAN' && (
-                    <div className="text-xs text-slate-700">
-                      Kata Kunci Rubrik:{' '}
-                      <span className="font-mono">{q.essayKeywords || '(Dinilai guru / panjang teks)'}</span>
-                    </div>
-                  )}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Teks Stimulus / Wacana
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={sharedStimulusText}
+                      onChange={(e) => setSharedStimulusText(e.target.value)}
+                      placeholder="Tempel teks wacana atau stimulus di sini..."
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleApplySharedStimulus}
+                    className="rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                  >
+                    Terapkan Stimulus ke Soal Terpilih
+                  </button>
                 </div>
-              ))}
+              )}
+
+              {drafts.map((q, idx) => {
+                const hasStimulus =
+                  q.promptHtml.includes('tka-stimulus-box') ||
+                  q.promptHtml.includes('<table') ||
+                  q.promptHtml.includes('<img');
+                const isEditingPrompt = editingPromptIndex === idx;
+
+                return (
+                  <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-mono text-xs font-bold text-slate-900">
+                          Soal #{idx + 1}
+                        </span>
+                        {hasStimulus && (
+                          <span className="rounded bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                            Dengan Stimulus
+                          </span>
+                        )}
+                        <select
+                          value={q.type}
+                          onChange={(e) => {
+                            const nextType = e.target.value as QuestionType;
+                            const next = [...drafts];
+                            next[idx] = {
+                              ...q,
+                              type: nextType,
+                              durationSeconds: DEFAULT_QUESTION_DURATION[nextType],
+                            };
+                            setDrafts(next);
+                          }}
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium"
+                        >
+                          {(Object.keys(QUESTION_TYPE_LABELS) as QuestionType[]).map((qt) => (
+                            <option key={qt} value={qt}>
+                              {QUESTION_TYPE_LABELS[qt]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setEditingPromptIndex(isEditingPrompt ? null : idx)}
+                          className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />{' '}
+                          {isEditingPrompt ? 'Selesai Edit Teks' : 'Edit Stimulus/Soal'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDrafts(drafts.filter((_, i) => i !== idx))}
+                          className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Hapus dari daftar
+                        </button>
+                      </div>
+                    </div>
+
+                    {isEditingPrompt ? (
+                      <div className="space-y-2">
+                        <textarea
+                          rows={5}
+                          value={q.promptHtml}
+                          onChange={(e) => {
+                            const next = [...drafts];
+                            next[idx] = { ...q, promptHtml: e.target.value };
+                            setDrafts(next);
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white p-3 text-xs font-mono"
+                        />
+                        <div className="bg-white rounded-lg border border-slate-200 p-3">
+                          <RichQuestionRenderer html={q.promptHtml} className="text-sm" />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="bg-white rounded-lg border border-slate-200 p-4">
+                        <RichQuestionRenderer html={q.promptHtml} className="text-sm" />
+                      </div>
+                    )}
+
+                    {(q.type === 'PG' || q.type === 'PGK') && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {q.options.map((opt) => (
+                          <div
+                            key={opt.id}
+                            className={`rounded border px-3 py-2 flex items-start gap-2 ${
+                              q.correctKeys.includes(opt.id)
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                                : 'border-slate-200 bg-white text-slate-700'
+                            }`}
+                          >
+                            <span className="font-mono font-bold">{opt.id}.</span>
+                            <RichQuestionRenderer html={opt.textHtml} className="text-xs" />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {q.type === 'BS' && (
+                      <div className="text-xs space-y-1 bg-white rounded border border-slate-200 p-3">
+                        {q.bsStatements.map((s, si) => (
+                          <div key={si} className="flex items-center justify-between gap-2">
+                            <span>
+                              P{si + 1}. {s.textHtml}
+                            </span>
+                            <span className="font-semibold text-slate-800">
+                              {s.correct ? 'Benar' : 'Salah'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {q.type === 'MENJODOHKAN' && (
+                      <div className="text-xs space-y-1 bg-white rounded border border-slate-200 p-3">
+                        {q.matchingStatements.map((ms, mi) => (
+                          <div key={mi} className="flex items-center justify-between gap-2">
+                            <span>
+                              P{mi + 1}. {ms.textHtml}
+                            </span>
+                            <span className="font-mono font-semibold text-sky-700">
+                              → {ms.correctOptionId}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {q.type === 'ISIAN' && (
+                      <div className="text-xs text-slate-700">
+                        Kunci Isian Singkat:{' '}
+                        <span className="font-mono font-semibold">{q.shortAnswerKey || '(Belum diisi)'}</span>
+                      </div>
+                    )}
+
+                    {q.type === 'URAIAN' && (
+                      <div className="text-xs text-slate-700">
+                        Kata Kunci Rubrik:{' '}
+                        <span className="font-mono">{q.essayKeywords || '(Dinilai guru / panjang teks)'}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
 
         <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
           <span className="text-xs text-slate-500">
-            Format dokumen tetap dipertahankan persis (tabel, gambar, grafik, rumus, rata kiri-kanan).
+            Stimulus, gambar, grafik, tabel, rumus, dan perataan paragraf ikut tersimpan ke Bank Soal.
           </span>
           <div className="flex items-center gap-3">
             <button

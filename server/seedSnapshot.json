@@ -1,0 +1,1697 @@
+{
+  "formatVersion": 1,
+  "exportedAt": "2026-12-03T09:11:46.950Z",
+  "dbInstanceId": "dbinst_8fd50aaa87b4",
+  "runtimeMutations": 17,
+  "classes": [
+    "X-1",
+    "X-2",
+    "X-3",
+    "XI-IPS-1",
+    "XI-IPS-2",
+    "XI-IPA-1",
+    "XII",
+    "XII-IPS-1",
+    "XII-IPS-2",
+    "XII-IPA-1"
+  ],
+  "users": [
+    {
+      "id": "usr_murid_1",
+      "username": "SBP-1042",
+      "fullName": "Aulia Rahmawati",
+      "role": "student",
+      "subjects": [],
+      "classes": [
+        "XI-IPS-1"
+      ],
+      "isActive": true,
+      "createdAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "usr_murid_2",
+      "username": "SBP-2085",
+      "fullName": "Mohamad Rizky Pakaya",
+      "role": "student",
+      "subjects": [],
+      "classes": [
+        "XI-IPS-1"
+      ],
+      "isActive": true,
+      "createdAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "usr_murid_3",
+      "username": "SBP-3197",
+      "fullName": "Siti Nurhaliza Daud",
+      "role": "student",
+      "subjects": [],
+      "classes": [
+        "XI-IPS-1"
+      ],
+      "isActive": true,
+      "createdAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "usr_guru_ekonomi",
+      "username": "guru_ekonomi",
+      "fullName": "Guru Ekonomi SMAN 1 Batudaa Pantai",
+      "role": "teacher",
+      "subjects": [
+        "Ekonomi",
+        "Akuntansi"
+      ],
+      "classes": [
+        "XI-IPS-1",
+        "XII-IPS-1"
+      ],
+      "isActive": true,
+      "createdAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "usr_guru_pai",
+      "username": "guru_pai",
+      "fullName": "Guru PAIBP SMAN 1 Batudaa Pantai",
+      "role": "teacher",
+      "subjects": [
+        "Agama Islam"
+      ],
+      "classes": [
+        "XII",
+        "XII-IPS-1",
+        "XII-IPS-2",
+        "XII-IPA-1"
+      ],
+      "isActive": true,
+      "createdAt": "2026-12-03T07:00:45.960Z"
+    }
+  ],
+  "tokens": [
+    {
+      "id": "tok_eko_1",
+      "token": "EKO101",
+      "teacherId": "usr_guru_ekonomi",
+      "subject": "Ekonomi",
+      "className": "XI-IPS-1",
+      "isActive": true,
+      "durationMinutes": 60,
+      "expiresAt": "2026-12-03T09:21:12.750Z",
+      "createdAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "tok_pai_12",
+      "token": "8HQ73Y",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "isActive": true,
+      "durationMinutes": 60,
+      "expiresAt": "2026-12-03T09:21:29.346Z",
+      "createdAt": "2026-12-03T07:00:45.960Z"
+    }
+  ],
+  "questions": [
+    {
+      "id": "q_eko_pg_1",
+      "teacherId": "usr_guru_ekonomi",
+      "subject": "Ekonomi",
+      "className": "XI-IPS-1",
+      "type": "PG",
+      "promptHtml": "<p style=\"text-align: justify;\">Perhatikan grafik keseimbangan pasar komoditas beras di Gorontalo berikut ini. Diketahui fungsi permintaan $Q_d = 120 - 2P$ dan fungsi penawaran $Q_s = -30 + 3P$. Jika pemerintah menetapkan harga dasar sebesar Rp35.000/kg, maka dampak yang paling tepat terjadi pada pasar adalah...</p>",
+      "chartConfig": {
+        "type": "supply_demand",
+        "title": "Kurva Permintaan & Penawaran Beras (dalam ribu Rp)",
+        "xLabel": "Kuantitas (Q)",
+        "yLabel": "Harga (P)",
+        "seriesLabel1": "Permintaan (Qd)",
+        "seriesLabel2": "Penawaran (Qs)",
+        "points": [
+          {
+            "label": "P=20",
+            "value": 80,
+            "value2": 30
+          },
+          {
+            "label": "P=25",
+            "value": 70,
+            "value2": 45
+          },
+          {
+            "label": "P=30",
+            "value": 60,
+            "value2": 60
+          },
+          {
+            "label": "P=35",
+            "value": 50,
+            "value2": 75
+          },
+          {
+            "label": "P=40",
+            "value": 40,
+            "value2": 90
+          }
+        ]
+      },
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "Terjadi kelebihan penawaran (excess supply) sebanyak 25 unit"
+        },
+        {
+          "id": "B",
+          "textHtml": "Terjadi kelebihan permintaan (excess demand) sebanyak 25 unit"
+        },
+        {
+          "id": "C",
+          "textHtml": "Pasar mencapai titik keseimbangan baru pada harga Rp35.000"
+        },
+        {
+          "id": "D",
+          "textHtml": "Jumlah barang yang diminta meningkat menjadi 75 unit"
+        },
+        {
+          "id": "E",
+          "textHtml": "Terjadi kelangkaan beras sebanyak 50 unit di pasar lokal"
+        }
+      ],
+      "correctKeys": [
+        "A"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T06:27:20.337Z",
+      "updatedAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "q_eko_pgk_2",
+      "teacherId": "usr_guru_ekonomi",
+      "subject": "Ekonomi",
+      "className": "XI-IPS-1",
+      "type": "PGK",
+      "promptHtml": "<p style=\"text-align: justify;\">Bank Indonesia menjalankan kebijakan moneter kontraktif untuk mengendalikan laju inflasi yang melebihi target tahunan. Manakah <strong>3 (tiga) instrumen</strong> kebijakan moneter kontraktif yang tepat untuk mengurangi jumlah uang beredar ($M_s$) di masyarakat?</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "Menaikkan suku bunga acuan (BI-Rate)"
+        },
+        {
+          "id": "B",
+          "textHtml": "Menjual Surat Berharga Negara (SBN) melalui operasi pasar terbuka"
+        },
+        {
+          "id": "C",
+          "textHtml": "Menaikkan rasio giro wajib minimum (GWM) perbankan"
+        },
+        {
+          "id": "D",
+          "textHtml": "Menurunkan tarif pajak penghasilan badan usaha"
+        },
+        {
+          "id": "E",
+          "textHtml": "Membeli kembali surat berharga dari bank umum"
+        }
+      ],
+      "correctKeys": [
+        "A",
+        "B",
+        "C"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T06:27:20.337Z",
+      "updatedAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "q_eko_bs_3",
+      "teacherId": "usr_guru_ekonomi",
+      "subject": "Ekonomi",
+      "className": "XI-IPS-1",
+      "type": "BS",
+      "promptHtml": "<p style=\"text-align: justify;\">Cermati tabel data Pendapatan Nasional Negara X (dalam miliar rupiah) berikut:</p><table><thead><tr><th>Komponen Ekonomi</th><th>Nilai (Miliar Rp)</th></tr></thead><tbody><tr><td>Produk Domestik Bruto (PDB)</td><td>4.500</td></tr><tr><td>Pendapatan Faktor Neto Luar Negeri</td><td>-250</td></tr><tr><td>Penyusutan Barang Modal</td><td>150</td></tr><tr><td>Pajak Tidak Langsung</td><td>200</td></tr></tbody></table><p style=\"text-align: justify;\">Tentukan kebenaran setiap pernyataan berikut berdasarkan tabel di atas!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Nilai Produk Nasional Bruto (PNB) Negara X adalah Rp4.250 miliar.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Nilai Produk Nasional Neto (PNN) Negara X adalah Rp4.400 miliar.",
+          "correct": false
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Pendapatan Nasional Neto (NNI) bernilai Rp3.900 miliar.",
+          "correct": true
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T06:27:20.337Z",
+      "updatedAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "q_eko_match_4",
+      "teacherId": "usr_guru_ekonomi",
+      "subject": "Ekonomi",
+      "className": "XI-IPS-1",
+      "type": "MENJODOHKAN",
+      "promptHtml": "<p style=\"text-align: justify;\">Pasangkan setiap konsep elastisitas permintaan di sebelah kiri dengan koefisien atau karakteristik yang sesuai di sebelah kanan!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "M1",
+          "textHtml": "Elastis ($E_d > 1$), contohnya barang elektronik/mewah"
+        },
+        {
+          "id": "M2",
+          "textHtml": "Inelastis ($E_d < 1$), contohnya bahan pokok seperti garam/beras"
+        },
+        {
+          "id": "M3",
+          "textHtml": "Elastis Uniter ($E_d = 1$), persentase perubahan $Q$ sama dengan $P$"
+        },
+        {
+          "id": "M4",
+          "textHtml": "Elastis Sempurna ($E_d = \\infty$), kurva sejajar sumbu horizontal"
+        },
+        {
+          "id": "M5",
+          "textHtml": "Inelastis Sempurna ($E_d = 0$), contohnya obat darurat medis"
+        }
+      ],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [
+        {
+          "id": "ms1",
+          "textHtml": "Permintaan konsumen sangat peka terhadap perubahan harga barang sekunder.",
+          "correctOptionId": "M1"
+        },
+        {
+          "id": "ms2",
+          "textHtml": "Perubahan harga sebesar 20% hanya menurunkan jumlah barang diminta sebesar 5%.",
+          "correctOptionId": "M2"
+        },
+        {
+          "id": "ms3",
+          "textHtml": "Berapapun harga yang berubah, jumlah barang yang diminta tetap sama.",
+          "correctOptionId": "M5"
+        }
+      ],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T06:27:20.337Z",
+      "updatedAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "q_eko_isian_5",
+      "teacherId": "usr_guru_ekonomi",
+      "subject": "Ekonomi",
+      "className": "XI-IPS-1",
+      "type": "ISIAN",
+      "promptHtml": "<p style=\"text-align: justify;\">Harga jeruk naik dari Rp10.000/kg menjadi Rp12.000/kg, sehingga jumlah permintaan turun dari 50 kg menjadi 40 kg. Hitunglah besarnya koefisien elastisitas harga permintaan ($|E_d|$) secara absolut!</p><p><em>Rumus:</em> $|E_d| = \\left|\\frac{\\Delta Q}{\\Delta P} \\times \\frac{P_1}{Q_1}\\right|$</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "1|1,0|1.0|satu",
+      "essayKeywords": "",
+      "durationSeconds": 90,
+      "source": "manual",
+      "createdAt": "2026-12-03T06:27:20.337Z",
+      "updatedAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "q_eko_uraian_6",
+      "teacherId": "usr_guru_ekonomi",
+      "subject": "Ekonomi",
+      "className": "XI-IPS-1",
+      "type": "URAIAN",
+      "promptHtml": "<p style=\"text-align: justify;\">Wilayah pesisir Kecamatan Batudaa Pantai memiliki potensi besar pada sektor perikanan tangkap dan pariwisata bahari. Analisislah <strong>dua masalah pokok ekonomi modern</strong> (<em>What</em> dan <em>For Whom</em>) yang perlu dipecahkan oleh pelaku UMKM nelayan setempat agar usaha mereka berdaya saing!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "what,barang,produk,ikan,for whom,konsumen,pasar,umkm",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T06:27:20.337Z",
+      "updatedAt": "2026-12-03T06:27:20.337Z"
+    },
+    {
+      "id": "q_pai_12_01",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PG",
+      "promptHtml": "<p><strong>Wacana 1: Menjaga Wasathiyah dan Tasamuh di Tengah Keberagaman Remaja</strong></p>\n<p style=\"text-align: justify;\">Indonesia merupakan bangsa majemuk yang dianugerahi keragaman suku, budaya, bahasa, serta perbedaan pemahaman keagamaan (khilafiyah) dalam cabang-cabang fikih. Dalam Q.S. Al-Baqarah (2): 143, Allah Swt. menegaskan posisi umat Islam sebagai <em>ummatan wasathan</em>, yakni umat yang adil, seimbang, moderat, dan menjadi teladan bagi seluruh manusia. Prinsip moderasi beragama (<em>wasathiyah</em>) menuntut seorang Muslim untuk berada di jalan tengah: tidak bersikap ekstrem secara berlebihan (<em>ifrath</em>) yang mudah menyesatkan kelompok lain, serta tidak pula bersikap meremehkan (<em>tafrith</em>) terhadap prinsip-prinsip pokok syariat.</p>\n<p style=\"text-align: justify;\">Sebagai wujud nyata moderasi beragama, setiap Muslim diajarkan mengamalkan sikap <em>tasamuh</em> (toleransi aktif) sebagaimana sejalan dengan pesan Q.S. Al-Hujurat (49): 13 bahwa keberagaman manusia diciptakan agar saling mengenal (<em>lita'arafu</em>), bukan saling merendahkan. Toleransi dalam ajaran Islam memiliki batas yang jelas dan beradab: dalam ranah akidah dan ibadah mahdhah, setiap pemeluk agama menjalankan keyakinannya masing-masing tanpa mencampuradukkan ritual (<em>lakum dinukum waliyadin</em>); sedangkan dalam ranah muamalah, kemanusiaan (<em>ukhuwah insaniyah</em>), dan kebangsaan (<em>ukhuwah wathaniyah</em>), umat Islam wajib bekerja sama membangun kedamaian dan keadilan sosial.</p>\n<p style=\"text-align: justify;\">Di SMA Negeri Nusantara Jaya, pengurus OSIS dan Rohis menerapkan prinsip <em>wasathiyah</em> melalui program \"Forum Dialog Lintas Budaya dan Bakti Sosial Pemuda\". Ketika terjadi perbedaan pendapat mengenai tata cara peringatan hari besar maupun perbedaan tradisi lokal di lingkungan sekolah, para siswa mengedepankan musyawarah yang santun, menghormati kearifan lokal yang tidak bertentangan dengan akidah, serta bersatu membantu warga terdampak bencana tanpa membeda-bedakan latar belakang suku maupun agama.</p>\n<hr/><p style=\"text-align: justify;\"><strong>1.</strong> Berdasarkan Wacana 1, makna utama konsep <em>ummatan wasathan</em> yang ditegaskan dalam Q.S. Al-Baqarah (2): 143 adalah umat yang ....</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "memaksakan satu tradisi lokal kepada seluruh masyarakat majemuk"
+        },
+        {
+          "id": "B",
+          "textHtml": "bersikap adil, seimbang, moderat, dan berada di jalan tengah tanpa ekstremisme"
+        },
+        {
+          "id": "C",
+          "textHtml": "mencampuradukkan seluruh ritual ibadah lintas agama demi kerukunan"
+        },
+        {
+          "id": "D",
+          "textHtml": "meremehkan ketentuan pokok syariat agar dianggap terbuka oleh zaman"
+        },
+        {
+          "id": "E",
+          "textHtml": "membatasi kerja sama kemanusiaan hanya kepada sesama kelompoknya"
+        }
+      ],
+      "correctKeys": [
+        "B"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.119Z",
+      "updatedAt": "2026-12-03T07:00:46.119Z"
+    },
+    {
+      "id": "q_pai_12_02",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PG",
+      "promptHtml": "<p><strong>Wacana 2: Birrul Walidain dan Etika Bertetangga sebagai Pilar Akhlak Remaja</strong></p>\n<p style=\"text-align: justify;\">Kesalehan seorang Muslim tidak hanya diukur dari kekhusyukan ibadah ritualnya, tetapi juga dari keluhuran akhlaknya kepada orang tua dan sesama warga masyarakat. Dalam Q.S. Al-Isra' (17): 23–24, Allah Swt. menyandingkan perintah menyembah-Nya semata dengan kewajiban berbuat baik kepada kedua orang tua (<em>birrul walidain</em>). Al-Qur'an melarang keras seorang anak mengucapkan perkataan kasar sekecil apa pun seperti kata \"ah\" (<em>uffin</em>), membentak keduanya, serta memerintahkan agar berbicara dengan perkataan yang mulia (<em>qaulan kariman</em>), merendahkan hati penuh kasih sayang, dan senantiasa mendoakan keduanya.</p>\n<p style=\"text-align: justify;\">Selain berbakti kepada orang tua, Q.S. An-Nisa (4): 36 memerintahkan umat Islam untuk berbuat baik kepada kerabat, anak yatim, fakir miskin, tetangga dekat (<em>al-jar dzil qurba</em>), tetangga jauh (<em>al-jar al-junub</em>), maupun teman sejawat. Rasulullah saw. menegaskan bahwa kesempurnaan iman seseorang berkaitan erat dengan sikapnya memuliakan tetangga, tidak menyakiti tetangga dengan lisan maupun perbuatan, serta berbagi kebahagiaan ketika memiliki rezeki lebih.</p>\n<p style=\"text-align: justify;\">Nilai-nilai tersebut dipraktikkan oleh Nabila, siswi kelas XII, yang setiap pagi membantu merawat ibunya yang sedang sakit sebelum berangkat ke sekolah tanpa mengeluh. Di lingkungan tempat tinggalnya, Nabila bersama karang taruna menginisiasi program \"Jumat Berbagi dan Sapa Tetangga Lansia\", yakni mengantarkan paket sembako sehat serta membantu membersihkan halaman rumah tetangga yang tinggal seorang diri, baik tetangga yang memiliki hubungan kekerabatan maupun tetangga yang berbeda latar belakang budaya.</p>\n<hr/><p style=\"text-align: justify;\"><strong>2.</strong> Berdasarkan Wacana 2, sikap Nabila yang mengantarkan paket sembako sehat dan membantu membersihkan halaman rumah tetangga lansia tanpa membeda-bedakan hubungan kekerabatan maupun latar belakang budaya mencerminkan pengamalan ....</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "larangan berbuat israf dalam menyelenggarakan acara seremonial"
+        },
+        {
+          "id": "B",
+          "textHtml": "kewajiban berbuat baik kepada tetangga dekat (<em>al-jar dzil qurba</em>) maupun tetangga jauh (<em>al-jar al-junub</em>)"
+        },
+        {
+          "id": "C",
+          "textHtml": "kewajiban melakukan verifikasi berita sebelum menyebarkannya di media sosial"
+        },
+        {
+          "id": "D",
+          "textHtml": "ketentuan urutan wali nasab dalam prosesi pernikahan syar'i"
+        },
+        {
+          "id": "E",
+          "textHtml": "hak istri untuk mengajukan gugatan cerai apabila terjadi perselisihan"
+        }
+      ],
+      "correctKeys": [
+        "B"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.129Z",
+      "updatedAt": "2026-12-03T07:00:46.129Z"
+    },
+    {
+      "id": "q_pai_12_03",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PG",
+      "promptHtml": "<p><strong>Wacana 3: Benteng Tabayyun di Ruang Digital dari Bahaya Su'uzan, Tajassus, dan Ghibah</strong></p>\n<p style=\"text-align: justify;\">Perkembangan media sosial memudahkan generasi muda mengakses dan menyebarkan informasi dalam hitungan detik, tetapi sekaligus menghadirkan tantangan besar berupa maraknya disinformasi, ujaran kebencian, dan perundungan siber (<em>cyberbullying</em>). Untuk membentengi umat dari kekeliruan fatal, Q.S. Al-Hujurat (49): 6 memerintahkan orang-orang beriman agar selalu melakukan <em>tabayyun</em>, yaitu meneliti dan memverifikasi kebenaran setiap informasi yang datang sebelum mempercayai maupun menyebarkannya, agar tidak menimpakan musibah atau fitnah kepada suatu kaum tanpa pengetahuan yang benar.</p>\n<p style=\"text-align: justify;\">Sejalan dengan perintah verifikasi berita tersebut, Q.S. Al-Hujurat (49): 12 melarang tiga penyakit hati sosial yang kerap berpindah ke ruang digital: pertama, menjauhi banyak berprasangka buruk (<em>su'uzan</em>) karena sebagian prasangka adalah dosa; kedua, larangan mencari-cari kesalahan atau memata-matai privasi orang lain (<em>tajassus</em>) seperti membongkar riwayat masa lalu atau menyebarkan tangkapan layar percakapan pribadi tanpa izin; serta ketiga, larangan menggunjing keburukan saudara sendiri (<em>ghibah</em>) yang diibaratkan Al-Qur'an seperti memakan daging saudara yang telah mati.</p>\n<p style=\"text-align: justify;\">Suatu hari, beredar pesan berantai di grup WhatsApp pelajar yang menuduh salah seorang siswa melakukan kecurangan lomba sains nasional disertai potongan foto yang dipelintir konteksnya. Anggota Tim Literasi Digital Madrasah segera menerapkan langkah <em>tabayyun</em> dengan mengonfirmasi langsung kepada panitia resmi penyelenggara lomba, menahan anggota grup agar tidak ikut berkomentar kasar (<em>ghibah</em>), serta menyebarkan klarifikasi resmi sehingga fitnah tersebut segera terhenti.</p>\n<hr/><p style=\"text-align: justify;\"><strong>3.</strong> Berdasarkan Wacana 3, langkah pertama yang paling tepat dilakukan oleh seorang pelajar Muslim ketika menerima pesan berantai yang menuduh seseorang melakukan kecurangan disertai potongan foto yang belum jelas kebenarannya adalah ....</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "segera meneruskan pesan tersebut ke seluruh grup agar teman lain waspada"
+        },
+        {
+          "id": "B",
+          "textHtml": "menuliskan komentar kecaman keras di media sosial untuk memberi efek jera"
+        },
+        {
+          "id": "C",
+          "textHtml": "melakukan tabayyun dengan meneliti dan mengonfirmasi kebenaran informasi kepada sumber resmi"
+        },
+        {
+          "id": "D",
+          "textHtml": "mencari-cari riwayat kesalahan masa lalu orang yang dituduh untuk memperkuat dugaan"
+        },
+        {
+          "id": "E",
+          "textHtml": "menyimpan tangkapan layar percakapan pribadi orang tersebut lalu menyebarkannya"
+        }
+      ],
+      "correctKeys": [
+        "C"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.139Z",
+      "updatedAt": "2026-12-03T07:00:46.139Z"
+    },
+    {
+      "id": "q_pai_12_04",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PG",
+      "promptHtml": "<p><strong>Wacana 4: Fondasi Keluarga Sakinah, Hukum Nikah, dan Pemetaan Mahram dalam Islam</strong></p>\n<p style=\"text-align: justify;\">Pernikahan (<em>munakahat</em>) dalam syariat Islam merupakan perjanjian agung (<em>mitsaqan ghalizhan</em>) untuk membangun ketenteraman jiwa (<em>sakinah</em>), cinta kasih (<em>mawaddah</em>), dan kasih sayang yang tulus (<em>rahmah</em>) sebagaimana ditegaskan dalam Q.S. Ar-Rum (30): 21. Dalam fikih Islam, hukum asal menikah adalah sunah bagi yang telah siap fisik, mental, dan nafkah; namun dapat berubah menjadi wajib apabila khawatir terjerumus dalam perzinaan, makruh apabila belum mampu memberi nafkah, haram apabila bertujuan menyakiti pasangan, dan mubah apabila tidak ada faktor pendorong maupun penghalang. Oleh karena itu, Rasulullah saw. menganjurkan agar pemilihan calon pasangan mengutamakan kualitas agama dan akhlaknya.</p>\n<p style=\"text-align: justify;\">Selain kesiapan mental dan finansial, keabsahan pernikahan mensyaratkan terpenuhinya lima rukun nikah (calon suami, calon istri, wali nikah, dua saksi laki-laki yang adil, serta shighat ijab kabul) dan terbebasnya calon mempelai dari larangan nikah (<em>mahram</em>). Berdasarkan Q.S. An-Nisa (4): 22–23, golongan perempuan yang haram dinikahi selamanya (<em>mahram muabbad</em>) terbagi atas tiga sebab: hubungan keturunan (<em>nasab</em>) seperti ibu kandung, anak perempuan, saudara perempuan, bibi dari ayah/ibu, dan keponakan; hubungan persusuan (<em>radha'ah</em>) seperti ibu susuan dan saudara sesusuan; serta hubungan pernikahan (<em>mushaharah</em>) seperti ibu mertua, menantu perempuan, ibu tiri, dan anak tiri yang ibunya telah digauli (<em>ba'da al-dukhul</em>). Adapun larangan sementara (<em>mahram muaqqat</em>) berlaku misalnya pada saudara perempuan istri (ipar) selama ikatan pernikahan masih berlangsung.</p>\n<p style=\"text-align: justify;\">Dalam pemetaan wali nikah, urutan wali nasab dimulai dari ayah kandung, kakek dari pihak ayah, saudara laki-laki sekandung, saudara laki-laki seayah, dan seterusnya. Perwalian berpindah kepada wali hakim apabila wali nasab tidak ada, enggan menikahkan tanpa alasan syar'i (<em>adhal</em>), atau berada di tempat yang sangat jauh tanpa perwakilan.</p>\n<hr/><p style=\"text-align: justify;\"><strong>4.</strong> Berdasarkan ketentuan urutan perwalian nikah pada Wacana 4, apabila seorang calon mempelai perempuan hendak melangsungkan pernikahan sementara ayah kandungnya telah wafat, tetapi ia masih memiliki kakek dari pihak ayah, saudara laki-laki sekandung, dan paman dari pihak ayah yang seluruhnya memenuhi syarat, maka pihak yang paling berhak bertindak sebagai wali nasab utama adalah ....</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "kakek dari pihak ayah"
+        },
+        {
+          "id": "B",
+          "textHtml": "saudara laki-laki sekandung"
+        },
+        {
+          "id": "C",
+          "textHtml": "paman dari pihak ayah"
+        },
+        {
+          "id": "D",
+          "textHtml": "wali hakim dari Kantor Urusan Agama"
+        },
+        {
+          "id": "E",
+          "textHtml": "saudara laki-laki dari pihak ibu"
+        }
+      ],
+      "correctKeys": [
+        "A"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.149Z",
+      "updatedAt": "2026-12-03T07:00:46.149Z"
+    },
+    {
+      "id": "q_pai_12_05",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PG",
+      "promptHtml": "<p><strong>Wacana 5: Keadilan Peran Suami Istri dan Solusi Syar'i Penyelesaian Konflik Keluarga</strong></p>\n<p style=\"text-align: justify;\">Keutuhan rumah tangga terjaga apabila suami dan istri menunaikan hak dan kewajibannya secara seimbang. Dalam Q.S. An-Nisa (4): 34, Allah Swt. menetapkan suami sebagai pemimpin dan pelindung keluarga (<em>qawwam</em>) karena kewajibannya memberikan nafkah lahir dan batin sesuai kemampuan serta membimbing keluarga dalam kebaikan. Kepemimpinan ini wajib dijalankan dengan prinsip <em>mu'asyarah bil ma'ruf</em> (memperlakukan pasangan secara patut, bermartabat, dan penuh kasih sayang), bukan otoritas untuk bertindak sewenang-wenang. Sementara itu, istri berkewajiban menjaga kehormatan diri dan harta keluarga, menaati suami dalam perkara kebaikan (<em>ma'ruf</em>), serta bekerja sama secara aktif dalam mendidik karakter anak-anak.</p>\n<p style=\"text-align: justify;\">Apabila rumah tangga menghadapi perselisihan berat, Islam mengutamakan musyawarah dan mediasi damai (<em>ishlah</em>) dengan melibatkan penengah bijak (<em>hakam</em>) dari kedua keluarga. Perceraian hanya ditempuh sebagai jalan darurat terakhir dengan mengikuti aturan ketat dalam Q.S. At-Talaq (65): 1–2, yakni menjatuhkan talak saat istri suci dan belum digauli pada masa suci tersebut, menghitung masa iddah dengan teliti, serta tidak mengeluarkan istri dari rumah selama masa iddah agar terbuka peluang rujuk.</p>\n<p style=\"text-align: justify;\">Fikih munakahat membedakan beberapa bentuk putusnya perkawinan: talak raj'i (talak satu dan dua yang dapat dirujuk kembali selama masa iddah tanpa akad nikah baru), talak ba'in kubra (talak tiga yang tidak boleh dirujuk kecuali mantan istri menikah sah dengan orang lain, digauli, dan bercerai secara wajar), <em>khulu'</em> (gugatan cerai dari pihak istri dengan menyerahkan tebusan/<em>iwadh</em> kepada suami), serta <em>fasakh</em> (pembatalan nikah oleh hakim pengadilan agama karena ditemukan cacat berat atau penipuan syarat yang membahayakan).</p>\n<hr/><p style=\"text-align: justify;\"><strong>5.</strong> Berdasarkan Wacana 5, penetapan suami sebagai pemimpin dan pelindung keluarga (<em>qawwam</em>) dalam Q.S. An-Nisa (4): 34 mengandung konsekuensi bahwa suami wajib ....</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "mengambil seluruh keputusan keluarga secara sepihak tanpa bermusyawarah dengan istri"
+        },
+        {
+          "id": "B",
+          "textHtml": "memberikan nafkah lahir-batin sesuai kemampuan serta memperlakukan istri secara patut dan penuh kasih sayang"
+        },
+        {
+          "id": "C",
+          "textHtml": "membebankan seluruh tanggung jawab pendidikan karakter anak hanya kepada pihak istri"
+        },
+        {
+          "id": "D",
+          "textHtml": "menuntut ketaatan mutlak istri meskipun perintahnya bertentangan dengan syariat Islam"
+        },
+        {
+          "id": "E",
+          "textHtml": "melepaskan kewajiban memberi nafkah apabila istri memiliki penghasilan sendiri"
+        }
+      ],
+      "correctKeys": [
+        "B"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.159Z",
+      "updatedAt": "2026-12-03T07:00:46.159Z"
+    },
+    {
+      "id": "q_pai_12_06",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PG",
+      "promptHtml": "<p><strong>Wacana 5: Keadilan Peran Suami Istri dan Solusi Syar'i Penyelesaian Konflik Keluarga</strong></p>\n<p style=\"text-align: justify;\">Keutuhan rumah tangga terjaga apabila suami dan istri menunaikan hak dan kewajibannya secara seimbang. Dalam Q.S. An-Nisa (4): 34, Allah Swt. menetapkan suami sebagai pemimpin dan pelindung keluarga (<em>qawwam</em>) karena kewajibannya memberikan nafkah lahir dan batin sesuai kemampuan serta membimbing keluarga dalam kebaikan. Kepemimpinan ini wajib dijalankan dengan prinsip <em>mu'asyarah bil ma'ruf</em> (memperlakukan pasangan secara patut, bermartabat, dan penuh kasih sayang), bukan otoritas untuk bertindak sewenang-wenang. Sementara itu, istri berkewajiban menjaga kehormatan diri dan harta keluarga, menaati suami dalam perkara kebaikan (<em>ma'ruf</em>), serta bekerja sama secara aktif dalam mendidik karakter anak-anak.</p>\n<p style=\"text-align: justify;\">Apabila rumah tangga menghadapi perselisihan berat, Islam mengutamakan musyawarah dan mediasi damai (<em>ishlah</em>) dengan melibatkan penengah bijak (<em>hakam</em>) dari kedua keluarga. Perceraian hanya ditempuh sebagai jalan darurat terakhir dengan mengikuti aturan ketat dalam Q.S. At-Talaq (65): 1–2, yakni menjatuhkan talak saat istri suci dan belum digauli pada masa suci tersebut, menghitung masa iddah dengan teliti, serta tidak mengeluarkan istri dari rumah selama masa iddah agar terbuka peluang rujuk.</p>\n<p style=\"text-align: justify;\">Fikih munakahat membedakan beberapa bentuk putusnya perkawinan: talak raj'i (talak satu dan dua yang dapat dirujuk kembali selama masa iddah tanpa akad nikah baru), talak ba'in kubra (talak tiga yang tidak boleh dirujuk kecuali mantan istri menikah sah dengan orang lain, digauli, dan bercerai secara wajar), <em>khulu'</em> (gugatan cerai dari pihak istri dengan menyerahkan tebusan/<em>iwadh</em> kepada suami), serta <em>fasakh</em> (pembatalan nikah oleh hakim pengadilan agama karena ditemukan cacat berat atau penipuan syarat yang membahayakan).</p>\n<hr/><p style=\"text-align: justify;\"><strong>6.</strong> Berdasarkan Wacana 5, apabila seorang suami menjatuhkan talak satu kepada istrinya dalam keadaan suci dan belum digauli, kemudian pada hari ke-45 masa iddah keduanya sepakat untuk berdamai dan kembali membina rumah tangga, ketentuan hukum yang berlaku adalah ....</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "suami dapat langsung merujuk istrinya tanpa perlu melakukan akad nikah dan mahar baru"
+        },
+        {
+          "id": "B",
+          "textHtml": "mantan istri harus menikah dengan laki-laki lain terlebih dahulu sebelum kembali kepada suami pertama"
+        },
+        {
+          "id": "C",
+          "textHtml": "pernikahan tidak dapat dipulihkan karena talak satu langsung memutus ikatan secara permanen"
+        },
+        {
+          "id": "D",
+          "textHtml": "istri wajib membayar tebusan (<em>iwadh</em>) kepada hakim pengadilan agama agar rujuk dinyatakan sah"
+        },
+        {
+          "id": "E",
+          "textHtml": "rujuk baru dapat dilakukan setelah masa iddah tiga kali suci berakhir seluruhnya"
+        }
+      ],
+      "correctKeys": [
+        "A"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.169Z",
+      "updatedAt": "2026-12-03T07:00:46.169Z"
+    },
+    {
+      "id": "q_pai_12_07",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PG",
+      "promptHtml": "<p><strong>Wacana 6: Kesakralan Akad Nikah, Adab Walimatul Urus, dan Sintesis Akhlak Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Prosesi akad nikah merupakan titik awal peralihan tanggung jawab hukum dan moral antara kedua mempelai di hadapan Allah Swt. dan masyarakat. Dalam praktik pelafalan akad, wali mempelai perempuan mengucapkan pernyataan penyerahan nikah (ijab) dengan menyebut identitas calon mempelai serta jenis dan kadar mahar secara jelas, lalu langsung disambut oleh mempelai laki-laki (kabul) dalam satu majelis tanpa jeda percakapan lain yang memutus kesinambungan akad (<em>ittishal</em>). Setelah akad sah, Islam menganjurkan penyelenggaraan <em>walimatul urus</em> sebagai ungkapan syukur dan pengumuman pernikahan dengan tetap menjaga kesederhanaan, mengundang kaum fakir miskin agar inklusif, serta menjauhi pemborosan (<em>israf</em>) maupun pamer kemewahan.</p>\n<p style=\"text-align: justify;\">Sepanjang pembelajaran Semester Ganjil kelas XII, seluruh materi pendidikan agama membentuk satu kesatuan karakter Muslim yang paripurna: moderasi beragama (<em>wasathiyah</em> dan <em>tasamuh</em>) menuntun umat agar menghargai kearifan lokal dan tradisi pernikahan adat selama tidak bertentangan dengan akidah; akhlak sosial dan etika digital (<em>birrul walidain</em>, memuliakan tetangga, dan <em>tabayyun</em>) membentengi keluarga dari fitnah serta gunjingan (<em>ghibah</em>) di media sosial; sedangkan fikih munakahat memberikan pedoman hukum yang adil mulai dari pemilihan pasangan, sahnya akad, pemenuhan nafkah, hingga penyelesaian konflik rumah tangga.</p>\n<p style=\"text-align: justify;\">Dalam kegiatan Simulasi Walimatul Urus dan Kuis Terpadu Semester Ganjil di SMA Negeri Al-Hikmah, para siswa mempraktikkan prosesi akad nikah secara lengkap sekaligus mengkaji kasus-kasus sosial kontemporer agar mampu menyikapi perbedaan tradisi dan arus informasi digital secara bijak, terverifikasi, dan berlandaskan dalil syariat.</p>\n<hr/><p style=\"text-align: justify;\"><strong>7.</strong> Berdasarkan sintesis materi Semester Ganjil pada Wacana 6, apabila sebuah keluarga Muslim menyelenggarakan akad nikah yang memenuhi seluruh rukun nikah serta menggelar walimatul urus sederhana yang memadukan adat daerah tanpa unsur kemaksiatan, penilaian paling tepat menurut syariat Islam adalah ....</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "pernikahannya tidak sah karena tidak mengadakan resepsi mewah di gedung besar"
+        },
+        {
+          "id": "B",
+          "textHtml": "pernikahannya sah dan terpuji karena memenuhi rukun nikah, menghargai kearifan lokal secara moderat, serta menjauhi pemborosan (<em>israf</em>)"
+        },
+        {
+          "id": "C",
+          "textHtml": "prosesi adat daerah otomatis membatalkan lafaz ijab kabul meskipun diucapkan secara bersambung (<em>ittishal</em>)"
+        },
+        {
+          "id": "D",
+          "textHtml": "walimatul urus hanya dianggap sah apabila seluruh tamu undangan berasal dari kalangan pejabat dan orang kaya"
+        },
+        {
+          "id": "E",
+          "textHtml": "akulturasi tradisi lokal dalam resepsi pernikahan bertentangan dengan prinsip <em>ummatan wasathan</em>"
+        }
+      ],
+      "correctKeys": [
+        "B"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.179Z",
+      "updatedAt": "2026-12-03T07:00:46.179Z"
+    },
+    {
+      "id": "q_pai_12_08",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PGK",
+      "promptHtml": "<p><strong>Wacana 1: Menjaga Wasathiyah dan Tasamuh di Tengah Keberagaman Remaja</strong></p>\n<p style=\"text-align: justify;\">Indonesia merupakan bangsa majemuk yang dianugerahi keragaman suku, budaya, bahasa, serta perbedaan pemahaman keagamaan (khilafiyah) dalam cabang-cabang fikih. Dalam Q.S. Al-Baqarah (2): 143, Allah Swt. menegaskan posisi umat Islam sebagai <em>ummatan wasathan</em>, yakni umat yang adil, seimbang, moderat, dan menjadi teladan bagi seluruh manusia. Prinsip moderasi beragama (<em>wasathiyah</em>) menuntut seorang Muslim untuk berada di jalan tengah: tidak bersikap ekstrem secara berlebihan (<em>ifrath</em>) yang mudah menyesatkan kelompok lain, serta tidak pula bersikap meremehkan (<em>tafrith</em>) terhadap prinsip-prinsip pokok syariat.</p>\n<p style=\"text-align: justify;\">Sebagai wujud nyata moderasi beragama, setiap Muslim diajarkan mengamalkan sikap <em>tasamuh</em> (toleransi aktif) sebagaimana sejalan dengan pesan Q.S. Al-Hujurat (49): 13 bahwa keberagaman manusia diciptakan agar saling mengenal (<em>lita'arafu</em>), bukan saling merendahkan. Toleransi dalam ajaran Islam memiliki batas yang jelas dan beradab: dalam ranah akidah dan ibadah mahdhah, setiap pemeluk agama menjalankan keyakinannya masing-masing tanpa mencampuradukkan ritual (<em>lakum dinukum waliyadin</em>); sedangkan dalam ranah muamalah, kemanusiaan (<em>ukhuwah insaniyah</em>), dan kebangsaan (<em>ukhuwah wathaniyah</em>), umat Islam wajib bekerja sama membangun kedamaian dan keadilan sosial.</p>\n<p style=\"text-align: justify;\">Di SMA Negeri Nusantara Jaya, pengurus OSIS dan Rohis menerapkan prinsip <em>wasathiyah</em> melalui program \"Forum Dialog Lintas Budaya dan Bakti Sosial Pemuda\". Ketika terjadi perbedaan pendapat mengenai tata cara peringatan hari besar maupun perbedaan tradisi lokal di lingkungan sekolah, para siswa mengedepankan musyawarah yang santun, menghormati kearifan lokal yang tidak bertentangan dengan akidah, serta bersatu membantu warga terdampak bencana tanpa membeda-bedakan latar belakang suku maupun agama.</p>\n<hr/><p style=\"text-align: justify;\"><strong>8.</strong> Berdasarkan Wacana 1, pilihlah <strong>3 (tiga)</strong> sikap yang mencerminkan penerapan prinsip moderasi beragama (<em>wasathiyah</em>) dan toleransi (<em>tasamuh</em>) secara tepat!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "Menghormati perbedaan pendapat cabang fikih (khilafiyah) dengan mengedepankan dialog yang santun."
+        },
+        {
+          "id": "B",
+          "textHtml": "Bekerja sama dalam aksi kemanusiaan dan bakti sosial tanpa membeda-bedakan suku maupun agama."
+        },
+        {
+          "id": "C",
+          "textHtml": "Menjaga kemurnian akidah dan ritual ibadah masing-masing agama tanpa mencampuradukkannya."
+        },
+        {
+          "id": "D",
+          "textHtml": "Mudah melabeli sesat kelompok lain yang memiliki tradisi budaya berbeda di lingkungan masyarakat."
+        },
+        {
+          "id": "E",
+          "textHtml": "Mengabaikan kewajiban ibadah pokok demi menunjukkan sikap terbuka terhadap perkembangan zaman."
+        }
+      ],
+      "correctKeys": [
+        "A",
+        "B",
+        "C"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.189Z",
+      "updatedAt": "2026-12-03T07:00:46.189Z"
+    },
+    {
+      "id": "q_pai_12_09",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PGK",
+      "promptHtml": "<p><strong>Wacana 2: Birrul Walidain dan Etika Bertetangga sebagai Pilar Akhlak Remaja</strong></p>\n<p style=\"text-align: justify;\">Kesalehan seorang Muslim tidak hanya diukur dari kekhusyukan ibadah ritualnya, tetapi juga dari keluhuran akhlaknya kepada orang tua dan sesama warga masyarakat. Dalam Q.S. Al-Isra' (17): 23–24, Allah Swt. menyandingkan perintah menyembah-Nya semata dengan kewajiban berbuat baik kepada kedua orang tua (<em>birrul walidain</em>). Al-Qur'an melarang keras seorang anak mengucapkan perkataan kasar sekecil apa pun seperti kata \"ah\" (<em>uffin</em>), membentak keduanya, serta memerintahkan agar berbicara dengan perkataan yang mulia (<em>qaulan kariman</em>), merendahkan hati penuh kasih sayang, dan senantiasa mendoakan keduanya.</p>\n<p style=\"text-align: justify;\">Selain berbakti kepada orang tua, Q.S. An-Nisa (4): 36 memerintahkan umat Islam untuk berbuat baik kepada kerabat, anak yatim, fakir miskin, tetangga dekat (<em>al-jar dzil qurba</em>), tetangga jauh (<em>al-jar al-junub</em>), maupun teman sejawat. Rasulullah saw. menegaskan bahwa kesempurnaan iman seseorang berkaitan erat dengan sikapnya memuliakan tetangga, tidak menyakiti tetangga dengan lisan maupun perbuatan, serta berbagi kebahagiaan ketika memiliki rezeki lebih.</p>\n<p style=\"text-align: justify;\">Nilai-nilai tersebut dipraktikkan oleh Nabila, siswi kelas XII, yang setiap pagi membantu merawat ibunya yang sedang sakit sebelum berangkat ke sekolah tanpa mengeluh. Di lingkungan tempat tinggalnya, Nabila bersama karang taruna menginisiasi program \"Jumat Berbagi dan Sapa Tetangga Lansia\", yakni mengantarkan paket sembako sehat serta membantu membersihkan halaman rumah tetangga yang tinggal seorang diri, baik tetangga yang memiliki hubungan kekerabatan maupun tetangga yang berbeda latar belakang budaya.</p>\n<hr/><p style=\"text-align: justify;\"><strong>9.</strong> Berdasarkan kandungan Q.S. Al-Isra' (17): 23–24 dan Q.S. An-Nisa (4): 36 pada Wacana 2, pilihlah <strong>3 (tiga)</strong> perilaku terpuji remaja Muslim terhadap orang tua dan tetangga!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "Bertutur kata lemah lembut dan mulia (<em>qaulan kariman</em>) serta tidak mengucapkan kata kasar seperti 'ah' kepada orang tua."
+        },
+        {
+          "id": "B",
+          "textHtml": "Merawat orang tua yang sedang sakit dengan penuh kesabaran serta senantiasa mendoakan kebaikan bagi keduanya."
+        },
+        {
+          "id": "C",
+          "textHtml": "Berbagi makanan dan menjaga ketenangan lingkungan agar tidak menyakiti tetangga dekat maupun tetangga jauh."
+        },
+        {
+          "id": "D",
+          "textHtml": "Hanya mau membantu tetangga yang memiliki hubungan darah atau berasal dari daerah asal yang sama."
+        },
+        {
+          "id": "E",
+          "textHtml": "Membentak orang tua ketika nasihatnya dianggap tidak sejalan dengan keinginan pribadi remaja."
+        }
+      ],
+      "correctKeys": [
+        "A",
+        "B",
+        "C"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.199Z",
+      "updatedAt": "2026-12-03T07:00:46.199Z"
+    },
+    {
+      "id": "q_pai_12_10",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PGK",
+      "promptHtml": "<p><strong>Wacana 3: Benteng Tabayyun di Ruang Digital dari Bahaya Su'uzan, Tajassus, dan Ghibah</strong></p>\n<p style=\"text-align: justify;\">Perkembangan media sosial memudahkan generasi muda mengakses dan menyebarkan informasi dalam hitungan detik, tetapi sekaligus menghadirkan tantangan besar berupa maraknya disinformasi, ujaran kebencian, dan perundungan siber (<em>cyberbullying</em>). Untuk membentengi umat dari kekeliruan fatal, Q.S. Al-Hujurat (49): 6 memerintahkan orang-orang beriman agar selalu melakukan <em>tabayyun</em>, yaitu meneliti dan memverifikasi kebenaran setiap informasi yang datang sebelum mempercayai maupun menyebarkannya, agar tidak menimpakan musibah atau fitnah kepada suatu kaum tanpa pengetahuan yang benar.</p>\n<p style=\"text-align: justify;\">Sejalan dengan perintah verifikasi berita tersebut, Q.S. Al-Hujurat (49): 12 melarang tiga penyakit hati sosial yang kerap berpindah ke ruang digital: pertama, menjauhi banyak berprasangka buruk (<em>su'uzan</em>) karena sebagian prasangka adalah dosa; kedua, larangan mencari-cari kesalahan atau memata-matai privasi orang lain (<em>tajassus</em>) seperti membongkar riwayat masa lalu atau menyebarkan tangkapan layar percakapan pribadi tanpa izin; serta ketiga, larangan menggunjing keburukan saudara sendiri (<em>ghibah</em>) yang diibaratkan Al-Qur'an seperti memakan daging saudara yang telah mati.</p>\n<p style=\"text-align: justify;\">Suatu hari, beredar pesan berantai di grup WhatsApp pelajar yang menuduh salah seorang siswa melakukan kecurangan lomba sains nasional disertai potongan foto yang dipelintir konteksnya. Anggota Tim Literasi Digital Madrasah segera menerapkan langkah <em>tabayyun</em> dengan mengonfirmasi langsung kepada panitia resmi penyelenggara lomba, menahan anggota grup agar tidak ikut berkomentar kasar (<em>ghibah</em>), serta menyebarkan klarifikasi resmi sehingga fitnah tersebut segera terhenti.</p>\n<hr/><p style=\"text-align: justify;\"><strong>10.</strong> Berdasarkan pesan Q.S. Al-Hujurat (49): 6 dan 12 pada Wacana 3, pilihlah <strong>3 (tiga)</strong> tindakan bijak remaja Muslim dalam menjaga etika digital!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "Memverifikasi kebenaran berita kepada sumber resmi (<em>tabayyun</em>) sebelum menekan tombol bagikan."
+        },
+        {
+          "id": "B",
+          "textHtml": "Menahan diri dari menyebarkan tangkapan layar aib pribadi orang lain tanpa izin (menghindari <em>tajassus</em>)."
+        },
+        {
+          "id": "C",
+          "textHtml": "Menghentikan rantai perundungan dan gunjingan (<em>ghibah</em>) di kolom komentar media sosial dengan klarifikasi santun."
+        },
+        {
+          "id": "D",
+          "textHtml": "Langsung mempercayai setiap informasi viral yang dilengkapi potongan foto tanpa memeriksa konteks aslinya."
+        },
+        {
+          "id": "E",
+          "textHtml": "Mencari-cari kesalahan masa lalu teman yang berbeda pendapat untuk dipermalukan di ruang publik."
+        }
+      ],
+      "correctKeys": [
+        "A",
+        "B",
+        "C"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.209Z",
+      "updatedAt": "2026-12-03T07:00:46.209Z"
+    },
+    {
+      "id": "q_pai_12_11",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PGK",
+      "promptHtml": "<p><strong>Wacana 4: Fondasi Keluarga Sakinah, Hukum Nikah, dan Pemetaan Mahram dalam Islam</strong></p>\n<p style=\"text-align: justify;\">Pernikahan (<em>munakahat</em>) dalam syariat Islam merupakan perjanjian agung (<em>mitsaqan ghalizhan</em>) untuk membangun ketenteraman jiwa (<em>sakinah</em>), cinta kasih (<em>mawaddah</em>), dan kasih sayang yang tulus (<em>rahmah</em>) sebagaimana ditegaskan dalam Q.S. Ar-Rum (30): 21. Dalam fikih Islam, hukum asal menikah adalah sunah bagi yang telah siap fisik, mental, dan nafkah; namun dapat berubah menjadi wajib apabila khawatir terjerumus dalam perzinaan, makruh apabila belum mampu memberi nafkah, haram apabila bertujuan menyakiti pasangan, dan mubah apabila tidak ada faktor pendorong maupun penghalang. Oleh karena itu, Rasulullah saw. menganjurkan agar pemilihan calon pasangan mengutamakan kualitas agama dan akhlaknya.</p>\n<p style=\"text-align: justify;\">Selain kesiapan mental dan finansial, keabsahan pernikahan mensyaratkan terpenuhinya lima rukun nikah (calon suami, calon istri, wali nikah, dua saksi laki-laki yang adil, serta shighat ijab kabul) dan terbebasnya calon mempelai dari larangan nikah (<em>mahram</em>). Berdasarkan Q.S. An-Nisa (4): 22–23, golongan perempuan yang haram dinikahi selamanya (<em>mahram muabbad</em>) terbagi atas tiga sebab: hubungan keturunan (<em>nasab</em>) seperti ibu kandung, anak perempuan, saudara perempuan, bibi dari ayah/ibu, dan keponakan; hubungan persusuan (<em>radha'ah</em>) seperti ibu susuan dan saudara sesusuan; serta hubungan pernikahan (<em>mushaharah</em>) seperti ibu mertua, menantu perempuan, ibu tiri, dan anak tiri yang ibunya telah digauli (<em>ba'da al-dukhul</em>). Adapun larangan sementara (<em>mahram muaqqat</em>) berlaku misalnya pada saudara perempuan istri (ipar) selama ikatan pernikahan masih berlangsung.</p>\n<p style=\"text-align: justify;\">Dalam pemetaan wali nikah, urutan wali nasab dimulai dari ayah kandung, kakek dari pihak ayah, saudara laki-laki sekandung, saudara laki-laki seayah, dan seterusnya. Perwalian berpindah kepada wali hakim apabila wali nasab tidak ada, enggan menikahkan tanpa alasan syar'i (<em>adhal</em>), atau berada di tempat yang sangat jauh tanpa perwakilan.</p>\n<hr/><p style=\"text-align: justify;\"><strong>11.</strong> Berdasarkan ketentuan Q.S. An-Nisa (4): 22–23 pada Wacana 4, pilihlah <strong>3 (tiga)</strong> golongan perempuan yang termasuk kategori <em>mahram muabbad</em> (haram dinikahi selamanya) bagi seorang laki-laki!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "Bibi kandung, baik saudara perempuan dari ayah maupun saudara perempuan dari ibu (jalur nasab)."
+        },
+        {
+          "id": "B",
+          "textHtml": "Ibu mertua (ibu kandung dari istri), meskipun di kemudian hari terjadi perceraian dengan istrinya (jalur <em>mushaharah</em>)."
+        },
+        {
+          "id": "C",
+          "textHtml": "Saudara perempuan sepersusuan yang disusui oleh ibu susuan yang sama sesuai syarat syarak (jalur <em>radha'ah</em>)."
+        },
+        {
+          "id": "D",
+          "textHtml": "Saudara perempuan kandung dari istri (ipar) selama ikatan pernikahan dengan istrinya masih berlangsung."
+        },
+        {
+          "id": "E",
+          "textHtml": "Anak perempuan dari paman (sepupu perempuan dari jalur ayah maupun jalur ibu)."
+        }
+      ],
+      "correctKeys": [
+        "A",
+        "B",
+        "C"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.219Z",
+      "updatedAt": "2026-12-03T07:00:46.219Z"
+    },
+    {
+      "id": "q_pai_12_12",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PGK",
+      "promptHtml": "<p><strong>Wacana 5: Keadilan Peran Suami Istri dan Solusi Syar'i Penyelesaian Konflik Keluarga</strong></p>\n<p style=\"text-align: justify;\">Keutuhan rumah tangga terjaga apabila suami dan istri menunaikan hak dan kewajibannya secara seimbang. Dalam Q.S. An-Nisa (4): 34, Allah Swt. menetapkan suami sebagai pemimpin dan pelindung keluarga (<em>qawwam</em>) karena kewajibannya memberikan nafkah lahir dan batin sesuai kemampuan serta membimbing keluarga dalam kebaikan. Kepemimpinan ini wajib dijalankan dengan prinsip <em>mu'asyarah bil ma'ruf</em> (memperlakukan pasangan secara patut, bermartabat, dan penuh kasih sayang), bukan otoritas untuk bertindak sewenang-wenang. Sementara itu, istri berkewajiban menjaga kehormatan diri dan harta keluarga, menaati suami dalam perkara kebaikan (<em>ma'ruf</em>), serta bekerja sama secara aktif dalam mendidik karakter anak-anak.</p>\n<p style=\"text-align: justify;\">Apabila rumah tangga menghadapi perselisihan berat, Islam mengutamakan musyawarah dan mediasi damai (<em>ishlah</em>) dengan melibatkan penengah bijak (<em>hakam</em>) dari kedua keluarga. Perceraian hanya ditempuh sebagai jalan darurat terakhir dengan mengikuti aturan ketat dalam Q.S. At-Talaq (65): 1–2, yakni menjatuhkan talak saat istri suci dan belum digauli pada masa suci tersebut, menghitung masa iddah dengan teliti, serta tidak mengeluarkan istri dari rumah selama masa iddah agar terbuka peluang rujuk.</p>\n<p style=\"text-align: justify;\">Fikih munakahat membedakan beberapa bentuk putusnya perkawinan: talak raj'i (talak satu dan dua yang dapat dirujuk kembali selama masa iddah tanpa akad nikah baru), talak ba'in kubra (talak tiga yang tidak boleh dirujuk kecuali mantan istri menikah sah dengan orang lain, digauli, dan bercerai secara wajar), <em>khulu'</em> (gugatan cerai dari pihak istri dengan menyerahkan tebusan/<em>iwadh</em> kepada suami), serta <em>fasakh</em> (pembatalan nikah oleh hakim pengadilan agama karena ditemukan cacat berat atau penipuan syarat yang membahayakan).</p>\n<hr/><p style=\"text-align: justify;\"><strong>12.</strong> Berdasarkan ketentuan fikih rumah tangga dalam Q.S. An-Nisa (4): 34 dan Q.S. At-Talaq (65): 1–2 pada Wacana 5, pilihlah <strong>3 (tiga)</strong> pernyataan hukum yang TEPAT!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "Ketaatan istri kepada suami berlaku dalam perkara kebaikan (<em>ma'ruf</em>) dan tidak berlaku pada perintah kemaksiatan."
+        },
+        {
+          "id": "B",
+          "textHtml": "Selama masa iddah talak raj'i, istri tetap berhak tinggal di rumah suami dan mendapatkan nafkah agar terbuka peluang rujuk."
+        },
+        {
+          "id": "C",
+          "textHtml": "Pendidikan karakter dan keimanan anak merupakan tanggung jawab kolaboratif yang dipikul bersama oleh suami dan istri."
+        },
+        {
+          "id": "D",
+          "textHtml": "Suami yang telah menjatuhkan talak tiga (<em>ba'in kubra</em>) boleh langsung merujuk mantan istrinya kapan saja tanpa syarat."
+        },
+        {
+          "id": "E",
+          "textHtml": "Pembatalan pernikahan oleh hakim pengadilan akibat penipuan atau cacat berat disebut dengan istilah talak raj'i."
+        }
+      ],
+      "correctKeys": [
+        "A",
+        "B",
+        "C"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.229Z",
+      "updatedAt": "2026-12-03T07:00:46.229Z"
+    },
+    {
+      "id": "q_pai_12_13",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "PGK",
+      "promptHtml": "<p><strong>Wacana 6: Kesakralan Akad Nikah, Adab Walimatul Urus, dan Sintesis Akhlak Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Prosesi akad nikah merupakan titik awal peralihan tanggung jawab hukum dan moral antara kedua mempelai di hadapan Allah Swt. dan masyarakat. Dalam praktik pelafalan akad, wali mempelai perempuan mengucapkan pernyataan penyerahan nikah (ijab) dengan menyebut identitas calon mempelai serta jenis dan kadar mahar secara jelas, lalu langsung disambut oleh mempelai laki-laki (kabul) dalam satu majelis tanpa jeda percakapan lain yang memutus kesinambungan akad (<em>ittishal</em>). Setelah akad sah, Islam menganjurkan penyelenggaraan <em>walimatul urus</em> sebagai ungkapan syukur dan pengumuman pernikahan dengan tetap menjaga kesederhanaan, mengundang kaum fakir miskin agar inklusif, serta menjauhi pemborosan (<em>israf</em>) maupun pamer kemewahan.</p>\n<p style=\"text-align: justify;\">Sepanjang pembelajaran Semester Ganjil kelas XII, seluruh materi pendidikan agama membentuk satu kesatuan karakter Muslim yang paripurna: moderasi beragama (<em>wasathiyah</em> dan <em>tasamuh</em>) menuntun umat agar menghargai kearifan lokal dan tradisi pernikahan adat selama tidak bertentangan dengan akidah; akhlak sosial dan etika digital (<em>birrul walidain</em>, memuliakan tetangga, dan <em>tabayyun</em>) membentengi keluarga dari fitnah serta gunjingan (<em>ghibah</em>) di media sosial; sedangkan fikih munakahat memberikan pedoman hukum yang adil mulai dari pemilihan pasangan, sahnya akad, pemenuhan nafkah, hingga penyelesaian konflik rumah tangga.</p>\n<p style=\"text-align: justify;\">Dalam kegiatan Simulasi Walimatul Urus dan Kuis Terpadu Semester Ganjil di SMA Negeri Al-Hikmah, para siswa mempraktikkan prosesi akad nikah secara lengkap sekaligus mengkaji kasus-kasus sosial kontemporer agar mampu menyikapi perbedaan tradisi dan arus informasi digital secara bijak, terverifikasi, dan berlandaskan dalil syariat.</p>\n<hr/><p style=\"text-align: justify;\"><strong>13.</strong> Berdasarkan Wacana 6, pilihlah <strong>3 (tiga)</strong> ketentuan yang wajib diperhatikan agar prosesi akad nikah dan walimatul urus berjalan sah serta sesuai sunah!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "A",
+          "textHtml": "Pelafalan kabul oleh mempelai laki-laki harus bersambung langsung dengan ijab wali dalam satu majelis tanpa jeda pemutus (<em>ittishal</em>)."
+        },
+        {
+          "id": "B",
+          "textHtml": "Wali nikah menyebutkan identitas calon mempelai serta jenis dan kadar mahar secara jelas dalam lafaz ijab."
+        },
+        {
+          "id": "C",
+          "textHtml": "Penyelenggaraan walimatul urus mengundang kaum fakir miskin secara inklusif serta menghindari pemborosan (<em>israf</em>)."
+        },
+        {
+          "id": "D",
+          "textHtml": "Akad nikah tetap dinyatakan sah meskipun salah satu dari dua saksi belum balig asalkan acara dihadiri banyak tamu."
+        },
+        {
+          "id": "E",
+          "textHtml": "Pesta walimatul urus wajib diselenggarakan secara mewah melebihi kemampuan ekonomi demi menjaga kehormatan keluarga."
+        }
+      ],
+      "correctKeys": [
+        "A",
+        "B",
+        "C"
+      ],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.239Z",
+      "updatedAt": "2026-12-03T07:00:46.239Z"
+    },
+    {
+      "id": "q_pai_12_14",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 1: Menjaga Wasathiyah dan Tasamuh di Tengah Keberagaman Remaja</strong></p>\n<p style=\"text-align: justify;\">Indonesia merupakan bangsa majemuk yang dianugerahi keragaman suku, budaya, bahasa, serta perbedaan pemahaman keagamaan (khilafiyah) dalam cabang-cabang fikih. Dalam Q.S. Al-Baqarah (2): 143, Allah Swt. menegaskan posisi umat Islam sebagai <em>ummatan wasathan</em>, yakni umat yang adil, seimbang, moderat, dan menjadi teladan bagi seluruh manusia. Prinsip moderasi beragama (<em>wasathiyah</em>) menuntut seorang Muslim untuk berada di jalan tengah: tidak bersikap ekstrem secara berlebihan (<em>ifrath</em>) yang mudah menyesatkan kelompok lain, serta tidak pula bersikap meremehkan (<em>tafrith</em>) terhadap prinsip-prinsip pokok syariat.</p>\n<p style=\"text-align: justify;\">Sebagai wujud nyata moderasi beragama, setiap Muslim diajarkan mengamalkan sikap <em>tasamuh</em> (toleransi aktif) sebagaimana sejalan dengan pesan Q.S. Al-Hujurat (49): 13 bahwa keberagaman manusia diciptakan agar saling mengenal (<em>lita'arafu</em>), bukan saling merendahkan. Toleransi dalam ajaran Islam memiliki batas yang jelas dan beradab: dalam ranah akidah dan ibadah mahdhah, setiap pemeluk agama menjalankan keyakinannya masing-masing tanpa mencampuradukkan ritual (<em>lakum dinukum waliyadin</em>); sedangkan dalam ranah muamalah, kemanusiaan (<em>ukhuwah insaniyah</em>), dan kebangsaan (<em>ukhuwah wathaniyah</em>), umat Islam wajib bekerja sama membangun kedamaian dan keadilan sosial.</p>\n<p style=\"text-align: justify;\">Di SMA Negeri Nusantara Jaya, pengurus OSIS dan Rohis menerapkan prinsip <em>wasathiyah</em> melalui program \"Forum Dialog Lintas Budaya dan Bakti Sosial Pemuda\". Ketika terjadi perbedaan pendapat mengenai tata cara peringatan hari besar maupun perbedaan tradisi lokal di lingkungan sekolah, para siswa mengedepankan musyawarah yang santun, menghormati kearifan lokal yang tidak bertentangan dengan akidah, serta bersatu membantu warga terdampak bencana tanpa membeda-bedakan latar belakang suku maupun agama.</p>\n<hr/><p style=\"text-align: justify;\"><strong>14.</strong> Berdasarkan Wacana 1, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Sikap ekstrem berlebihan (ifrath) dan sikap meremehkan pokok syariat (tafrith) sama-sama bertentangan dengan prinsip ummatan wasathan.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Toleransi dalam Islam mengharuskan umat Islam mencampuradukkan ritual ibadah dengan pemeluk agama lain demi menjaga persatuan.",
+          "correct": false
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Q.S. Al-Hujurat (49): 13 menegaskan bahwa keragaman manusia diciptakan Allah Swt. agar saling mengenal (lita'arafu), bukan saling merendahkan.",
+          "correct": true
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.249Z",
+      "updatedAt": "2026-12-03T07:00:46.249Z"
+    },
+    {
+      "id": "q_pai_12_15",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 1: Menjaga Wasathiyah dan Tasamuh di Tengah Keberagaman Remaja</strong></p>\n<p style=\"text-align: justify;\">Indonesia merupakan bangsa majemuk yang dianugerahi keragaman suku, budaya, bahasa, serta perbedaan pemahaman keagamaan (khilafiyah) dalam cabang-cabang fikih. Dalam Q.S. Al-Baqarah (2): 143, Allah Swt. menegaskan posisi umat Islam sebagai <em>ummatan wasathan</em>, yakni umat yang adil, seimbang, moderat, dan menjadi teladan bagi seluruh manusia. Prinsip moderasi beragama (<em>wasathiyah</em>) menuntut seorang Muslim untuk berada di jalan tengah: tidak bersikap ekstrem secara berlebihan (<em>ifrath</em>) yang mudah menyesatkan kelompok lain, serta tidak pula bersikap meremehkan (<em>tafrith</em>) terhadap prinsip-prinsip pokok syariat.</p>\n<p style=\"text-align: justify;\">Sebagai wujud nyata moderasi beragama, setiap Muslim diajarkan mengamalkan sikap <em>tasamuh</em> (toleransi aktif) sebagaimana sejalan dengan pesan Q.S. Al-Hujurat (49): 13 bahwa keberagaman manusia diciptakan agar saling mengenal (<em>lita'arafu</em>), bukan saling merendahkan. Toleransi dalam ajaran Islam memiliki batas yang jelas dan beradab: dalam ranah akidah dan ibadah mahdhah, setiap pemeluk agama menjalankan keyakinannya masing-masing tanpa mencampuradukkan ritual (<em>lakum dinukum waliyadin</em>); sedangkan dalam ranah muamalah, kemanusiaan (<em>ukhuwah insaniyah</em>), dan kebangsaan (<em>ukhuwah wathaniyah</em>), umat Islam wajib bekerja sama membangun kedamaian dan keadilan sosial.</p>\n<p style=\"text-align: justify;\">Di SMA Negeri Nusantara Jaya, pengurus OSIS dan Rohis menerapkan prinsip <em>wasathiyah</em> melalui program \"Forum Dialog Lintas Budaya dan Bakti Sosial Pemuda\". Ketika terjadi perbedaan pendapat mengenai tata cara peringatan hari besar maupun perbedaan tradisi lokal di lingkungan sekolah, para siswa mengedepankan musyawarah yang santun, menghormati kearifan lokal yang tidak bertentangan dengan akidah, serta bersatu membantu warga terdampak bencana tanpa membeda-bedakan latar belakang suku maupun agama.</p>\n<hr/><p style=\"text-align: justify;\"><strong>15.</strong> Berdasarkan Wacana 1, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Bakti sosial membantu warga terdampak bencana tanpa membeda-bedakan suku dan agama merupakan wujud nyata ukhuwah insaniyah dan wathaniyah.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Kearifan lokal atau tradisi masyarakat daerah wajib ditolak seluruhnya meskipun tidak mengandung unsur kemaksiatan maupun kesyirikan.",
+          "correct": false
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Musyawarah yang santun menjadi sarana utama dalam menyelesaikan perbedaan pendapat terkait tata cara kegiatan di lingkungan sekolah.",
+          "correct": true
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.259Z",
+      "updatedAt": "2026-12-03T07:00:46.259Z"
+    },
+    {
+      "id": "q_pai_12_16",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 2: Birrul Walidain dan Etika Bertetangga sebagai Pilar Akhlak Remaja</strong></p>\n<p style=\"text-align: justify;\">Kesalehan seorang Muslim tidak hanya diukur dari kekhusyukan ibadah ritualnya, tetapi juga dari keluhuran akhlaknya kepada orang tua dan sesama warga masyarakat. Dalam Q.S. Al-Isra' (17): 23–24, Allah Swt. menyandingkan perintah menyembah-Nya semata dengan kewajiban berbuat baik kepada kedua orang tua (<em>birrul walidain</em>). Al-Qur'an melarang keras seorang anak mengucapkan perkataan kasar sekecil apa pun seperti kata \"ah\" (<em>uffin</em>), membentak keduanya, serta memerintahkan agar berbicara dengan perkataan yang mulia (<em>qaulan kariman</em>), merendahkan hati penuh kasih sayang, dan senantiasa mendoakan keduanya.</p>\n<p style=\"text-align: justify;\">Selain berbakti kepada orang tua, Q.S. An-Nisa (4): 36 memerintahkan umat Islam untuk berbuat baik kepada kerabat, anak yatim, fakir miskin, tetangga dekat (<em>al-jar dzil qurba</em>), tetangga jauh (<em>al-jar al-junub</em>), maupun teman sejawat. Rasulullah saw. menegaskan bahwa kesempurnaan iman seseorang berkaitan erat dengan sikapnya memuliakan tetangga, tidak menyakiti tetangga dengan lisan maupun perbuatan, serta berbagi kebahagiaan ketika memiliki rezeki lebih.</p>\n<p style=\"text-align: justify;\">Nilai-nilai tersebut dipraktikkan oleh Nabila, siswi kelas XII, yang setiap pagi membantu merawat ibunya yang sedang sakit sebelum berangkat ke sekolah tanpa mengeluh. Di lingkungan tempat tinggalnya, Nabila bersama karang taruna menginisiasi program \"Jumat Berbagi dan Sapa Tetangga Lansia\", yakni mengantarkan paket sembako sehat serta membantu membersihkan halaman rumah tetangga yang tinggal seorang diri, baik tetangga yang memiliki hubungan kekerabatan maupun tetangga yang berbeda latar belakang budaya.</p>\n<hr/><p style=\"text-align: justify;\"><strong>16.</strong> Berdasarkan Wacana 2, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Dalam Q.S. Al-Isra' (17): 23–24, perintah berbuat baik kepada kedua orang tua disandingkan langsung setelah perintah menyembah Allah Swt. semata.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Mengucapkan kata 'ah' (uffin) kepada orang tua masih diperbolehkan selama anak tersebut dalam keadaan lelah setelah belajar.",
+          "correct": false
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Seorang anak diperintahkan berbicara kepada kedua orang tua dengan perkataan yang mulia (qaulan kariman) serta mendoakan keduanya.",
+          "correct": true
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.269Z",
+      "updatedAt": "2026-12-03T07:00:46.269Z"
+    },
+    {
+      "id": "q_pai_12_17",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 2: Birrul Walidain dan Etika Bertetangga sebagai Pilar Akhlak Remaja</strong></p>\n<p style=\"text-align: justify;\">Kesalehan seorang Muslim tidak hanya diukur dari kekhusyukan ibadah ritualnya, tetapi juga dari keluhuran akhlaknya kepada orang tua dan sesama warga masyarakat. Dalam Q.S. Al-Isra' (17): 23–24, Allah Swt. menyandingkan perintah menyembah-Nya semata dengan kewajiban berbuat baik kepada kedua orang tua (<em>birrul walidain</em>). Al-Qur'an melarang keras seorang anak mengucapkan perkataan kasar sekecil apa pun seperti kata \"ah\" (<em>uffin</em>), membentak keduanya, serta memerintahkan agar berbicara dengan perkataan yang mulia (<em>qaulan kariman</em>), merendahkan hati penuh kasih sayang, dan senantiasa mendoakan keduanya.</p>\n<p style=\"text-align: justify;\">Selain berbakti kepada orang tua, Q.S. An-Nisa (4): 36 memerintahkan umat Islam untuk berbuat baik kepada kerabat, anak yatim, fakir miskin, tetangga dekat (<em>al-jar dzil qurba</em>), tetangga jauh (<em>al-jar al-junub</em>), maupun teman sejawat. Rasulullah saw. menegaskan bahwa kesempurnaan iman seseorang berkaitan erat dengan sikapnya memuliakan tetangga, tidak menyakiti tetangga dengan lisan maupun perbuatan, serta berbagi kebahagiaan ketika memiliki rezeki lebih.</p>\n<p style=\"text-align: justify;\">Nilai-nilai tersebut dipraktikkan oleh Nabila, siswi kelas XII, yang setiap pagi membantu merawat ibunya yang sedang sakit sebelum berangkat ke sekolah tanpa mengeluh. Di lingkungan tempat tinggalnya, Nabila bersama karang taruna menginisiasi program \"Jumat Berbagi dan Sapa Tetangga Lansia\", yakni mengantarkan paket sembako sehat serta membantu membersihkan halaman rumah tetangga yang tinggal seorang diri, baik tetangga yang memiliki hubungan kekerabatan maupun tetangga yang berbeda latar belakang budaya.</p>\n<hr/><p style=\"text-align: justify;\"><strong>17.</strong> Berdasarkan Wacana 2, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Kesempurnaan iman seorang Muslim berkaitan erat dengan sikapnya memuliakan tetangga dan tidak menyakiti tetangga dengan lisan maupun perbuatan.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Kewajiban berbuat baik kepada tetangga dalam Q.S. An-Nisa (4): 36 hanya berlaku bagi tetangga yang memiliki hubungan darah (al-jar dzil qurba).",
+          "correct": false
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Kegiatan 'Jumat Berbagi dan Sapa Tetangga Lansia' yang digagas Nabila merupakan bentuk nyata kepedulian sosial remaja.",
+          "correct": true
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.279Z",
+      "updatedAt": "2026-12-03T07:00:46.279Z"
+    },
+    {
+      "id": "q_pai_12_18",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 3: Benteng Tabayyun di Ruang Digital dari Bahaya Su'uzan, Tajassus, dan Ghibah</strong></p>\n<p style=\"text-align: justify;\">Perkembangan media sosial memudahkan generasi muda mengakses dan menyebarkan informasi dalam hitungan detik, tetapi sekaligus menghadirkan tantangan besar berupa maraknya disinformasi, ujaran kebencian, dan perundungan siber (<em>cyberbullying</em>). Untuk membentengi umat dari kekeliruan fatal, Q.S. Al-Hujurat (49): 6 memerintahkan orang-orang beriman agar selalu melakukan <em>tabayyun</em>, yaitu meneliti dan memverifikasi kebenaran setiap informasi yang datang sebelum mempercayai maupun menyebarkannya, agar tidak menimpakan musibah atau fitnah kepada suatu kaum tanpa pengetahuan yang benar.</p>\n<p style=\"text-align: justify;\">Sejalan dengan perintah verifikasi berita tersebut, Q.S. Al-Hujurat (49): 12 melarang tiga penyakit hati sosial yang kerap berpindah ke ruang digital: pertama, menjauhi banyak berprasangka buruk (<em>su'uzan</em>) karena sebagian prasangka adalah dosa; kedua, larangan mencari-cari kesalahan atau memata-matai privasi orang lain (<em>tajassus</em>) seperti membongkar riwayat masa lalu atau menyebarkan tangkapan layar percakapan pribadi tanpa izin; serta ketiga, larangan menggunjing keburukan saudara sendiri (<em>ghibah</em>) yang diibaratkan Al-Qur'an seperti memakan daging saudara yang telah mati.</p>\n<p style=\"text-align: justify;\">Suatu hari, beredar pesan berantai di grup WhatsApp pelajar yang menuduh salah seorang siswa melakukan kecurangan lomba sains nasional disertai potongan foto yang dipelintir konteksnya. Anggota Tim Literasi Digital Madrasah segera menerapkan langkah <em>tabayyun</em> dengan mengonfirmasi langsung kepada panitia resmi penyelenggara lomba, menahan anggota grup agar tidak ikut berkomentar kasar (<em>ghibah</em>), serta menyebarkan klarifikasi resmi sehingga fitnah tersebut segera terhenti.</p>\n<hr/><p style=\"text-align: justify;\"><strong>18.</strong> Berdasarkan Wacana 3, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Tindakan membongkar riwayat masa lalu atau menyebarkan tangkapan layar percakapan pribadi orang lain tanpa izin termasuk perbuatan tajassus.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Al-Qur'an mengibaratkan perbuatan menggunjing keburukan saudara sendiri (ghibah) seperti memakan daging saudara yang telah mati.",
+          "correct": true
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Berprasangka buruk (su'uzan) kepada sesama Muslim dibenarkan selama hanya disimpan di dalam hati atau ditulis secara anonim.",
+          "correct": false
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.289Z",
+      "updatedAt": "2026-12-03T07:00:46.289Z"
+    },
+    {
+      "id": "q_pai_12_19",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 3: Benteng Tabayyun di Ruang Digital dari Bahaya Su'uzan, Tajassus, dan Ghibah</strong></p>\n<p style=\"text-align: justify;\">Perkembangan media sosial memudahkan generasi muda mengakses dan menyebarkan informasi dalam hitungan detik, tetapi sekaligus menghadirkan tantangan besar berupa maraknya disinformasi, ujaran kebencian, dan perundungan siber (<em>cyberbullying</em>). Untuk membentengi umat dari kekeliruan fatal, Q.S. Al-Hujurat (49): 6 memerintahkan orang-orang beriman agar selalu melakukan <em>tabayyun</em>, yaitu meneliti dan memverifikasi kebenaran setiap informasi yang datang sebelum mempercayai maupun menyebarkannya, agar tidak menimpakan musibah atau fitnah kepada suatu kaum tanpa pengetahuan yang benar.</p>\n<p style=\"text-align: justify;\">Sejalan dengan perintah verifikasi berita tersebut, Q.S. Al-Hujurat (49): 12 melarang tiga penyakit hati sosial yang kerap berpindah ke ruang digital: pertama, menjauhi banyak berprasangka buruk (<em>su'uzan</em>) karena sebagian prasangka adalah dosa; kedua, larangan mencari-cari kesalahan atau memata-matai privasi orang lain (<em>tajassus</em>) seperti membongkar riwayat masa lalu atau menyebarkan tangkapan layar percakapan pribadi tanpa izin; serta ketiga, larangan menggunjing keburukan saudara sendiri (<em>ghibah</em>) yang diibaratkan Al-Qur'an seperti memakan daging saudara yang telah mati.</p>\n<p style=\"text-align: justify;\">Suatu hari, beredar pesan berantai di grup WhatsApp pelajar yang menuduh salah seorang siswa melakukan kecurangan lomba sains nasional disertai potongan foto yang dipelintir konteksnya. Anggota Tim Literasi Digital Madrasah segera menerapkan langkah <em>tabayyun</em> dengan mengonfirmasi langsung kepada panitia resmi penyelenggara lomba, menahan anggota grup agar tidak ikut berkomentar kasar (<em>ghibah</em>), serta menyebarkan klarifikasi resmi sehingga fitnah tersebut segera terhenti.</p>\n<hr/><p style=\"text-align: justify;\"><strong>19.</strong> Berdasarkan studi kasus pada Wacana 3, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Mengonfirmasi kebenaran informasi dugaan kecurangan lomba langsung kepada panitia resmi merupakan wujud penerapan tabayyun.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Menyebarkan potongan foto yang dipelintir konteksnya di grup WhatsApp dapat memicu fitnah yang merugikan pihak tak bersalah.",
+          "correct": true
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Klarifikasi resmi sebaiknya ditunda agar diskusi dan spekulasi di grup media sosial semakin ramai terlebih dahulu.",
+          "correct": false
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.299Z",
+      "updatedAt": "2026-12-03T07:00:46.299Z"
+    },
+    {
+      "id": "q_pai_12_20",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 4: Fondasi Keluarga Sakinah, Hukum Nikah, dan Pemetaan Mahram dalam Islam</strong></p>\n<p style=\"text-align: justify;\">Pernikahan (<em>munakahat</em>) dalam syariat Islam merupakan perjanjian agung (<em>mitsaqan ghalizhan</em>) untuk membangun ketenteraman jiwa (<em>sakinah</em>), cinta kasih (<em>mawaddah</em>), dan kasih sayang yang tulus (<em>rahmah</em>) sebagaimana ditegaskan dalam Q.S. Ar-Rum (30): 21. Dalam fikih Islam, hukum asal menikah adalah sunah bagi yang telah siap fisik, mental, dan nafkah; namun dapat berubah menjadi wajib apabila khawatir terjerumus dalam perzinaan, makruh apabila belum mampu memberi nafkah, haram apabila bertujuan menyakiti pasangan, dan mubah apabila tidak ada faktor pendorong maupun penghalang. Oleh karena itu, Rasulullah saw. menganjurkan agar pemilihan calon pasangan mengutamakan kualitas agama dan akhlaknya.</p>\n<p style=\"text-align: justify;\">Selain kesiapan mental dan finansial, keabsahan pernikahan mensyaratkan terpenuhinya lima rukun nikah (calon suami, calon istri, wali nikah, dua saksi laki-laki yang adil, serta shighat ijab kabul) dan terbebasnya calon mempelai dari larangan nikah (<em>mahram</em>). Berdasarkan Q.S. An-Nisa (4): 22–23, golongan perempuan yang haram dinikahi selamanya (<em>mahram muabbad</em>) terbagi atas tiga sebab: hubungan keturunan (<em>nasab</em>) seperti ibu kandung, anak perempuan, saudara perempuan, bibi dari ayah/ibu, dan keponakan; hubungan persusuan (<em>radha'ah</em>) seperti ibu susuan dan saudara sesusuan; serta hubungan pernikahan (<em>mushaharah</em>) seperti ibu mertua, menantu perempuan, ibu tiri, dan anak tiri yang ibunya telah digauli (<em>ba'da al-dukhul</em>). Adapun larangan sementara (<em>mahram muaqqat</em>) berlaku misalnya pada saudara perempuan istri (ipar) selama ikatan pernikahan masih berlangsung.</p>\n<p style=\"text-align: justify;\">Dalam pemetaan wali nikah, urutan wali nasab dimulai dari ayah kandung, kakek dari pihak ayah, saudara laki-laki sekandung, saudara laki-laki seayah, dan seterusnya. Perwalian berpindah kepada wali hakim apabila wali nasab tidak ada, enggan menikahkan tanpa alasan syar'i (<em>adhal</em>), atau berada di tempat yang sangat jauh tanpa perwakilan.</p>\n<hr/><p style=\"text-align: justify;\"><strong>20.</strong> Berdasarkan Wacana 4, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Hukum pernikahan berubah menjadi wajib apabila seseorang telah mampu menafkahi dan sangat dikhawatirkan terjerumus dalam perzinaan.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Apabila seseorang menikah dengan niat menyakiti atau menzalimi pasangannya, hukum pernikahan tersebut adalah makruh.",
+          "correct": false
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Tujuan utama pernikahan dalam Q.S. Ar-Rum (30): 21 adalah terwujudnya ketenteraman jiwa (sakinah), cinta (mawaddah), dan kasih sayang (rahmah).",
+          "correct": true
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.309Z",
+      "updatedAt": "2026-12-03T07:00:46.309Z"
+    },
+    {
+      "id": "q_pai_12_21",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 4: Fondasi Keluarga Sakinah, Hukum Nikah, dan Pemetaan Mahram dalam Islam</strong></p>\n<p style=\"text-align: justify;\">Pernikahan (<em>munakahat</em>) dalam syariat Islam merupakan perjanjian agung (<em>mitsaqan ghalizhan</em>) untuk membangun ketenteraman jiwa (<em>sakinah</em>), cinta kasih (<em>mawaddah</em>), dan kasih sayang yang tulus (<em>rahmah</em>) sebagaimana ditegaskan dalam Q.S. Ar-Rum (30): 21. Dalam fikih Islam, hukum asal menikah adalah sunah bagi yang telah siap fisik, mental, dan nafkah; namun dapat berubah menjadi wajib apabila khawatir terjerumus dalam perzinaan, makruh apabila belum mampu memberi nafkah, haram apabila bertujuan menyakiti pasangan, dan mubah apabila tidak ada faktor pendorong maupun penghalang. Oleh karena itu, Rasulullah saw. menganjurkan agar pemilihan calon pasangan mengutamakan kualitas agama dan akhlaknya.</p>\n<p style=\"text-align: justify;\">Selain kesiapan mental dan finansial, keabsahan pernikahan mensyaratkan terpenuhinya lima rukun nikah (calon suami, calon istri, wali nikah, dua saksi laki-laki yang adil, serta shighat ijab kabul) dan terbebasnya calon mempelai dari larangan nikah (<em>mahram</em>). Berdasarkan Q.S. An-Nisa (4): 22–23, golongan perempuan yang haram dinikahi selamanya (<em>mahram muabbad</em>) terbagi atas tiga sebab: hubungan keturunan (<em>nasab</em>) seperti ibu kandung, anak perempuan, saudara perempuan, bibi dari ayah/ibu, dan keponakan; hubungan persusuan (<em>radha'ah</em>) seperti ibu susuan dan saudara sesusuan; serta hubungan pernikahan (<em>mushaharah</em>) seperti ibu mertua, menantu perempuan, ibu tiri, dan anak tiri yang ibunya telah digauli (<em>ba'da al-dukhul</em>). Adapun larangan sementara (<em>mahram muaqqat</em>) berlaku misalnya pada saudara perempuan istri (ipar) selama ikatan pernikahan masih berlangsung.</p>\n<p style=\"text-align: justify;\">Dalam pemetaan wali nikah, urutan wali nasab dimulai dari ayah kandung, kakek dari pihak ayah, saudara laki-laki sekandung, saudara laki-laki seayah, dan seterusnya. Perwalian berpindah kepada wali hakim apabila wali nasab tidak ada, enggan menikahkan tanpa alasan syar'i (<em>adhal</em>), atau berada di tempat yang sangat jauh tanpa perwakilan.</p>\n<hr/><p style=\"text-align: justify;\"><strong>21.</strong> Berdasarkan Wacana 4, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Anak tiri perempuan (rabibah) menjadi mahram muabbad bagi ayah tirinya apabila ibunya telah digauli (ba'da al-dukhul).",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Saudara perempuan istri (ipar) termasuk kategori mahram muabbad yang tetap haram dinikahi selamanya meskipun istri telah wafat atau bercerai.",
+          "correct": false
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Perwalian nikah dapat berpindah kepada wali hakim apabila wali nasab enggan menikahkan tanpa alasan yang dibenarkan syariat (adhal).",
+          "correct": true
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.319Z",
+      "updatedAt": "2026-12-03T07:00:46.319Z"
+    },
+    {
+      "id": "q_pai_12_22",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 5: Keadilan Peran Suami Istri dan Solusi Syar'i Penyelesaian Konflik Keluarga</strong></p>\n<p style=\"text-align: justify;\">Keutuhan rumah tangga terjaga apabila suami dan istri menunaikan hak dan kewajibannya secara seimbang. Dalam Q.S. An-Nisa (4): 34, Allah Swt. menetapkan suami sebagai pemimpin dan pelindung keluarga (<em>qawwam</em>) karena kewajibannya memberikan nafkah lahir dan batin sesuai kemampuan serta membimbing keluarga dalam kebaikan. Kepemimpinan ini wajib dijalankan dengan prinsip <em>mu'asyarah bil ma'ruf</em> (memperlakukan pasangan secara patut, bermartabat, dan penuh kasih sayang), bukan otoritas untuk bertindak sewenang-wenang. Sementara itu, istri berkewajiban menjaga kehormatan diri dan harta keluarga, menaati suami dalam perkara kebaikan (<em>ma'ruf</em>), serta bekerja sama secara aktif dalam mendidik karakter anak-anak.</p>\n<p style=\"text-align: justify;\">Apabila rumah tangga menghadapi perselisihan berat, Islam mengutamakan musyawarah dan mediasi damai (<em>ishlah</em>) dengan melibatkan penengah bijak (<em>hakam</em>) dari kedua keluarga. Perceraian hanya ditempuh sebagai jalan darurat terakhir dengan mengikuti aturan ketat dalam Q.S. At-Talaq (65): 1–2, yakni menjatuhkan talak saat istri suci dan belum digauli pada masa suci tersebut, menghitung masa iddah dengan teliti, serta tidak mengeluarkan istri dari rumah selama masa iddah agar terbuka peluang rujuk.</p>\n<p style=\"text-align: justify;\">Fikih munakahat membedakan beberapa bentuk putusnya perkawinan: talak raj'i (talak satu dan dua yang dapat dirujuk kembali selama masa iddah tanpa akad nikah baru), talak ba'in kubra (talak tiga yang tidak boleh dirujuk kecuali mantan istri menikah sah dengan orang lain, digauli, dan bercerai secara wajar), <em>khulu'</em> (gugatan cerai dari pihak istri dengan menyerahkan tebusan/<em>iwadh</em> kepada suami), serta <em>fasakh</em> (pembatalan nikah oleh hakim pengadilan agama karena ditemukan cacat berat atau penipuan syarat yang membahayakan).</p>\n<hr/><p style=\"text-align: justify;\"><strong>22.</strong> Berdasarkan Wacana 5, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Prinsip mu'asyarah bil ma'ruf mewajibkan suami memperlakukan istri secara patut, bermartabat, dan penuh kasih sayang.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Istri wajib menaati perintah suami meskipun perintah tersebut melanggar ketentuan syariat Allah Swt.",
+          "correct": false
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Menjaga kehormatan diri serta mengelola harta rumah tangga secara amanah merupakan bagian dari kewajiban istri.",
+          "correct": true
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.329Z",
+      "updatedAt": "2026-12-03T07:00:46.329Z"
+    },
+    {
+      "id": "q_pai_12_23",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 5: Keadilan Peran Suami Istri dan Solusi Syar'i Penyelesaian Konflik Keluarga</strong></p>\n<p style=\"text-align: justify;\">Keutuhan rumah tangga terjaga apabila suami dan istri menunaikan hak dan kewajibannya secara seimbang. Dalam Q.S. An-Nisa (4): 34, Allah Swt. menetapkan suami sebagai pemimpin dan pelindung keluarga (<em>qawwam</em>) karena kewajibannya memberikan nafkah lahir dan batin sesuai kemampuan serta membimbing keluarga dalam kebaikan. Kepemimpinan ini wajib dijalankan dengan prinsip <em>mu'asyarah bil ma'ruf</em> (memperlakukan pasangan secara patut, bermartabat, dan penuh kasih sayang), bukan otoritas untuk bertindak sewenang-wenang. Sementara itu, istri berkewajiban menjaga kehormatan diri dan harta keluarga, menaati suami dalam perkara kebaikan (<em>ma'ruf</em>), serta bekerja sama secara aktif dalam mendidik karakter anak-anak.</p>\n<p style=\"text-align: justify;\">Apabila rumah tangga menghadapi perselisihan berat, Islam mengutamakan musyawarah dan mediasi damai (<em>ishlah</em>) dengan melibatkan penengah bijak (<em>hakam</em>) dari kedua keluarga. Perceraian hanya ditempuh sebagai jalan darurat terakhir dengan mengikuti aturan ketat dalam Q.S. At-Talaq (65): 1–2, yakni menjatuhkan talak saat istri suci dan belum digauli pada masa suci tersebut, menghitung masa iddah dengan teliti, serta tidak mengeluarkan istri dari rumah selama masa iddah agar terbuka peluang rujuk.</p>\n<p style=\"text-align: justify;\">Fikih munakahat membedakan beberapa bentuk putusnya perkawinan: talak raj'i (talak satu dan dua yang dapat dirujuk kembali selama masa iddah tanpa akad nikah baru), talak ba'in kubra (talak tiga yang tidak boleh dirujuk kecuali mantan istri menikah sah dengan orang lain, digauli, dan bercerai secara wajar), <em>khulu'</em> (gugatan cerai dari pihak istri dengan menyerahkan tebusan/<em>iwadh</em> kepada suami), serta <em>fasakh</em> (pembatalan nikah oleh hakim pengadilan agama karena ditemukan cacat berat atau penipuan syarat yang membahayakan).</p>\n<hr/><p style=\"text-align: justify;\"><strong>23.</strong> Berdasarkan Wacana 5, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Talak dijatuhkan pada waktu istri dalam keadaan suci dan belum digauli pada masa suci tersebut agar perhitungan masa iddah jelas.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Khulu' adalah perceraian yang diajukan oleh pihak istri dengan menyerahkan tebusan (iwadh) kepada suami karena alasan syar'i.",
+          "correct": true
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Istri yang menjalani masa iddah talak raj'i wajib segera dikeluarkan dari rumah suami sejak hari pertama talak diucapkan.",
+          "correct": false
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.339Z",
+      "updatedAt": "2026-12-03T07:00:46.339Z"
+    },
+    {
+      "id": "q_pai_12_24",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 6: Kesakralan Akad Nikah, Adab Walimatul Urus, dan Sintesis Akhlak Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Prosesi akad nikah merupakan titik awal peralihan tanggung jawab hukum dan moral antara kedua mempelai di hadapan Allah Swt. dan masyarakat. Dalam praktik pelafalan akad, wali mempelai perempuan mengucapkan pernyataan penyerahan nikah (ijab) dengan menyebut identitas calon mempelai serta jenis dan kadar mahar secara jelas, lalu langsung disambut oleh mempelai laki-laki (kabul) dalam satu majelis tanpa jeda percakapan lain yang memutus kesinambungan akad (<em>ittishal</em>). Setelah akad sah, Islam menganjurkan penyelenggaraan <em>walimatul urus</em> sebagai ungkapan syukur dan pengumuman pernikahan dengan tetap menjaga kesederhanaan, mengundang kaum fakir miskin agar inklusif, serta menjauhi pemborosan (<em>israf</em>) maupun pamer kemewahan.</p>\n<p style=\"text-align: justify;\">Sepanjang pembelajaran Semester Ganjil kelas XII, seluruh materi pendidikan agama membentuk satu kesatuan karakter Muslim yang paripurna: moderasi beragama (<em>wasathiyah</em> dan <em>tasamuh</em>) menuntun umat agar menghargai kearifan lokal dan tradisi pernikahan adat selama tidak bertentangan dengan akidah; akhlak sosial dan etika digital (<em>birrul walidain</em>, memuliakan tetangga, dan <em>tabayyun</em>) membentengi keluarga dari fitnah serta gunjingan (<em>ghibah</em>) di media sosial; sedangkan fikih munakahat memberikan pedoman hukum yang adil mulai dari pemilihan pasangan, sahnya akad, pemenuhan nafkah, hingga penyelesaian konflik rumah tangga.</p>\n<p style=\"text-align: justify;\">Dalam kegiatan Simulasi Walimatul Urus dan Kuis Terpadu Semester Ganjil di SMA Negeri Al-Hikmah, para siswa mempraktikkan prosesi akad nikah secara lengkap sekaligus mengkaji kasus-kasus sosial kontemporer agar mampu menyikapi perbedaan tradisi dan arus informasi digital secara bijak, terverifikasi, dan berlandaskan dalil syariat.</p>\n<hr/><p style=\"text-align: justify;\"><strong>24.</strong> Berdasarkan Wacana 6, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Kesinambungan pelafalan antara ijab wali dan kabul mempelai laki-laki dalam satu majelis tanpa jeda percakapan lain disebut ittishal.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Penyebutan jenis dan kadar mahar secara jelas dalam lafaz ijab merupakan bagian penting dari kejelasan akad nikah.",
+          "correct": true
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Walimatul urus dianjurkan diselenggarakan secara berlebihan (israf) agar seluruh masyarakat mengetahui status sosial mempelai.",
+          "correct": false
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.349Z",
+      "updatedAt": "2026-12-03T07:00:46.349Z"
+    },
+    {
+      "id": "q_pai_12_25",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>Wacana 6: Kesakralan Akad Nikah, Adab Walimatul Urus, dan Sintesis Akhlak Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Prosesi akad nikah merupakan titik awal peralihan tanggung jawab hukum dan moral antara kedua mempelai di hadapan Allah Swt. dan masyarakat. Dalam praktik pelafalan akad, wali mempelai perempuan mengucapkan pernyataan penyerahan nikah (ijab) dengan menyebut identitas calon mempelai serta jenis dan kadar mahar secara jelas, lalu langsung disambut oleh mempelai laki-laki (kabul) dalam satu majelis tanpa jeda percakapan lain yang memutus kesinambungan akad (<em>ittishal</em>). Setelah akad sah, Islam menganjurkan penyelenggaraan <em>walimatul urus</em> sebagai ungkapan syukur dan pengumuman pernikahan dengan tetap menjaga kesederhanaan, mengundang kaum fakir miskin agar inklusif, serta menjauhi pemborosan (<em>israf</em>) maupun pamer kemewahan.</p>\n<p style=\"text-align: justify;\">Sepanjang pembelajaran Semester Ganjil kelas XII, seluruh materi pendidikan agama membentuk satu kesatuan karakter Muslim yang paripurna: moderasi beragama (<em>wasathiyah</em> dan <em>tasamuh</em>) menuntun umat agar menghargai kearifan lokal dan tradisi pernikahan adat selama tidak bertentangan dengan akidah; akhlak sosial dan etika digital (<em>birrul walidain</em>, memuliakan tetangga, dan <em>tabayyun</em>) membentengi keluarga dari fitnah serta gunjingan (<em>ghibah</em>) di media sosial; sedangkan fikih munakahat memberikan pedoman hukum yang adil mulai dari pemilihan pasangan, sahnya akad, pemenuhan nafkah, hingga penyelesaian konflik rumah tangga.</p>\n<p style=\"text-align: justify;\">Dalam kegiatan Simulasi Walimatul Urus dan Kuis Terpadu Semester Ganjil di SMA Negeri Al-Hikmah, para siswa mempraktikkan prosesi akad nikah secara lengkap sekaligus mengkaji kasus-kasus sosial kontemporer agar mampu menyikapi perbedaan tradisi dan arus informasi digital secara bijak, terverifikasi, dan berlandaskan dalil syariat.</p>\n<hr/><p style=\"text-align: justify;\"><strong>25.</strong> Berdasarkan sintesis pembelajaran Semester Ganjil pada Wacana 6, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Sikap wasathiyah menuntun umat Islam menghargai tradisi pernikahan adat daerah selama tidak bertentangan dengan akidah dan syariat.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Prinsip tabayyun dan larangan ghibah berperan menjaga kehormatan keluarga Muslim dari penyebaran fitnah di media sosial.",
+          "correct": true
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Kewajiban berbakti kepada kedua orang tua (birrul walidain) otomatis berakhir setelah seorang anak melangsungkan akad nikah.",
+          "correct": false
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.359Z",
+      "updatedAt": "2026-12-03T07:00:46.359Z"
+    },
+    {
+      "id": "q_pai_12_26",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 1: Perencanaan Dana Darurat Pranikah dan Simulasi Alokasi Nafkah Keluarga</strong></p>\n<p style=\"text-align: justify;\">Sebagai tindak lanjut lokakarya \"Peta Pemikiran Keluarga Sakinah\" dan \"Sesi Diskusi Tanggung Jawab Rumah Tangga\", Farid dan Zahra menyusun simulasi kemandirian finansial keluarga muda berdasarkan prinsip keadilan dalam Q.S. An-Nisa (4): 34. Pada tahap persiapan pranikah selama 12 bulan, Farid rutin menyisihkan tabungan awal sebesar Rp500.000,00 per bulan ke rekening tabungan syariah tanpa bagi hasil (<em>wadiah</em>) sehingga akumulasi tabungannya bertambah tetap Rp500.000,00 setiap bulan. Sementara itu, apabila disimpan di deposito <em>mudharabah</em> syariah dengan proyeksi imbal hasil bersih setara 6% per tahun (0,5% per bulan), nilai tabungan bertumbuh lebih besar.</p>\n<p style=\"text-align: justify;\">Setelah menikah, pasangan muda tersebut menyusun anggaran nafkah bulanan dari penghasilan bersih suami sebesar Rp6.000.000,00 per bulan secara transparan dan berkeadilan dengan perbandingan pos anggaran: <strong>Kebutuhan Pokok Rumah Tangga : Pendidikan &amp; Kesehatan Anak : Tabungan Dana Darurat : Infak &amp; Bakti Orang Tua = 5 : 2 : 2 : 1</strong>.</p>\n<table>\n  <thead>\n    <tr>\n      <th>Bulan Ke-</th>\n      <th>Akumulasi Tabungan Wadiah (Tanpa Bagi Hasil)</th>\n      <th>Proyeksi Tabungan Mudharabah (Dengan Bagi Hasil)</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>1</td><td>Rp500.000</td><td>Rp502.500</td></tr>\n    <tr><td>3</td><td>Rp1.500.000</td><td>Rp1.515.050</td></tr>\n    <tr><td>6</td><td>Rp3.000.000</td><td>Rp3.052.895</td></tr>\n    <tr><td>9</td><td>Rp4.500.000</td><td>Rp4.613.715</td></tr>\n    <tr><td>12</td><td>Rp6.000.000</td><td>Rp6.197.781</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>26.</strong> Berdasarkan Stimulus Numerasi 1, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Pada bulan ke-6, akumulasi tabungan wadiah Farid mencapai Rp3.000.000,00.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Selisih antara proyeksi tabungan mudharabah dan tabungan wadiah pada bulan ke-12 adalah Rp197.781,00.",
+          "correct": true
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Pada skema tabungan wadiah tanpa bagi hasil, akumulasi tabungan pada bulan ke-9 adalah Rp4.613.715,00.",
+          "correct": false
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.369Z",
+      "updatedAt": "2026-12-03T07:00:46.369Z"
+    },
+    {
+      "id": "q_pai_12_27",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 1: Perencanaan Dana Darurat Pranikah dan Simulasi Alokasi Nafkah Keluarga</strong></p>\n<p style=\"text-align: justify;\">Sebagai tindak lanjut lokakarya \"Peta Pemikiran Keluarga Sakinah\" dan \"Sesi Diskusi Tanggung Jawab Rumah Tangga\", Farid dan Zahra menyusun simulasi kemandirian finansial keluarga muda berdasarkan prinsip keadilan dalam Q.S. An-Nisa (4): 34. Pada tahap persiapan pranikah selama 12 bulan, Farid rutin menyisihkan tabungan awal sebesar Rp500.000,00 per bulan ke rekening tabungan syariah tanpa bagi hasil (<em>wadiah</em>) sehingga akumulasi tabungannya bertambah tetap Rp500.000,00 setiap bulan. Sementara itu, apabila disimpan di deposito <em>mudharabah</em> syariah dengan proyeksi imbal hasil bersih setara 6% per tahun (0,5% per bulan), nilai tabungan bertumbuh lebih besar.</p>\n<p style=\"text-align: justify;\">Setelah menikah, pasangan muda tersebut menyusun anggaran nafkah bulanan dari penghasilan bersih suami sebesar Rp6.000.000,00 per bulan secara transparan dan berkeadilan dengan perbandingan pos anggaran: <strong>Kebutuhan Pokok Rumah Tangga : Pendidikan &amp; Kesehatan Anak : Tabungan Dana Darurat : Infak &amp; Bakti Orang Tua = 5 : 2 : 2 : 1</strong>.</p>\n<table>\n  <thead>\n    <tr>\n      <th>Bulan Ke-</th>\n      <th>Akumulasi Tabungan Wadiah (Tanpa Bagi Hasil)</th>\n      <th>Proyeksi Tabungan Mudharabah (Dengan Bagi Hasil)</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>1</td><td>Rp500.000</td><td>Rp502.500</td></tr>\n    <tr><td>3</td><td>Rp1.500.000</td><td>Rp1.515.050</td></tr>\n    <tr><td>6</td><td>Rp3.000.000</td><td>Rp3.052.895</td></tr>\n    <tr><td>9</td><td>Rp4.500.000</td><td>Rp4.613.715</td></tr>\n    <tr><td>12</td><td>Rp6.000.000</td><td>Rp6.197.781</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>27.</strong> Berdasarkan ketentuan pembagian anggaran nafkah Rp6.000.000,00 (rasio 5 : 2 : 2 : 1) pada Stimulus Numerasi 1, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Alokasi anggaran untuk pos Kebutuhan Pokok Rumah Tangga adalah sebesar Rp3.000.000,00 per bulan.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Alokasi anggaran untuk Pendidikan & Kesehatan Anak sama besar dengan alokasi Tabungan Dana Darurat, yaitu masing-masing Rp1.200.000,00.",
+          "correct": true
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Alokasi untuk pos Infak & Bakti Orang Tua adalah sebesar Rp1.000.000,00 per bulan.",
+          "correct": false
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.379Z",
+      "updatedAt": "2026-12-03T07:00:46.379Z"
+    },
+    {
+      "id": "q_pai_12_28",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "BS",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 2: Data Penyelesaian Klinik Konseling Keluarga dan Evaluasi Terpadu Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Menjelang akhir Semester Ganjil, tim guru PAI SMA Negeri Persada Bangsa melaksanakan dua kegiatan evaluasi terpadu: pertama, simulasi \"Klinik Konseling Rumah Tangga\" terhadap 100 studi kasus konflik keluarga kontemporer; kedua, \"Tryout Terpadu Semester Ganjil\" yang diikuti oleh 300 siswa kelas XII mencakup empat klaster materi utama dari Minggu Ke-1 hingga Minggu Ke-15. Hasil kedua kegiatan tersebut dirangkum pada dua tabel berikut.</p>\n<p><strong>Tabel A: Hasil Penyelesaian 100 Studi Kasus Klinik Konseling Rumah Tangga</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Kategori Penyelesaian Kasus</th>\n      <th>Jumlah Kasus</th>\n      <th>Persentase</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Selesai melalui mediasi damai (ishlah tanpa talak)</td><td>55 kasus</td><td>55%</td></tr>\n    <tr><td>Talak raj'i yang berhasil rujuk sebelum masa iddah habis</td><td>25 kasus</td><td>25%</td></tr>\n    <tr><td>Perceraian melalui khulu' (gugatan istri dengan iwadh)</td><td>12 kasus</td><td>12%</td></tr>\n    <tr><td>Pembatalan nikah melalui fasakh hakim pengadilan</td><td>8 kasus</td><td>8%</td></tr>\n  </tbody>\n</table>\n<p><strong>Tabel B: Capaian Ketuntasan 300 Siswa pada Tryout Terpadu Semester Ganjil</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Klaster Materi (Minggu Ke-1 s.d. Ke-15)</th>\n      <th>Siswa Tuntas</th>\n      <th>Perlu Penguatan</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Klaster 1: Moderasi Beragama &amp; Kerukunan Umat (Minggu 1–3)</td><td>255 siswa (85%)</td><td>45 siswa (15%)</td></tr>\n    <tr><td>Klaster 2: Adab Sosial, Orang Tua, Tetangga &amp; Tabayyun (Minggu 4–9)</td><td>240 siswa (80%)</td><td>60 siswa (20%)</td></tr>\n    <tr><td>Klaster 3: Fikih Munakahat — Hukum, Rukun &amp; Mahram (Minggu 10–11)</td><td>210 siswa (70%)</td><td>90 siswa (30%)</td></tr>\n    <tr><td>Klaster 4: Fikih Munakahat — Hak Suami Istri, Talak &amp; Ijab Kabul (Minggu 12–14)</td><td>195 siswa (65%)</td><td>105 siswa (35%)</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>28.</strong> Berdasarkan Tabel A dan Tabel B pada Stimulus Numerasi 2, tentukan apakah pernyataan-pernyataan berikut <strong>Benar (B)</strong> atau <strong>Salah (S)</strong>!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [
+        {
+          "id": "bs1",
+          "textHtml": "Pada Tabel A, total kasus rumah tangga yang berhasil diselamatkan keutuhannya (mediasi damai dan rujuk iddah) mencapai 80% dari seluruh studi kasus.",
+          "correct": true
+        },
+        {
+          "id": "bs2",
+          "textHtml": "Pada Tabel B, selisih jumlah siswa yang memerlukan penguatan antara Klaster 4 dan Klaster 1 adalah 60 orang siswa.",
+          "correct": true
+        },
+        {
+          "id": "bs3",
+          "textHtml": "Pada Tabel B, tingkat ketuntasan tertinggi dicapai oleh peserta didik pada Klaster 4 (Fikih Munakahat II).",
+          "correct": false
+        }
+      ],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.389Z",
+      "updatedAt": "2026-12-03T07:00:46.389Z"
+    },
+    {
+      "id": "q_pai_12_29",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "MENJODOHKAN",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 1: Perencanaan Dana Darurat Pranikah dan Simulasi Alokasi Nafkah Keluarga</strong></p>\n<p style=\"text-align: justify;\">Sebagai tindak lanjut lokakarya \"Peta Pemikiran Keluarga Sakinah\" dan \"Sesi Diskusi Tanggung Jawab Rumah Tangga\", Farid dan Zahra menyusun simulasi kemandirian finansial keluarga muda berdasarkan prinsip keadilan dalam Q.S. An-Nisa (4): 34. Pada tahap persiapan pranikah selama 12 bulan, Farid rutin menyisihkan tabungan awal sebesar Rp500.000,00 per bulan ke rekening tabungan syariah tanpa bagi hasil (<em>wadiah</em>) sehingga akumulasi tabungannya bertambah tetap Rp500.000,00 setiap bulan. Sementara itu, apabila disimpan di deposito <em>mudharabah</em> syariah dengan proyeksi imbal hasil bersih setara 6% per tahun (0,5% per bulan), nilai tabungan bertumbuh lebih besar.</p>\n<p style=\"text-align: justify;\">Setelah menikah, pasangan muda tersebut menyusun anggaran nafkah bulanan dari penghasilan bersih suami sebesar Rp6.000.000,00 per bulan secara transparan dan berkeadilan dengan perbandingan pos anggaran: <strong>Kebutuhan Pokok Rumah Tangga : Pendidikan &amp; Kesehatan Anak : Tabungan Dana Darurat : Infak &amp; Bakti Orang Tua = 5 : 2 : 2 : 1</strong>.</p>\n<table>\n  <thead>\n    <tr>\n      <th>Bulan Ke-</th>\n      <th>Akumulasi Tabungan Wadiah (Tanpa Bagi Hasil)</th>\n      <th>Proyeksi Tabungan Mudharabah (Dengan Bagi Hasil)</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>1</td><td>Rp500.000</td><td>Rp502.500</td></tr>\n    <tr><td>3</td><td>Rp1.500.000</td><td>Rp1.515.050</td></tr>\n    <tr><td>6</td><td>Rp3.000.000</td><td>Rp3.052.895</td></tr>\n    <tr><td>9</td><td>Rp4.500.000</td><td>Rp4.613.715</td></tr>\n    <tr><td>12</td><td>Rp6.000.000</td><td>Rp6.197.781</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>29.</strong> Berdasarkan Stimulus Numerasi 1 (penghasilan Rp6.000.000,00 dengan perbandingan pos anggaran 5 : 2 : 2 : 1), pasangkanlah pos anggaran pada pernyataan sebelah kiri dengan nominal rupiah yang sesuai!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "M1",
+          "textHtml": "Rp600.000,00"
+        },
+        {
+          "id": "M2",
+          "textHtml": "Rp1.500.000,00"
+        },
+        {
+          "id": "M3",
+          "textHtml": "Rp3.000.000,00"
+        },
+        {
+          "id": "M4",
+          "textHtml": "Rp1.200.000,00"
+        },
+        {
+          "id": "M5",
+          "textHtml": "Rp2.400.000,00"
+        }
+      ],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [
+        {
+          "id": "ms1",
+          "textHtml": "Kebutuhan Pokok Rumah Tangga (5 bagian)",
+          "correctOptionId": "M3"
+        },
+        {
+          "id": "ms2",
+          "textHtml": "Pendidikan & Kesehatan Anak (2 bagian)",
+          "correctOptionId": "M4"
+        },
+        {
+          "id": "ms3",
+          "textHtml": "Infak & Bakti Orang Tua (1 bagian)",
+          "correctOptionId": "M1"
+        }
+      ],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.399Z",
+      "updatedAt": "2026-12-03T07:00:46.399Z"
+    },
+    {
+      "id": "q_pai_12_30",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "MENJODOHKAN",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 2: Data Penyelesaian Klinik Konseling Keluarga dan Evaluasi Terpadu Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Menjelang akhir Semester Ganjil, tim guru PAI SMA Negeri Persada Bangsa melaksanakan dua kegiatan evaluasi terpadu: pertama, simulasi \"Klinik Konseling Rumah Tangga\" terhadap 100 studi kasus konflik keluarga kontemporer; kedua, \"Tryout Terpadu Semester Ganjil\" yang diikuti oleh 300 siswa kelas XII mencakup empat klaster materi utama dari Minggu Ke-1 hingga Minggu Ke-15. Hasil kedua kegiatan tersebut dirangkum pada dua tabel berikut.</p>\n<p><strong>Tabel A: Hasil Penyelesaian 100 Studi Kasus Klinik Konseling Rumah Tangga</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Kategori Penyelesaian Kasus</th>\n      <th>Jumlah Kasus</th>\n      <th>Persentase</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Selesai melalui mediasi damai (ishlah tanpa talak)</td><td>55 kasus</td><td>55%</td></tr>\n    <tr><td>Talak raj'i yang berhasil rujuk sebelum masa iddah habis</td><td>25 kasus</td><td>25%</td></tr>\n    <tr><td>Perceraian melalui khulu' (gugatan istri dengan iwadh)</td><td>12 kasus</td><td>12%</td></tr>\n    <tr><td>Pembatalan nikah melalui fasakh hakim pengadilan</td><td>8 kasus</td><td>8%</td></tr>\n  </tbody>\n</table>\n<p><strong>Tabel B: Capaian Ketuntasan 300 Siswa pada Tryout Terpadu Semester Ganjil</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Klaster Materi (Minggu Ke-1 s.d. Ke-15)</th>\n      <th>Siswa Tuntas</th>\n      <th>Perlu Penguatan</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Klaster 1: Moderasi Beragama &amp; Kerukunan Umat (Minggu 1–3)</td><td>255 siswa (85%)</td><td>45 siswa (15%)</td></tr>\n    <tr><td>Klaster 2: Adab Sosial, Orang Tua, Tetangga &amp; Tabayyun (Minggu 4–9)</td><td>240 siswa (80%)</td><td>60 siswa (20%)</td></tr>\n    <tr><td>Klaster 3: Fikih Munakahat — Hukum, Rukun &amp; Mahram (Minggu 10–11)</td><td>210 siswa (70%)</td><td>90 siswa (30%)</td></tr>\n    <tr><td>Klaster 4: Fikih Munakahat — Hak Suami Istri, Talak &amp; Ijab Kabul (Minggu 12–14)</td><td>195 siswa (65%)</td><td>105 siswa (35%)</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>30.</strong> Berdasarkan Tabel A (Hasil Penyelesaian 100 Studi Kasus Klinik Konseling Rumah Tangga) pada Stimulus Numerasi 2, pasangkanlah pernyataan berikut dengan nilai kuantitatif yang sesuai!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "M1",
+          "textHtml": "30 kasus"
+        },
+        {
+          "id": "M2",
+          "textHtml": "20 kasus"
+        },
+        {
+          "id": "M3",
+          "textHtml": "1 : 4"
+        },
+        {
+          "id": "M4",
+          "textHtml": "40 kasus"
+        },
+        {
+          "id": "M5",
+          "textHtml": "1 : 5"
+        }
+      ],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [
+        {
+          "id": "ms1",
+          "textHtml": "Total kasus yang berakhir dengan perpisahan permanen (khulu' dan fasakh)",
+          "correctOptionId": "M2"
+        },
+        {
+          "id": "ms2",
+          "textHtml": "Perbandingan (rasio) kasus perpisahan permanen terhadap kasus pernikahan tetap utuh",
+          "correctOptionId": "M3"
+        },
+        {
+          "id": "ms3",
+          "textHtml": "Selisih jumlah kasus mediasi damai tanpa talak terhadap talak raj'i yang rujuk",
+          "correctOptionId": "M1"
+        }
+      ],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.409Z",
+      "updatedAt": "2026-12-03T07:00:46.409Z"
+    },
+    {
+      "id": "q_pai_12_31",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "MENJODOHKAN",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 2: Data Penyelesaian Klinik Konseling Keluarga dan Evaluasi Terpadu Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Menjelang akhir Semester Ganjil, tim guru PAI SMA Negeri Persada Bangsa melaksanakan dua kegiatan evaluasi terpadu: pertama, simulasi \"Klinik Konseling Rumah Tangga\" terhadap 100 studi kasus konflik keluarga kontemporer; kedua, \"Tryout Terpadu Semester Ganjil\" yang diikuti oleh 300 siswa kelas XII mencakup empat klaster materi utama dari Minggu Ke-1 hingga Minggu Ke-15. Hasil kedua kegiatan tersebut dirangkum pada dua tabel berikut.</p>\n<p><strong>Tabel A: Hasil Penyelesaian 100 Studi Kasus Klinik Konseling Rumah Tangga</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Kategori Penyelesaian Kasus</th>\n      <th>Jumlah Kasus</th>\n      <th>Persentase</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Selesai melalui mediasi damai (ishlah tanpa talak)</td><td>55 kasus</td><td>55%</td></tr>\n    <tr><td>Talak raj'i yang berhasil rujuk sebelum masa iddah habis</td><td>25 kasus</td><td>25%</td></tr>\n    <tr><td>Perceraian melalui khulu' (gugatan istri dengan iwadh)</td><td>12 kasus</td><td>12%</td></tr>\n    <tr><td>Pembatalan nikah melalui fasakh hakim pengadilan</td><td>8 kasus</td><td>8%</td></tr>\n  </tbody>\n</table>\n<p><strong>Tabel B: Capaian Ketuntasan 300 Siswa pada Tryout Terpadu Semester Ganjil</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Klaster Materi (Minggu Ke-1 s.d. Ke-15)</th>\n      <th>Siswa Tuntas</th>\n      <th>Perlu Penguatan</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Klaster 1: Moderasi Beragama &amp; Kerukunan Umat (Minggu 1–3)</td><td>255 siswa (85%)</td><td>45 siswa (15%)</td></tr>\n    <tr><td>Klaster 2: Adab Sosial, Orang Tua, Tetangga &amp; Tabayyun (Minggu 4–9)</td><td>240 siswa (80%)</td><td>60 siswa (20%)</td></tr>\n    <tr><td>Klaster 3: Fikih Munakahat — Hukum, Rukun &amp; Mahram (Minggu 10–11)</td><td>210 siswa (70%)</td><td>90 siswa (30%)</td></tr>\n    <tr><td>Klaster 4: Fikih Munakahat — Hak Suami Istri, Talak &amp; Ijab Kabul (Minggu 12–14)</td><td>195 siswa (65%)</td><td>105 siswa (35%)</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>31.</strong> Berdasarkan Tabel B (Capaian Ketuntasan 300 Siswa pada Tryout Terpadu Semester Ganjil) pada Stimulus Numerasi 2, pasangkanlah pernyataan berikut dengan hasil perhitungan yang sesuai!</p>",
+      "chartConfig": null,
+      "options": [
+        {
+          "id": "M1",
+          "textHtml": "17 : 13"
+        },
+        {
+          "id": "M2",
+          "textHtml": "80%"
+        },
+        {
+          "id": "M3",
+          "textHtml": "75%"
+        },
+        {
+          "id": "M4",
+          "textHtml": "7 : 3"
+        },
+        {
+          "id": "M5",
+          "textHtml": "65%"
+        }
+      ],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [
+        {
+          "id": "ms1",
+          "textHtml": "Rata-rata persentase ketuntasan siswa pada keempat klaster materi",
+          "correctOptionId": "M3"
+        },
+        {
+          "id": "ms2",
+          "textHtml": "Rasio paling sederhana siswa tuntas : perlu penguatan pada Klaster 3",
+          "correctOptionId": "M4"
+        },
+        {
+          "id": "ms3",
+          "textHtml": "Rasio paling sederhana siswa tuntas Klaster 1 : siswa tuntas Klaster 4",
+          "correctOptionId": "M1"
+        }
+      ],
+      "shortAnswerKey": "",
+      "essayKeywords": "",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.419Z",
+      "updatedAt": "2026-12-03T07:00:46.419Z"
+    },
+    {
+      "id": "q_pai_12_32",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "ISIAN",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 1: Perencanaan Dana Darurat Pranikah dan Simulasi Alokasi Nafkah Keluarga</strong></p>\n<p style=\"text-align: justify;\">Sebagai tindak lanjut lokakarya \"Peta Pemikiran Keluarga Sakinah\" dan \"Sesi Diskusi Tanggung Jawab Rumah Tangga\", Farid dan Zahra menyusun simulasi kemandirian finansial keluarga muda berdasarkan prinsip keadilan dalam Q.S. An-Nisa (4): 34. Pada tahap persiapan pranikah selama 12 bulan, Farid rutin menyisihkan tabungan awal sebesar Rp500.000,00 per bulan ke rekening tabungan syariah tanpa bagi hasil (<em>wadiah</em>) sehingga akumulasi tabungannya bertambah tetap Rp500.000,00 setiap bulan. Sementara itu, apabila disimpan di deposito <em>mudharabah</em> syariah dengan proyeksi imbal hasil bersih setara 6% per tahun (0,5% per bulan), nilai tabungan bertumbuh lebih besar.</p>\n<p style=\"text-align: justify;\">Setelah menikah, pasangan muda tersebut menyusun anggaran nafkah bulanan dari penghasilan bersih suami sebesar Rp6.000.000,00 per bulan secara transparan dan berkeadilan dengan perbandingan pos anggaran: <strong>Kebutuhan Pokok Rumah Tangga : Pendidikan &amp; Kesehatan Anak : Tabungan Dana Darurat : Infak &amp; Bakti Orang Tua = 5 : 2 : 2 : 1</strong>.</p>\n<table>\n  <thead>\n    <tr>\n      <th>Bulan Ke-</th>\n      <th>Akumulasi Tabungan Wadiah (Tanpa Bagi Hasil)</th>\n      <th>Proyeksi Tabungan Mudharabah (Dengan Bagi Hasil)</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>1</td><td>Rp500.000</td><td>Rp502.500</td></tr>\n    <tr><td>3</td><td>Rp1.500.000</td><td>Rp1.515.050</td></tr>\n    <tr><td>6</td><td>Rp3.000.000</td><td>Rp3.052.895</td></tr>\n    <tr><td>9</td><td>Rp4.500.000</td><td>Rp4.613.715</td></tr>\n    <tr><td>12</td><td>Rp6.000.000</td><td>Rp6.197.781</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>32.</strong> Berdasarkan tabel pada Stimulus Numerasi 1, besarnya tambahan bagi hasil yang diperoleh Farid pada bulan ke-6 apabila memilih skema tabungan mudharabah dibandingkan tabungan wadiah tanpa bagi hasil adalah Rp ....</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "52.895|52895|Rp52.895|Rp 52.895|Rp52.895,00|Rp 52.895,00|52.895,00",
+      "essayKeywords": "",
+      "durationSeconds": 90,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.429Z",
+      "updatedAt": "2026-12-03T07:00:46.429Z"
+    },
+    {
+      "id": "q_pai_12_33",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "ISIAN",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 2: Data Penyelesaian Klinik Konseling Keluarga dan Evaluasi Terpadu Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Menjelang akhir Semester Ganjil, tim guru PAI SMA Negeri Persada Bangsa melaksanakan dua kegiatan evaluasi terpadu: pertama, simulasi \"Klinik Konseling Rumah Tangga\" terhadap 100 studi kasus konflik keluarga kontemporer; kedua, \"Tryout Terpadu Semester Ganjil\" yang diikuti oleh 300 siswa kelas XII mencakup empat klaster materi utama dari Minggu Ke-1 hingga Minggu Ke-15. Hasil kedua kegiatan tersebut dirangkum pada dua tabel berikut.</p>\n<p><strong>Tabel A: Hasil Penyelesaian 100 Studi Kasus Klinik Konseling Rumah Tangga</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Kategori Penyelesaian Kasus</th>\n      <th>Jumlah Kasus</th>\n      <th>Persentase</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Selesai melalui mediasi damai (ishlah tanpa talak)</td><td>55 kasus</td><td>55%</td></tr>\n    <tr><td>Talak raj'i yang berhasil rujuk sebelum masa iddah habis</td><td>25 kasus</td><td>25%</td></tr>\n    <tr><td>Perceraian melalui khulu' (gugatan istri dengan iwadh)</td><td>12 kasus</td><td>12%</td></tr>\n    <tr><td>Pembatalan nikah melalui fasakh hakim pengadilan</td><td>8 kasus</td><td>8%</td></tr>\n  </tbody>\n</table>\n<p><strong>Tabel B: Capaian Ketuntasan 300 Siswa pada Tryout Terpadu Semester Ganjil</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Klaster Materi (Minggu Ke-1 s.d. Ke-15)</th>\n      <th>Siswa Tuntas</th>\n      <th>Perlu Penguatan</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Klaster 1: Moderasi Beragama &amp; Kerukunan Umat (Minggu 1–3)</td><td>255 siswa (85%)</td><td>45 siswa (15%)</td></tr>\n    <tr><td>Klaster 2: Adab Sosial, Orang Tua, Tetangga &amp; Tabayyun (Minggu 4–9)</td><td>240 siswa (80%)</td><td>60 siswa (20%)</td></tr>\n    <tr><td>Klaster 3: Fikih Munakahat — Hukum, Rukun &amp; Mahram (Minggu 10–11)</td><td>210 siswa (70%)</td><td>90 siswa (30%)</td></tr>\n    <tr><td>Klaster 4: Fikih Munakahat — Hak Suami Istri, Talak &amp; Ijab Kabul (Minggu 12–14)</td><td>195 siswa (65%)</td><td>105 siswa (35%)</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>33.</strong> Berdasarkan Tabel B pada Stimulus Numerasi 2, apabila guru PAI mengadakan sesi klinik bimbingan penguatan bagi siswa yang belum tuntas dengan kapasitas maksimal 15 siswa per sesi, maka Klaster 4 membutuhkan ... sesi lebih banyak dibandingkan Klaster 1.</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "4|4 sesi|empat|empat sesi",
+      "essayKeywords": "",
+      "durationSeconds": 90,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.439Z",
+      "updatedAt": "2026-12-03T07:00:46.439Z"
+    },
+    {
+      "id": "q_pai_12_34",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "URAIAN",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 1: Perencanaan Dana Darurat Pranikah dan Simulasi Alokasi Nafkah Keluarga</strong></p>\n<p style=\"text-align: justify;\">Sebagai tindak lanjut lokakarya \"Peta Pemikiran Keluarga Sakinah\" dan \"Sesi Diskusi Tanggung Jawab Rumah Tangga\", Farid dan Zahra menyusun simulasi kemandirian finansial keluarga muda berdasarkan prinsip keadilan dalam Q.S. An-Nisa (4): 34. Pada tahap persiapan pranikah selama 12 bulan, Farid rutin menyisihkan tabungan awal sebesar Rp500.000,00 per bulan ke rekening tabungan syariah tanpa bagi hasil (<em>wadiah</em>) sehingga akumulasi tabungannya bertambah tetap Rp500.000,00 setiap bulan. Sementara itu, apabila disimpan di deposito <em>mudharabah</em> syariah dengan proyeksi imbal hasil bersih setara 6% per tahun (0,5% per bulan), nilai tabungan bertumbuh lebih besar.</p>\n<p style=\"text-align: justify;\">Setelah menikah, pasangan muda tersebut menyusun anggaran nafkah bulanan dari penghasilan bersih suami sebesar Rp6.000.000,00 per bulan secara transparan dan berkeadilan dengan perbandingan pos anggaran: <strong>Kebutuhan Pokok Rumah Tangga : Pendidikan &amp; Kesehatan Anak : Tabungan Dana Darurat : Infak &amp; Bakti Orang Tua = 5 : 2 : 2 : 1</strong>.</p>\n<table>\n  <thead>\n    <tr>\n      <th>Bulan Ke-</th>\n      <th>Akumulasi Tabungan Wadiah (Tanpa Bagi Hasil)</th>\n      <th>Proyeksi Tabungan Mudharabah (Dengan Bagi Hasil)</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>1</td><td>Rp500.000</td><td>Rp502.500</td></tr>\n    <tr><td>3</td><td>Rp1.500.000</td><td>Rp1.515.050</td></tr>\n    <tr><td>6</td><td>Rp3.000.000</td><td>Rp3.052.895</td></tr>\n    <tr><td>9</td><td>Rp4.500.000</td><td>Rp4.613.715</td></tr>\n    <tr><td>12</td><td>Rp6.000.000</td><td>Rp6.197.781</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>34.</strong> Berdasarkan Stimulus Numerasi 1, lakukan analisis berikut secara runtut:</p><p style=\"text-align: justify;\">(a) Hitunglah selisih total dana pada bulan ke-12 antara skema tabungan mudharabah dan tabungan wadiah, serta tentukan rasio paling sederhana antara total tabungan wadiah bulan ke-12 terhadap total penghasilan bulanan suami setelah menikah!</p><p style=\"text-align: justify;\">(b) Jelaskan mengapa kesiapan dana darurat pranikah dan keterbukaan alokasi nafkah bulanan (termasuk pos pendidikan anak dan bakti orang tua) sangat mendukung terwujudnya keluarga <em>sakinah, mawaddah, warahmah</em> dalam Q.S. Ar-Rum (30): 21 dan keadilan peran dalam Q.S. An-Nisa (4): 34!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "197.781,197781,1 : 1,1:1,dana darurat,sakinah,mawaddah,warahmah,qawwam,ar-rum,an-nisa,birrul walidain",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.449Z",
+      "updatedAt": "2026-12-03T07:00:46.449Z"
+    },
+    {
+      "id": "q_pai_12_35",
+      "teacherId": "usr_guru_pai",
+      "subject": "Agama Islam",
+      "className": "XII",
+      "type": "URAIAN",
+      "promptHtml": "<p><strong>STIMULUS NUMERASI 2: Data Penyelesaian Klinik Konseling Keluarga dan Evaluasi Terpadu Semester Ganjil</strong></p>\n<p style=\"text-align: justify;\">Menjelang akhir Semester Ganjil, tim guru PAI SMA Negeri Persada Bangsa melaksanakan dua kegiatan evaluasi terpadu: pertama, simulasi \"Klinik Konseling Rumah Tangga\" terhadap 100 studi kasus konflik keluarga kontemporer; kedua, \"Tryout Terpadu Semester Ganjil\" yang diikuti oleh 300 siswa kelas XII mencakup empat klaster materi utama dari Minggu Ke-1 hingga Minggu Ke-15. Hasil kedua kegiatan tersebut dirangkum pada dua tabel berikut.</p>\n<p><strong>Tabel A: Hasil Penyelesaian 100 Studi Kasus Klinik Konseling Rumah Tangga</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Kategori Penyelesaian Kasus</th>\n      <th>Jumlah Kasus</th>\n      <th>Persentase</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Selesai melalui mediasi damai (ishlah tanpa talak)</td><td>55 kasus</td><td>55%</td></tr>\n    <tr><td>Talak raj'i yang berhasil rujuk sebelum masa iddah habis</td><td>25 kasus</td><td>25%</td></tr>\n    <tr><td>Perceraian melalui khulu' (gugatan istri dengan iwadh)</td><td>12 kasus</td><td>12%</td></tr>\n    <tr><td>Pembatalan nikah melalui fasakh hakim pengadilan</td><td>8 kasus</td><td>8%</td></tr>\n  </tbody>\n</table>\n<p><strong>Tabel B: Capaian Ketuntasan 300 Siswa pada Tryout Terpadu Semester Ganjil</strong></p>\n<table>\n  <thead>\n    <tr>\n      <th>Klaster Materi (Minggu Ke-1 s.d. Ke-15)</th>\n      <th>Siswa Tuntas</th>\n      <th>Perlu Penguatan</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr><td>Klaster 1: Moderasi Beragama &amp; Kerukunan Umat (Minggu 1–3)</td><td>255 siswa (85%)</td><td>45 siswa (15%)</td></tr>\n    <tr><td>Klaster 2: Adab Sosial, Orang Tua, Tetangga &amp; Tabayyun (Minggu 4–9)</td><td>240 siswa (80%)</td><td>60 siswa (20%)</td></tr>\n    <tr><td>Klaster 3: Fikih Munakahat — Hukum, Rukun &amp; Mahram (Minggu 10–11)</td><td>210 siswa (70%)</td><td>90 siswa (30%)</td></tr>\n    <tr><td>Klaster 4: Fikih Munakahat — Hak Suami Istri, Talak &amp; Ijab Kabul (Minggu 12–14)</td><td>195 siswa (65%)</td><td>105 siswa (35%)</td></tr>\n  </tbody>\n</table>\n<hr/><p style=\"text-align: justify;\"><strong>35.</strong> Perhatikan kasus lintas topik Semester Ganjil dan data Tabel B pada Stimulus Numerasi 2:</p><p style=\"text-align: justify;\"><em>\"Di grup media sosial warga, beredar pesan berantai provokatif yang menuduh prosesi walimatul urus sebuah keluarga Muslim tidak sah secara agama karena memadukan adat daerah setempat dengan akad nikah sederhana, disertai potongan video acara yang disebarkan tanpa izin untuk menggunjing tuan rumah.\"</em></p><p style=\"text-align: justify;\">(a) Berdasarkan Tabel B pada Stimulus Numerasi 2, klaster materi manakah yang harus menjadi prioritas utama program penguatan menjelang ujian akhir? Buktikan dengan membandingkan persentase ketuntasan antar-klaster!</p><p style=\"text-align: justify;\">(b) Analisislah penyelesaian kasus media sosial di atas secara terpadu dari 3 (tiga) perspektif materi Semester Ganjil: (1) Moderasi Beragama (<em>wasathiyah</em> &amp; <em>tasamuh</em>), (2) Etika Digital &amp; Tabayyun (Q.S. Al-Hujurat: 6 &amp; 12), dan (3) Fikih Munakahat (rukun nikah &amp; adab walimatul urus)!</p>",
+      "chartConfig": null,
+      "options": [],
+      "correctKeys": [],
+      "bsStatements": [],
+      "matchingStatements": [],
+      "shortAnswerKey": "",
+      "essayKeywords": "klaster 4,65%,klaster 3,70%,wasathiyah,tasamuh,ifrath,tabayyun,tajassus,ghibah,al-hujurat,rukun nikah,ittishal,israf",
+      "durationSeconds": 180,
+      "source": "manual",
+      "createdAt": "2026-12-03T07:00:46.459Z",
+      "updatedAt": "2026-12-03T07:00:46.459Z"
+    }
+  ],
+  "examAttempts": [],
+  "cheatLogs": [],
+  "deletedIds": [
+    "usr_murid_c4c061c52413",
+    "usr_murid_085682f1b81f"
+  ]
+}

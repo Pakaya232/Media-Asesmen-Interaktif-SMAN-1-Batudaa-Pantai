@@ -363,18 +363,11 @@ export function QuestionEditorModal({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Waktu Pengerjaan (Detik)</label>
-              <input
-                type="number"
-                min={30}
-                max={1800}
-                value={durationSeconds}
-                onChange={(e) => setDurationSeconds(Number(e.target.value) || 180)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
-              />
-              <span className="text-[11px] text-slate-400">
-                Default: {type === 'ISIAN' ? '90 dtk (1m 30d)' : '180 dtk (3m)'}
-              </span>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Pengaturan Waktu Tes</label>
+              <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] leading-snug text-sky-900">
+                Timer berlaku <strong>per tes (keseluruhan soal)</strong> dan diatur pada menu{' '}
+                <strong>Token Mapel</strong>.
+              </div>
             </div>
           </div>
 
@@ -656,13 +649,21 @@ export function QuestionEditorModal({
               {/* Answer Configurations by TKA Question Type */}
               {(type === 'PG' || type === 'PGK') && (
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-slate-700">
+                  <div
+                    className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                      type === 'PGK'
+                        ? 'border-indigo-200 bg-indigo-50 text-indigo-950'
+                        : 'border-sky-200 bg-sky-50 text-sky-950'
+                    }`}
+                  >
+                    <label className="text-xs font-bold">
                       {type === 'PG'
-                        ? '5 Opsi Jawaban & Pilih 1 Kunci Benar'
-                        : '5 Opsi Jawaban & Centang Tepat 3 Kunci Benar'}
+                        ? 'Pilihan Ganda Biasa · Pilih 1 Kunci Benar (Radio)'
+                        : 'Pilihan Ganda Kompleks · Centang Tepat 3 Kunci Benar (Kotak Centang)'}
                     </label>
-                    <span className="text-xs text-slate-500">Terpilih: {correctKeys.join(', ') || '-'}</span>
+                    <span className="text-xs font-mono font-semibold">
+                      Terpilih: {correctKeys.join(', ') || '-'}{type === 'PGK' ? ` (${correctKeys.length}/3)` : ''}
+                    </span>
                   </div>
                   {options.map((opt, idx) => {
                     const isChecked = correctKeys.includes(opt.id);
@@ -835,8 +836,14 @@ export function QuestionEditorModal({
                   <span className="text-xs font-bold text-slate-800">
                     Pratinjau Tampilan Siswa (Model TKA)
                   </span>
-                  <span className="text-xs font-mono text-slate-500 tabular-nums">
-                    {Math.floor(durationSeconds / 60)}m {durationSeconds % 60}d
+                  <span
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                      type === 'PGK'
+                        ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        : 'bg-sky-50 text-sky-800 border-sky-200'
+                    }`}
+                  >
+                    {QUESTION_TYPE_LABELS[type]}
                   </span>
                 </div>
 
@@ -847,14 +854,38 @@ export function QuestionEditorModal({
                     className="text-sm"
                   />
 
-                  {(type === 'PG' || type === 'PGK') && (
+                  {type === 'PG' && (
                     <div className="space-y-2 pt-2 border-t border-slate-100">
+                      <p className="text-[11px] font-semibold text-sky-800">
+                        PILIHAN GANDA · Pilih 1 jawaban benar
+                      </p>
                       {options.map((o) => (
                         <div
                           key={o.id}
                           className="flex items-start gap-2.5 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700"
                         >
-                          <span className="font-mono font-bold text-slate-500">{o.id}.</span>
+                          <span className="h-5 w-5 rounded-full border border-slate-300 bg-slate-50 font-mono text-[10px] font-bold text-slate-600 flex items-center justify-center shrink-0">
+                            {o.id}
+                          </span>
+                          <RichQuestionRenderer html={o.textHtml || '...'} className="text-xs" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {type === 'PGK' && (
+                    <div className="space-y-2 pt-2 border-t border-indigo-100">
+                      <p className="text-[11px] font-semibold text-indigo-800">
+                        PILIHAN GANDA KOMPLEKS · Lebih dari 1 jawaban (tepat 3 jawaban)
+                      </p>
+                      {options.map((o) => (
+                        <div
+                          key={o.id}
+                          className="flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/30 px-3 py-2 text-xs text-slate-700"
+                        >
+                          <span className="h-5 w-5 rounded border border-indigo-300 bg-white font-mono text-[10px] font-bold text-indigo-700 flex items-center justify-center shrink-0">
+                            {o.id}
+                          </span>
                           <RichQuestionRenderer html={o.textHtml || '...'} className="text-xs" />
                         </div>
                       ))}
