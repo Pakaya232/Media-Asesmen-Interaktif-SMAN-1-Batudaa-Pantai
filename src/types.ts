@@ -190,6 +190,8 @@ export interface SyncDiagnosticIssue {
 export interface DbInstanceMeta {
   dbInstanceId: string;
   runtimeMutations: number;
+  isServerless?: boolean;
+  hasSessionSecret?: boolean;
 }
 
 export interface PortableDatabaseSnapshot {

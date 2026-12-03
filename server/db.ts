@@ -1195,6 +1195,8 @@ export function getDbInstanceMeta(): DbInstanceMeta {
   return {
     dbInstanceId: instRow?.value || 'unknown',
     runtimeMutations: Number(mutRow?.value || 0),
+    isServerless: IS_SERVERLESS,
+    hasSessionSecret: Boolean((process.env.SESSION_SECRET || '').trim()),
   };
 }
 

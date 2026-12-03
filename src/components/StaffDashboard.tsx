@@ -170,6 +170,8 @@ export function StaffDashboard({
   // Persistent Vault & Backup/Restore State
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [latestSnapshot, setLatestSnapshot] = useState<PortableDatabaseSnapshot | null>(null);
+  const [serverMeta, setServerMeta] = useState<DbInstanceMeta | null>(null);
+  const [generatedSessionSecret, setGeneratedSessionSecret] = useState<string>('');
   const [pendingVaultEntry, setPendingVaultEntry] = useState<StoredVaultEntry | null>(null);
   const [pendingVaultMissingCount, setPendingVaultMissingCount] = useState(0);
   const [restoringBackup, setRestoringBackup] = useState(false);
@@ -185,8 +187,8 @@ export function StaffDashboard({
 
   const loadAllData = useCallback(async () => {
     try {
-      const [meRes, usersRes, qRes, tokRes, monRes, rekRes, diagRes, backupRes, clsRes, subjRes] = await Promise.all([
-        apiFetch<{ user: UserAccount }>('/api/auth/me', token),
+      const meRes = await apiFetch<{ user: UserAccount }>('/api/auth/me', token);
+      const [usersRes, qRes, tokRes, monRes, rekRes, diagRes, backupRes, clsRes, subjRes] = await Promise.all([
         apiFetch<{ users: UserAccount[] }>('/api/users', token),
         apiFetch<{ questions: Question[] }>('/api/questions', token),
         apiFetch<{ tokens: SubjectToken[] }>('/api/tokens', token),
@@ -222,6 +224,7 @@ export function StaffDashboard({
       setRekapData(rekRes);
       setDiagnostics(diagRes);
       setLatestSnapshot(backupRes.snapshot);
+      setServerMeta(backupRes.dbMeta);
       if (Array.isArray(clsRes.classes)) {
         setClassList(clsRes.classes);
       }
@@ -294,6 +297,26 @@ export function StaffDashboard({
       loadAllData();
     }
   });
+
+  // Fallback live polling when running on Serverless (e.g. Vercel) where WebSockets are not supported
+  useEffect(() => {
+    if (!serverMeta?.isServerless) return;
+    const pollId = window.setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const [monRes, tokRes] = await Promise.all([
+          apiFetch<{ students: LiveMonitorStudent[]; cheatLogs: CheatLogEntry[] }>('/api/monitor', token),
+          apiFetch<{ tokens: SubjectToken[] }>('/api/tokens', token),
+        ]);
+        setMonitorStudents(monRes.students);
+        setCheatLogs(monRes.cheatLogs);
+        setTokens(tokRes.tokens);
+      } catch {
+        // Ignore transient polling failures
+      }
+    }, 10000);
+    return () => window.clearInterval(pollId);
+  }, [serverMeta?.isServerless, token]);
 
   const refreshTokensOnly = useCallback(async () => {
     try {
@@ -2501,6 +2524,65 @@ export function StaffDashboard({
                 <span>Perbarui juga isi soal/pengguna jika ID dari file backup sudah ada</span>
               </label>
             </div>
+
+            {isAdmin && serverMeta && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900">
+                    Status Hosting &amp; Konfigurasi Vercel
+                  </p>
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      serverMeta.hasSessionSecret ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {serverMeta.hasSessionSecret
+                      ? 'SESSION_SECRET Aktif'
+                      : 'SESSION_SECRET Belum Diatur'}
+                  </span>
+                </div>
+
+                <p className="text-xs text-slate-600">
+                  Mode server:{' '}
+                  <strong className="text-slate-900">
+                    {serverMeta.isServerless
+                      ? 'Vercel Serverless (Penyimpanan sementara + Auto-Vault Browser)'
+                      : 'Server Node Permanen (Disk Lokal)'}
+                  </strong>
+                </p>
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const bytes = new Uint8Array(32);
+                      window.crypto.getRandomValues(bytes);
+                      const secret = Array.from(bytes)
+                        .map((b) => b.toString(16).padStart(2, '0'))
+                        .join('');
+                      setGeneratedSessionSecret(secret);
+                      navigator.clipboard?.writeText(secret);
+                      showToast('ok', 'Kunci acak SESSION_SECRET dibuat dan disalin ke clipboard.');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> Buat &amp; Salin Kunci SESSION_SECRET Acak
+                  </button>
+
+                  {generatedSessionSecret && (
+                    <div className="rounded-lg border border-slate-300 bg-white p-2.5 text-[11px] font-mono text-slate-800 break-all">
+                      {generatedSessionSecret}
+                    </div>
+                  )}
+
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Untuk Vercel: buka Dashboard Vercel proyek Anda → <strong>Settings</strong> →{' '}
+                    <strong>Environment Variables</strong> → tambahkan Name{' '}
+                    <span className="font-mono text-slate-800">SESSION_SECRET</span> dengan Value kunci acak di atas, lalu lakukan <strong>Redeploy</strong>.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
