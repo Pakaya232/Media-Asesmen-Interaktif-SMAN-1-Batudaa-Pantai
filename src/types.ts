@@ -79,6 +79,7 @@ export interface SubjectToken {
   isActive: boolean;
   durationMinutes: number;
   expiresAt: string;
+  remainingSeconds?: number;
   createdAt: string;
   questionCount?: number;
 }
@@ -197,6 +198,7 @@ export interface PortableDatabaseSnapshot {
   dbInstanceId: string;
   runtimeMutations: number;
   classes?: string[];
+  subjects?: string[];
   users: UserAccount[];
   tokens: SubjectToken[];
   questions: Question[];

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   addClassGlobally,
+  addSubjectGlobally,
   buildLiveMonitorData,
   buildPortableSnapshot,
   buildQuestionAnalysis,
@@ -15,17 +16,20 @@ import {
   computeTokenExpiresAt,
   db,
   deleteClassGlobally,
+  deleteSubjectGlobally,
   genId,
   generateRandomStudentUsername,
   generateTokenCode,
   getAttemptLabel,
   getClassList,
   getDbInstanceMeta,
+  getSubjectList,
   hashPassword,
   mergeSnapshotIntoDb,
   nowIso,
   recalculateAttemptScore,
   renameClassGlobally,
+  renameSubjectGlobally,
   rotateExpiredTokensIfNeeded,
   rowToAttempt,
   rowToQuestion,
@@ -218,6 +222,24 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   if (!user.isActive) {
     res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh Admin/Guru. Hubungi operator sekolah.' });
     return;
+  }
+
+  if (user.role === 'admin' || user.role === 'teacher') {
+    try {
+      const hasStaffOnline = Array.from(wsClients).some(
+        (c) =>
+          c.ws.readyState === WebSocket.OPEN &&
+          (c.user.role === 'admin' || c.user.role === 'teacher')
+      );
+      if (!hasStaffOnline) {
+        rotateExpiredTokensIfNeeded();
+        db.prepare('UPDATE tokens SET expires_at = ? WHERE is_active = 1').run(computeTokenExpiresAt());
+      } else {
+        checkAndBroadcastTokenRotation();
+      }
+    } catch {
+      // ignore transient rotation errors on login
+    }
   }
 
   const token = crypto.randomBytes(32).toString('hex');
@@ -571,6 +593,64 @@ app.delete(
       res.json({ ok: true, ...result });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus kelas.' });
+    }
+  }
+);
+
+// ---------- SUBJECT MANAGEMENT ROUTES (ADMIN & TEACHER) ----------
+
+app.get('/api/subjects', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  res.json({ subjects: getSubjectList() });
+});
+
+app.post('/api/subjects', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) {
+    res.status(400).json({ error: 'Nama mata pelajaran wajib diisi.' });
+    return;
+  }
+  const subjects = addSubjectGlobally(name, req.user);
+  syncDevSnapshotIfApplicable();
+  broadcastSyncToAll('subjects');
+  res.status(201).json({ subjects });
+});
+
+app.put('/api/subjects', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  const oldName = String(req.body?.oldName || '').trim();
+  const newName = String(req.body?.newName || '').trim();
+  if (!oldName || !newName) {
+    res.status(400).json({ error: 'Nama mata pelajaran lama dan baru wajib diisi.' });
+    return;
+  }
+  try {
+    const result = renameSubjectGlobally(oldName, newName);
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('subjects');
+    broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal mengubah nama mata pelajaran.' });
+  }
+});
+
+app.delete(
+  '/api/subjects/:name',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const name = decodeURIComponent(String(req.params.name || '')).trim();
+    if (!name) {
+      res.status(400).json({ error: 'Nama mata pelajaran wajib diisi.' });
+      return;
+    }
+    try {
+      const result = deleteSubjectGlobally(name);
+      syncDevSnapshotIfApplicable();
+      broadcastSyncToAll('subjects');
+      broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus mata pelajaran.' });
     }
   }
 );
@@ -1899,6 +1979,10 @@ app.post('/api/exam/submit', requireAuth, requireRole('student'), (req: Authenti
       }
     }
 
+    if (autoTimeout) {
+      attempt.remainingSeconds = 0;
+    }
+
     db.prepare('UPDATE exam_attempts SET remaining_seconds = ? WHERE id = ?').run(
       attempt.remainingSeconds,
       attempt.id
@@ -2253,14 +2337,14 @@ async function startServer() {
     });
   }
 
-  // Rotate expired 10-minute tokens automatically every 15 seconds
+  // Rotate expired 10-minute tokens promptly every 1 second (pure 10-min countdown cycle)
   setInterval(() => {
     try {
       checkAndBroadcastTokenRotation();
     } catch {
       // ignore transient errors
     }
-  }, 15000);
+  }, 1000);
 
   const PORT = Number(process.env.PORT || 3000);
   server.listen(PORT, '0.0.0.0', () => {

@@ -19,7 +19,7 @@ import type {
   UserAccount,
   UserRole,
 } from '../src/types.ts';
-import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION } from '../src/types.ts';
+import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS } from '../src/types.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -260,6 +260,16 @@ export function rowToQuestion(row: Record<string, unknown>): Question {
 
 export function rowToToken(row: Record<string, unknown>): SubjectToken {
   const expiresRaw = String(row.expires_at || '').trim();
+  const isActive = Number(row.is_active) === 1;
+  const expiresAt = expiresRaw || computeTokenExpiresAt();
+  const expMs = new Date(expiresAt).getTime();
+  const maxLifetimeSec = Math.floor(TOKEN_LIFETIME_MS / 1000);
+  const remainingSeconds = !isActive
+    ? 0
+    : expMs && !Number.isNaN(expMs)
+      ? Math.max(0, Math.min(maxLifetimeSec, Math.ceil((expMs - Date.now()) / 1000)))
+      : maxLifetimeSec;
+
   return {
     id: String(row.id),
     token: String(row.token),
@@ -267,9 +277,10 @@ export function rowToToken(row: Record<string, unknown>): SubjectToken {
     teacherName: row.teacher_name ? String(row.teacher_name) : undefined,
     subject: String(row.subject),
     className: String(row.class_name),
-    isActive: Number(row.is_active) === 1,
+    isActive,
     durationMinutes: Math.max(1, Number(row.duration_minutes || 60)),
-    expiresAt: expiresRaw || computeTokenExpiresAt(),
+    expiresAt,
+    remainingSeconds,
     createdAt: String(row.created_at),
     questionCount: row.question_count !== undefined ? Number(row.question_count || 0) : undefined,
   };
@@ -745,6 +756,7 @@ export function seedDatabaseIfNeeded() {
   }
 
   getClassList();
+  getSubjectList();
 }
 
 export function getClassList(): string[] {
@@ -952,6 +964,211 @@ export function deleteClassGlobally(name: string): {
   };
 }
 
+export function getSubjectList(): string[] {
+  const row = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'subject_list'")
+    .get() as { value: string } | undefined;
+  if (row) {
+    try {
+      const arr = JSON.parse(row.value);
+      if (Array.isArray(arr)) {
+        return Array.from(new Set(arr.map((x) => String(x).trim()).filter(Boolean)));
+      }
+    } catch {
+      // fall through to re-init
+    }
+  }
+
+  const initialSet = new Set<string>(DEFAULT_SUBJECTS);
+  const uRows = db.prepare('SELECT subjects_json FROM users').all() as Array<{ subjects_json: string }>;
+  for (const u of uRows) {
+    try {
+      const subjArr = JSON.parse(u.subjects_json || '[]');
+      if (Array.isArray(subjArr)) {
+        subjArr.forEach((s) => {
+          const t = String(s).trim();
+          if (t) initialSet.add(t);
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const qSubj = db.prepare('SELECT DISTINCT subject FROM questions').all() as Array<{ subject: string }>;
+  for (const r of qSubj) {
+    const t = String(r.subject || '').trim();
+    if (t) initialSet.add(t);
+  }
+  const tSubj = db.prepare('SELECT DISTINCT subject FROM tokens').all() as Array<{ subject: string }>;
+  for (const r of tSubj) {
+    const t = String(r.subject || '').trim();
+    if (t) initialSet.add(t);
+  }
+
+  const list = Array.from(initialSet);
+  saveSubjectList(list);
+  return list;
+}
+
+export function saveSubjectList(subjects: string[]): string[] {
+  const clean = Array.from(new Set(subjects.map((s) => String(s).trim()).filter(Boolean)));
+  db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('subject_list', ?)").run(
+    JSON.stringify(clean)
+  );
+  return clean;
+}
+
+export function addSubjectGlobally(name: string, actor?: UserAccount): string[] {
+  const cleanName = name.trim();
+  if (!cleanName) throw new Error('Nama mata pelajaran tidak boleh kosong.');
+  const list = getSubjectList();
+  if (!list.includes(cleanName)) {
+    list.push(cleanName);
+    saveSubjectList(list);
+  }
+  if (actor && actor.role === 'teacher') {
+    const uRow = db.prepare('SELECT subjects_json FROM users WHERE id = ?').get(actor.id) as
+      | { subjects_json: string }
+      | undefined;
+    if (uRow) {
+      const existing: string[] = JSON.parse(uRow.subjects_json || '[]');
+      if (!existing.includes(cleanName)) {
+        const next = [...existing, cleanName];
+        db.prepare('UPDATE users SET subjects_json = ? WHERE id = ?').run(JSON.stringify(next), actor.id);
+      }
+    }
+  }
+  return getSubjectList();
+}
+
+export function renameSubjectGlobally(oldName: string, newName: string): {
+  subjects: string[];
+  updatedUsers: number;
+  updatedQuestions: number;
+  updatedTokens: number;
+} {
+  const oldTrim = oldName.trim();
+  const newTrim = newName.trim();
+  if (!oldTrim || !newTrim) throw new Error('Nama mata pelajaran lama dan baru wajib diisi.');
+  if (oldTrim === newTrim) {
+    return { subjects: getSubjectList(), updatedUsers: 0, updatedQuestions: 0, updatedTokens: 0 };
+  }
+
+  let updatedUsers = 0;
+  let updatedQuestions = 0;
+  let updatedTokens = 0;
+
+  db.exec('BEGIN');
+  try {
+    const current = getSubjectList();
+    const replaced = current.map((s) => (s === oldTrim ? newTrim : s));
+    if (!replaced.includes(newTrim)) replaced.push(newTrim);
+    saveSubjectList(replaced);
+
+    const uRows = db.prepare('SELECT id, subjects_json FROM users').all() as Array<{
+      id: string;
+      subjects_json: string;
+    }>;
+    for (const u of uRows) {
+      const arr: string[] = JSON.parse(u.subjects_json || '[]');
+      if (arr.includes(oldTrim)) {
+        const next = Array.from(new Set(arr.map((s) => (s === oldTrim ? newTrim : s))));
+        db.prepare('UPDATE users SET subjects_json = ? WHERE id = ?').run(JSON.stringify(next), u.id);
+        updatedUsers++;
+      }
+    }
+
+    const qRes = db.prepare('UPDATE questions SET subject = ? WHERE subject = ?').run(newTrim, oldTrim);
+    updatedQuestions = Number(qRes.changes || 0);
+
+    const oldTokens = db
+      .prepare('SELECT id, class_name FROM tokens WHERE subject = ?')
+      .all(oldTrim) as Array<{ id: string; class_name: string }>;
+    for (const tok of oldTokens) {
+      const conflict = db
+        .prepare('SELECT id FROM tokens WHERE subject = ? AND class_name = ? AND id != ?')
+        .get(newTrim, tok.class_name, tok.id) as { id: string } | undefined;
+      if (conflict) {
+        db.prepare('DELETE FROM tokens WHERE id = ?').run(tok.id);
+      } else {
+        db.prepare('UPDATE tokens SET subject = ? WHERE id = ?').run(newTrim, tok.id);
+      }
+      updatedTokens++;
+    }
+
+    db.prepare('UPDATE exam_attempts SET subject = ? WHERE subject = ?').run(newTrim, oldTrim);
+    db.prepare('UPDATE cheat_logs SET subject = ? WHERE subject = ?').run(newTrim, oldTrim);
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return {
+    subjects: getSubjectList(),
+    updatedUsers,
+    updatedQuestions,
+    updatedTokens,
+  };
+}
+
+export function deleteSubjectGlobally(name: string): {
+  subjects: string[];
+  deletedTokenIds: string[];
+  deletedQuestionIds: string[];
+} {
+  const cleanName = name.trim();
+  if (!cleanName) throw new Error('Nama mata pelajaran wajib diisi.');
+
+  const deletedTokenIds: string[] = [];
+  const deletedQuestionIds: string[] = [];
+
+  db.exec('BEGIN');
+  try {
+    const current = getSubjectList();
+    saveSubjectList(current.filter((s) => s !== cleanName));
+
+    const uRows = db.prepare('SELECT id, subjects_json FROM users').all() as Array<{
+      id: string;
+      subjects_json: string;
+    }>;
+    for (const u of uRows) {
+      const arr: string[] = JSON.parse(u.subjects_json || '[]');
+      if (arr.includes(cleanName)) {
+        const next = arr.filter((s) => s !== cleanName);
+        db.prepare('UPDATE users SET subjects_json = ? WHERE id = ?').run(JSON.stringify(next), u.id);
+      }
+    }
+
+    const tokRows = db.prepare('SELECT id FROM tokens WHERE subject = ?').all(cleanName) as Array<{ id: string }>;
+    for (const r of tokRows) deletedTokenIds.push(r.id);
+    db.prepare('DELETE FROM tokens WHERE subject = ?').run(cleanName);
+
+    const qRows = db.prepare('SELECT id FROM questions WHERE subject = ?').all(cleanName) as Array<{ id: string }>;
+    for (const r of qRows) deletedQuestionIds.push(r.id);
+    db.prepare('DELETE FROM questions WHERE subject = ?').run(cleanName);
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  if (deletedTokenIds.length > 0 || deletedQuestionIds.length > 0) {
+    const deleted = getDeletedSeedIds();
+    deletedTokenIds.forEach((id) => deleted.add(id));
+    deletedQuestionIds.forEach((id) => deleted.add(id));
+    saveDeletedSeedIds(deleted);
+  }
+
+  return {
+    subjects: getSubjectList(),
+    deletedTokenIds,
+    deletedQuestionIds,
+  };
+}
+
 export function getDbInstanceMeta(): DbInstanceMeta {
   const instRow = db
     .prepare("SELECT value FROM system_meta WHERE key = 'db_instance_id'")
@@ -1049,6 +1266,7 @@ export function buildPortableSnapshot(scope?: {
     dbInstanceId: meta.dbInstanceId,
     runtimeMutations: meta.runtimeMutations,
     classes: getClassList(),
+    subjects: getSubjectList(),
     users,
     tokens,
     questions,
@@ -1101,6 +1319,18 @@ export function mergeSnapshotIntoDb(
       } else if (!respectLocalDeletes) {
         const mergedCls = Array.from(new Set([...getClassList(), ...snapshot.classes.map(String)]));
         saveClassList(mergedCls);
+      }
+    }
+
+    if (Array.isArray(snapshot.subjects) && snapshot.subjects.length > 0) {
+      const existingSubjRow = db
+        .prepare("SELECT value FROM system_meta WHERE key = 'subject_list'")
+        .get() as { value: string } | undefined;
+      if (!existingSubjRow) {
+        saveSubjectList(snapshot.subjects);
+      } else if (!respectLocalDeletes) {
+        const mergedSubj = Array.from(new Set([...getSubjectList(), ...snapshot.subjects.map(String)]));
+        saveSubjectList(mergedSubj);
       }
     }
 

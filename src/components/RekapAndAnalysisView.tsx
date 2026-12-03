@@ -2,10 +2,12 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Download,
   Eye,
   FileSpreadsheet,
   FileText,
+  History,
   Save,
   TableProperties,
   X,
@@ -21,8 +23,11 @@ import type {
 import { QUESTION_TYPE_LABELS } from '../types';
 import { apiFetch } from '../utils/api';
 import {
+  countAttemptAnswered,
+  describeAttemptCompletion,
   downloadStudentResultPdf,
   exportCanvaSheetWorkbook,
+  formatAttemptDurationUsed,
   type RekapSummaryRow,
 } from '../utils/exportPdfAndSheet';
 import { RichQuestionRenderer } from './RichQuestionRenderer';
@@ -64,12 +69,44 @@ export function RekapAndAnalysisView({
   onFilterClassChange,
   onRefresh,
 }: RekapAndAnalysisViewProps) {
-  const [subTab, setSubTab] = useState<'scores' | 'items' | 'cheats' | 'sheet'>('scores');
+  const [subTab, setSubTab] = useState<'scores' | 'history' | 'items' | 'cheats' | 'sheet'>('scores');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'normal' | 'forced' | 'in_progress'>('all');
   const [selectedStudentSummary, setSelectedStudentSummary] = useState<RekapSummaryRow | null>(null);
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>('');
   const [gradingSaving, setGradingSaving] = useState<string | null>(null);
 
   const questionMap = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
+
+  const sortedHistoryAttempts = useMemo(() => {
+    return [...attempts].sort((a, b) => {
+      const tA = new Date(a.finishedAt || a.startedAt).getTime();
+      const tB = new Date(b.finishedAt || b.startedAt).getTime();
+      return tB - tA;
+    });
+  }, [attempts]);
+
+  const historyStats = useMemo(() => {
+    let normal = 0;
+    let forced = 0;
+    let inProgress = 0;
+    for (const att of sortedHistoryAttempts) {
+      const code = describeAttemptCompletion(att).code;
+      if (code === 'normal') normal += 1;
+      else if (code === 'in_progress') inProgress += 1;
+      else forced += 1;
+    }
+    return { total: sortedHistoryAttempts.length, normal, forced, inProgress };
+  }, [sortedHistoryAttempts]);
+
+  const filteredHistoryAttempts = useMemo(() => {
+    if (historyFilter === 'all') return sortedHistoryAttempts;
+    return sortedHistoryAttempts.filter((att) => {
+      const code = describeAttemptCompletion(att).code;
+      if (historyFilter === 'normal') return code === 'normal';
+      if (historyFilter === 'in_progress') return code === 'in_progress';
+      return code === 'timeout' || code === 'cheat';
+    });
+  }, [sortedHistoryAttempts, historyFilter]);
 
   const classAverages = useMemo(() => {
     const map = new Map<string, { subject: string; className: string; count: number; sum: number; passed: number }>();
@@ -189,7 +226,7 @@ export function RekapAndAnalysisView({
         <button
           type="button"
           onClick={() => setSubTab('scores')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             subTab === 'scores' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -197,8 +234,17 @@ export function RekapAndAnalysisView({
         </button>
         <button
           type="button"
+          onClick={() => setSubTab('history')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            subTab === 'history' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <History className="h-3.5 w-3.5" /> Riwayat Pengerjaan ({attempts.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setSubTab('items')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             subTab === 'items' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -207,7 +253,7 @@ export function RekapAndAnalysisView({
         <button
           type="button"
           onClick={() => setSubTab('cheats')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             subTab === 'cheats' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -216,7 +262,7 @@ export function RekapAndAnalysisView({
         <button
           type="button"
           onClick={() => setSubTab('sheet')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             subTab === 'sheet' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -274,83 +320,287 @@ export function RekapAndAnalysisView({
                     <th className="px-4 py-3 text-right">Rem 2</th>
                     <th className="px-4 py-3 text-right">Rem 3</th>
                     <th className="px-4 py-3 text-right">Skor Akhir</th>
-                    <th className="px-4 py-3 text-left">Status</th>
+                    <th className="px-4 py-3 text-left">Ketuntasan &amp; Penyelesaian</th>
                     <th className="px-4 py-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {summaries.map((s) => (
-                    <tr key={`${s.studentId}-${s.subject}-${s.className}`} className="hover:bg-slate-50">
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-slate-900">{s.studentName}</p>
-                        <p className="text-xs font-mono text-slate-500">{s.studentUsername}</p>
-                      </td>
-                      <td className="px-4 py-3 text-slate-700">
-                        {s.className} · No. {s.absentNumber}
-                      </td>
-                      <td className="px-4 py-3 text-slate-700">{s.subject}</td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums">
-                        {s.murni ? s.murni.score.toFixed(1) : '-'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
-                        {s.remedial1 ? s.remedial1.score.toFixed(1) : '-'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
-                        {s.remedial2 ? s.remedial2.score.toFixed(1) : '-'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
-                        {s.remedial3 ? s.remedial3.score.toFixed(1) : '-'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
-                        {s.finalScore.toFixed(1)}
-                      </td>
-                      <td className="px-4 py-3">
-                        {s.isPassed ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Tuntas
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
-                            <AlertTriangle className="h-3.5 w-3.5" /> Remedial
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedStudentSummary(s);
-                              setSelectedAttemptId(s.attempts[s.attempts.length - 1]?.id || '');
-                            }}
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                          >
-                            <Eye className="h-3.5 w-3.5" /> Analisis
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              downloadStudentResultPdf(
-                                s.studentName,
-                                s.studentUsername,
-                                s.className,
-                                s.absentNumber,
-                                s.subject,
-                                s.attempts
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                          >
-                            <FileText className="h-3.5 w-3.5" /> PDF
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {summaries.map((s) => {
+                    const latestAtt = s.attempts[s.attempts.length - 1];
+                    const completionInfo = latestAtt ? describeAttemptCompletion(latestAtt) : null;
+                    const studentGroups = summaries
+                      .filter((row) => row.studentId === s.studentId)
+                      .map((row) => ({
+                        subject: row.subject,
+                        className: row.className,
+                        attempts: row.attempts,
+                      }));
+                    return (
+                      <tr key={`${s.studentId}-${s.subject}-${s.className}`} className="hover:bg-slate-50">
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-slate-900">{s.studentName}</p>
+                          <p className="text-xs font-mono text-slate-500">{s.studentUsername}</p>
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">
+                          {s.className} · No. {s.absentNumber}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{s.subject}</td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums">
+                          {s.murni ? s.murni.score.toFixed(1) : '-'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
+                          {s.remedial1 ? s.remedial1.score.toFixed(1) : '-'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
+                          {s.remedial2 ? s.remedial2.score.toFixed(1) : '-'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
+                          {s.remedial3 ? s.remedial3.score.toFixed(1) : '-'}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
+                          {s.finalScore.toFixed(1)}
+                        </td>
+                        <td className="px-4 py-3 space-y-0.5">
+                          <div>
+                            {s.isPassed ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Tuntas
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
+                                <AlertTriangle className="h-3.5 w-3.5" /> Remedial
+                              </span>
+                            )}
+                          </div>
+                          {completionInfo && (
+                            <p
+                              className={`text-[11px] font-medium ${
+                                completionInfo.tone === 'emerald'
+                                  ? 'text-emerald-700'
+                                  : completionInfo.tone === 'red'
+                                    ? 'text-red-700'
+                                    : completionInfo.tone === 'amber'
+                                      ? 'text-amber-700'
+                                      : 'text-sky-700'
+                              }`}
+                            >
+                              {completionInfo.label}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedStudentSummary(s);
+                                setSelectedAttemptId(s.attempts[s.attempts.length - 1]?.id || '');
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Eye className="h-3.5 w-3.5" /> Riwayat &amp; Detail
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                downloadStudentResultPdf(
+                                  s.studentName,
+                                  s.studentUsername,
+                                  s.className,
+                                  s.absentNumber,
+                                  s.subject,
+                                  s.attempts,
+                                  studentGroups
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <FileText className="h-3.5 w-3.5" /> PDF
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {summaries.length === 0 && (
                     <tr>
                       <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-500">
                         Belum ada data pengerjaan tes yang selesai atau tersimpan.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1B: STUDENT ATTEMPT HISTORY & COMPLETION REASON */}
+      {subTab === 'history' && (
+        <div className="space-y-4">
+          {/* Summary KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs text-slate-500">Total Riwayat Pengerjaan</p>
+              <p className="font-mono text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                {historyStats.total}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs text-emerald-700 font-medium">Selesai Sampai Akhir</p>
+              <p className="font-mono text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
+                {historyStats.normal}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs text-red-700 font-medium">Diselesaikan (Waktu / 3x Tab)</p>
+              <p className="font-mono text-2xl font-bold text-red-700 mt-1 tabular-nums">
+                {historyStats.forced}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs text-sky-700 font-medium">Sedang Mengerjakan</p>
+              <p className="font-mono text-2xl font-bold text-sky-700 mt-1 tabular-nums">
+                {historyStats.inProgress}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  Riwayat Pengerjaan Soal &amp; Cara Penyelesaian
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Menampilkan setiap sesi pengerjaan siswa serta apakah selesai dikumpulkan hingga akhir atau diselesaikan otomatis oleh sistem.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all' as const, label: `Semua (${historyStats.total})` },
+                  { id: 'normal' as const, label: `Selesai Sampai Akhir (${historyStats.normal})` },
+                  { id: 'forced' as const, label: `Diselesaikan Otomatis / 3x Tab (${historyStats.forced})` },
+                  { id: 'in_progress' as const, label: `Sedang Mengerjakan (${historyStats.inProgress})` },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setHistoryFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      historyFilter === f.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-3 text-left">Siswa</th>
+                    <th className="px-4 py-3 text-left">Kelas &amp; Mapel</th>
+                    <th className="px-4 py-3 text-left">Tahap</th>
+                    <th className="px-4 py-3 text-left">Waktu Mulai &amp; Selesai</th>
+                    <th className="px-4 py-3 text-right">Terjawab</th>
+                    <th className="px-4 py-3 text-right">Tab</th>
+                    <th className="px-4 py-3 text-right">Skor</th>
+                    <th className="px-4 py-3 text-left">Status Penyelesaian</th>
+                    <th className="px-4 py-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredHistoryAttempts.map((att) => {
+                    const comp = describeAttemptCompletion(att);
+                    const answered = countAttemptAnswered(att);
+                    const totalQ = att.questionOrder.length;
+                    const matchedSummary = summaries.find(
+                      (s) =>
+                        s.studentId === att.studentId &&
+                        s.subject === att.subject &&
+                        s.className === att.className
+                    );
+                    return (
+                      <tr key={att.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-slate-900">{att.studentName}</p>
+                          <p className="text-xs font-mono text-slate-500">
+                            {att.studentUsername} · Absen {att.absentNumber}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-700">
+                          <p className="font-semibold text-slate-800">{att.subject}</p>
+                          <p className="text-slate-500">{att.className}</p>
+                        </td>
+                        <td className="px-4 py-3 text-xs font-semibold text-slate-800">
+                          {att.attemptLabel}
+                        </td>
+                        <td className="px-4 py-3 text-xs font-mono text-slate-600">
+                          <p>Mulai: {new Date(att.startedAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</p>
+                          <p>
+                            {att.finishedAt
+                              ? `Selesai: ${new Date(att.finishedAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}`
+                              : 'Masih aktif'}{' '}
+                            · {formatAttemptDurationUsed(att)}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs tabular-nums font-semibold text-slate-800">
+                          {answered}/{totalQ}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                          <span className={att.cheatCount >= 3 ? 'text-red-700 font-bold' : 'text-slate-700'}>
+                            {att.cheatCount}/3
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
+                          {att.score.toFixed(1)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold ${
+                              comp.tone === 'emerald'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : comp.tone === 'red'
+                                  ? 'border-red-200 bg-red-50 text-red-800'
+                                  : comp.tone === 'amber'
+                                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                    : 'border-sky-200 bg-sky-50 text-sky-800'
+                            }`}
+                          >
+                            {comp.tone === 'emerald' && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                            {comp.tone === 'red' && <AlertTriangle className="h-3 w-3 shrink-0" />}
+                            {comp.tone === 'amber' && <Clock className="h-3 w-3 shrink-0" />}
+                            {comp.tone === 'sky' && <Clock className="h-3 w-3 shrink-0" />}
+                            {comp.label}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {matchedSummary && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedStudentSummary(matchedSummary);
+                                setSelectedAttemptId(att.id);
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Eye className="h-3.5 w-3.5" /> Detail
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredHistoryAttempts.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-500">
+                        Belum ada riwayat pengerjaan siswa pada filter ini.
                       </td>
                     </tr>
                   )}
@@ -632,7 +882,7 @@ export function RekapAndAnalysisView({
                   key={att.id}
                   type="button"
                   onClick={() => setSelectedAttemptId(att.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
                     activeInspectionAttempt.id === att.id
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
@@ -642,6 +892,35 @@ export function RekapAndAnalysisView({
                 </button>
               ))}
             </div>
+
+            {/* Attempt Completion Context Banner */}
+            {(() => {
+              const comp = describeAttemptCompletion(activeInspectionAttempt);
+              return (
+                <div className="px-6 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-semibold text-slate-800">Cara Penyelesaian: </span>
+                    <span
+                      className={`font-bold ${
+                        comp.tone === 'emerald'
+                          ? 'text-emerald-700'
+                          : comp.tone === 'red'
+                            ? 'text-red-700'
+                            : comp.tone === 'amber'
+                              ? 'text-amber-700'
+                              : 'text-sky-700'
+                      }`}
+                    >
+                      {comp.label}
+                    </span>
+                    <span className="text-slate-500"> — {comp.detail}</span>
+                  </div>
+                  <div className="font-mono text-slate-600 tabular-nums">
+                    Terjawab: {countAttemptAnswered(activeInspectionAttempt)}/{activeInspectionAttempt.questionOrder.length} · Durasi: {formatAttemptDurationUsed(activeInspectionAttempt)} · Tab: {activeInspectionAttempt.cheatCount}/3
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {activeInspectionAttempt.questionOrder.map((qId, idx) => {

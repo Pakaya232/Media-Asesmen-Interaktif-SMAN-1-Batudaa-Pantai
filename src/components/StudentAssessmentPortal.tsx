@@ -29,7 +29,13 @@ import type {
 } from '../types';
 import { DEFAULT_CLASSES, QUESTION_TYPE_LABELS } from '../types';
 import { apiFetch, detectDeviceType, useRealtimeWebSocket } from '../utils/api';
-import { downloadStudentResultPdf } from '../utils/exportPdfAndSheet';
+import {
+  computeGradePredicate,
+  countAttemptAnswered,
+  describeAttemptCompletion,
+  downloadStudentResultPdf,
+  formatAttemptDurationUsed,
+} from '../utils/exportPdfAndSheet';
 import { RichQuestionRenderer } from './RichQuestionRenderer';
 
 interface StudentQuestionView {
@@ -937,7 +943,7 @@ export function StudentAssessmentPortal({
     );
   }
 
-  // ---------- PHASE 3: HASIL AKHIR, REMEDIAL & KARTU PDF (TERSEDIA SAAT LOGIN KEMBALI) ----------
+  // ---------- PHASE 3: SERTIFIKAT & TRANSKRIP NILAI TERPADU (TERSEDIA SAAT LOGIN KEMBALI) ----------
   if (phase === 'result' && attempt) {
     const activeGroup =
       completedGroups.find(
@@ -949,15 +955,60 @@ export function StudentAssessmentPortal({
 
     const isPassed = latestAttempt.score >= 70;
     const canRemedial = !isPassed && latestAttempt.attemptNumber < 4;
+    const predicate = computeGradePredicate(latestAttempt.score);
+    const latestCompletion = describeAttemptCompletion(latestAttempt);
+    const certNumber = `SERT-TKA/${new Date().getFullYear()}/${latestAttempt.id.slice(-6).toUpperCase()}`;
+
+    const transcriptGroups: CompletedSubjectGroup[] =
+      completedGroups.length > 0
+        ? completedGroups
+        : [
+            {
+              subject: latestAttempt.subject,
+              className: latestAttempt.className,
+              attempts: sortedAttempts,
+            },
+          ];
+
+    const transcriptStats = transcriptGroups.reduce(
+      (acc, grp) => {
+        const gSorted = [...grp.attempts].sort((a, b) => a.attemptNumber - b.attemptNumber);
+        const gLatest = gSorted[gSorted.length - 1];
+        const gScore = gLatest?.score ?? 0;
+        acc.sum += gScore;
+        if (gScore >= 70) acc.passed += 1;
+        return acc;
+      },
+      { sum: 0, passed: 0 }
+    );
+    const transcriptAverage =
+      transcriptGroups.length > 0 ? transcriptStats.sum / transcriptGroups.length : 0;
 
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-4">
-          <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-4">
+      <div className="min-h-screen bg-slate-100 flex flex-col">
+        <header className="bg-white border-b border-slate-200 px-6 py-4 sticky top-0 z-20">
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">
             <span className="font-display text-lg font-bold text-slate-900">
-              SMAN 1 Batudaa Pantai
+              SMAN 1 Batudaa Pantai — Sertifikat &amp; Transkrip TKA
             </span>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  downloadStudentResultPdf(
+                    latestAttempt.studentName,
+                    latestAttempt.studentUsername,
+                    latestAttempt.className,
+                    latestAttempt.absentNumber,
+                    latestAttempt.subject,
+                    sortedAttempts,
+                    transcriptGroups
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5" /> Unduh Sertifikat &amp; Transkrip (PDF)
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -968,14 +1019,14 @@ export function StudentAssessmentPortal({
                   setWindowBlurred(false);
                   setPhase('entry');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer"
               >
                 <KeyRound className="h-3.5 w-3.5" /> Masuk dengan Token
               </button>
               <button
                 type="button"
                 onClick={onLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" /> Keluar Portal
               </button>
@@ -983,11 +1034,11 @@ export function StudentAssessmentPortal({
           </div>
         </header>
 
-        <main className="flex-1 max-w-4xl mx-auto w-full p-6 space-y-6">
+        <main className="flex-1 max-w-5xl mx-auto w-full p-4 sm:p-6 space-y-5">
           {/* Subject switcher if student has finished multiple subjects */}
           {completedGroups.length > 1 && (
             <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-slate-600 px-1">Pilih Hasil Mapel:</span>
+              <span className="text-xs font-semibold text-slate-600 px-1">Fokus Mapel Sertifikat:</span>
               {completedGroups.map((grp) => {
                 const latestGrpAtt = grp.attempts[grp.attempts.length - 1];
                 const isSelected =
@@ -1022,146 +1073,398 @@ export function StudentAssessmentPortal({
             </div>
           )}
 
-          <section className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
-            <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 mx-auto">
-              <Award className="h-8 w-8" />
-            </div>
-
-            <h1 className="font-display text-2xl md:text-3xl font-bold text-slate-900">
-              Alhamdulillah, kamu telah selesai mengerjakan soal.
-            </h1>
-
-            <p className="text-sm text-slate-600">
-              {latestAttempt.studentName} · {latestAttempt.className} (Absen{' '}
-              {latestAttempt.absentNumber}) · <strong>{latestAttempt.subject}</strong> ·{' '}
-              {latestAttempt.attemptLabel}
-            </p>
-
-            {latestAttempt.status === 'terminated_cheat' && (
-              <div className="max-w-lg mx-auto rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
-                Tes diselesaikan otomatis karena mencapai batas 3x keluar dari halaman/tab asesmen. Nilai tetap tersimpan dan dapat diunduh; untuk mengulang Anda perlu mengisi Token kembali dengan status Remedial.
+          {/* COMBINED CERTIFICATE & ACADEMIC TRANSCRIPT DOCUMENT */}
+          <article className="bg-white border-2 border-slate-900 rounded-2xl p-2 shadow-xs">
+            <div className="border border-slate-300 rounded-xl overflow-hidden">
+              {/* Institutional Certificate Masthead */}
+              <div className="bg-slate-900 text-white px-6 py-6 text-center space-y-1.5 border-b border-slate-800">
+                <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-white/10 border border-white/20 text-amber-300 mb-1">
+                  <Award className="h-6 w-6" />
+                </div>
+                <p className="text-[11px] font-semibold tracking-widest text-sky-300 uppercase">
+                  Pemerintah Provinsi Gorontalo · Dinas Pendidikan dan Kebudayaan
+                </p>
+                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                  SMAN 1 BATUDAA PANTAI
+                </h1>
+                <p className="text-xs sm:text-sm font-medium text-slate-200 tracking-wide uppercase">
+                  Sertifikat Kelulusan &amp; Transkrip Nilai Asesmen Interaktif TKA
+                </p>
+                <p className="text-[11px] font-mono text-slate-400">
+                  Nomor Sertifikat: {certNumber}
+                </p>
               </div>
-            )}
 
-            <div className="py-4">
-              <p className="text-xs font-semibold text-slate-500">SKOR NILAI AKHIR TES</p>
-              <p
-                className={`font-mono text-6xl font-bold tabular-nums mt-1 ${
-                  isPassed ? 'text-emerald-700' : 'text-amber-700'
-                }`}
-              >
-                {latestAttempt.score.toFixed(1)}
-              </p>
-              <p className="text-sm font-semibold mt-2 text-slate-800">
-                {isPassed
-                  ? 'Status: Tuntas (Memenuhi Kriteria Minimal >= 70)'
-                  : 'Status: Belum Tuntas (< 70) — Silakan Ikuti Remedial'}
-              </p>
-            </div>
+              <div className="p-6 sm:p-8 space-y-7">
+                {/* Certificate Citation & Identity Grid */}
+                <div className="space-y-4">
+                  <p className="text-center text-xs sm:text-sm italic text-slate-600">
+                    Sertifikat dan transkrip akademik ini diberikan secara resmi kepada peserta didik di bawah ini atas penyelesaian dan capaian hasil Tes Kemampuan Akademik (TKA):
+                  </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() =>
-                  downloadStudentResultPdf(
-                    latestAttempt.studentName,
-                    latestAttempt.studentUsername,
-                    latestAttempt.className,
-                    latestAttempt.absentNumber,
-                    latestAttempt.subject,
-                    sortedAttempts
-                  )
-                }
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
-              >
-                <FileText className="h-4 w-4" /> Unduh Kartu Hasil Pekerjaan (PDF)
-              </button>
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                    {/* Student Identity */}
+                    <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-slate-50 p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <p className="text-slate-500">Nama Lengkap Peserta</p>
+                        <p className="font-display text-base font-bold text-slate-900 mt-0.5">
+                          {latestAttempt.studentName}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Username / ID Peserta</p>
+                        <p className="font-mono text-sm font-semibold text-slate-900 mt-0.5">
+                          {latestAttempt.studentUsername}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Kelas &amp; Nomor Absen</p>
+                        <p className="font-semibold text-slate-900 mt-0.5">
+                          {latestAttempt.className} · Absen {latestAttempt.absentNumber}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Mata Pelajaran Fokus</p>
+                        <p className="font-semibold text-slate-900 mt-0.5">
+                          {latestAttempt.subject} ({latestAttempt.attemptLabel})
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Status Penyelesaian</p>
+                        <p
+                          className={`font-semibold mt-0.5 ${
+                            latestCompletion.tone === 'emerald'
+                              ? 'text-emerald-700'
+                              : latestCompletion.tone === 'red'
+                                ? 'text-red-700'
+                                : 'text-amber-700'
+                          }`}
+                        >
+                          {latestCompletion.label}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-500">Tanggal Penerbitan</p>
+                        <p className="font-medium text-slate-900 mt-0.5">
+                          {new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}
+                        </p>
+                      </div>
+                    </div>
 
-              {latestAttempt.status === 'terminated_cheat' && latestAttempt.attemptNumber < 4 ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAbsentNumber(latestAttempt.absentNumber || '');
-                    setClassName(latestAttempt.className);
-                    setTokenCode('');
-                    setWindowBlurred(false);
-                    setRemedialEntryNotice({
-                      subject: latestAttempt.subject,
-                      className: latestAttempt.className,
-                      attemptLabel: latestAttempt.attemptLabel,
-                      score: latestAttempt.score,
-                      nextRemedialNum: latestAttempt.attemptNumber,
-                    });
-                    setPhase('entry');
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-3 text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
-                >
-                  <KeyRound className="h-4 w-4" /> Kembali Isi Token (Status Remedial{' '}
-                  {latestAttempt.attemptNumber})
-                </button>
-              ) : (
-                canRemedial && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleStartRemedial(latestAttempt.subject, latestAttempt.className)
-                    }
-                    className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-3 text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
-                  >
-                    <RotateCcw className="h-4 w-4" /> Kerjakan Remedial (Tahap{' '}
-                    {latestAttempt.attemptNumber})
-                  </button>
-                )
-              )}
-            </div>
-          </section>
+                    {/* Certificate Score & Predicate Seal */}
+                    <div
+                      className={`lg:col-span-5 rounded-xl border p-5 flex flex-col justify-between text-center ${
+                        isPassed
+                          ? 'border-emerald-300 bg-emerald-50/70'
+                          : 'border-amber-300 bg-amber-50/70'
+                      }`}
+                    >
+                      <p className="text-[11px] font-bold tracking-wider text-slate-600 uppercase">
+                        Capaian Kompetensi ({latestAttempt.subject})
+                      </p>
+                      <div className="my-2">
+                        <p
+                          className={`font-mono text-5xl font-bold tabular-nums ${
+                            isPassed ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {latestAttempt.score.toFixed(1)}
+                        </p>
+                        <p className="text-xs font-bold text-slate-800 mt-1">
+                          Predikat: {predicate.letter} — {predicate.label}
+                        </p>
+                      </div>
+                      <p
+                        className={`text-xs font-semibold ${
+                          isPassed ? 'text-emerald-800' : 'text-amber-900'
+                        }`}
+                      >
+                        {isPassed
+                          ? 'Dinyatakan TUNTAS / LULUS (KKM >= 70)'
+                          : 'Belum Tuntas (< 70) · Wajib Remedial'}
+                      </p>
+                    </div>
+                  </div>
 
-          {/* Riwayat 1 - 3x Pengerjaan */}
-          <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200">
-              <h2 className="font-display text-base font-bold text-slate-900">
-                Riwayat Pengerjaan — {latestAttempt.subject} (Nilai Murni &amp; Remedial 1 - 3)
-              </h2>
+                  {latestAttempt.status === 'terminated_cheat' && (
+                    <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900">
+                      Sesi ini diselesaikan otomatis oleh sistem karena mencapai batas 3x keluar dari halaman/tab asesmen. Nilai tetap tercatat pada transkrip; untuk mengulang Anda perlu memasukkan Token kembali dengan status Remedial.
+                    </div>
+                  )}
+
+                  {/* Quick Remedial / PDF Action Bar */}
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadStudentResultPdf(
+                          latestAttempt.studentName,
+                          latestAttempt.studentUsername,
+                          latestAttempt.className,
+                          latestAttempt.absentNumber,
+                          latestAttempt.subject,
+                          sortedAttempts,
+                          transcriptGroups
+                        )
+                      }
+                      className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                    >
+                      <FileText className="h-4 w-4" /> Unduh Sertifikat &amp; Transkrip Nilai (PDF)
+                    </button>
+
+                    {latestAttempt.status === 'terminated_cheat' && latestAttempt.attemptNumber < 4 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAbsentNumber(latestAttempt.absentNumber || '');
+                          setClassName(latestAttempt.className);
+                          setTokenCode('');
+                          setWindowBlurred(false);
+                          setRemedialEntryNotice({
+                            subject: latestAttempt.subject,
+                            className: latestAttempt.className,
+                            attemptLabel: latestAttempt.attemptLabel,
+                            score: latestAttempt.score,
+                            nextRemedialNum: latestAttempt.attemptNumber,
+                          });
+                          setPhase('entry');
+                        }}
+                        className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                      >
+                        <KeyRound className="h-4 w-4" /> Kembali Isi Token (Status Remedial{' '}
+                        {latestAttempt.attemptNumber})
+                      </button>
+                    ) : (
+                      canRemedial && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleStartRemedial(latestAttempt.subject, latestAttempt.className)
+                          }
+                          className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                        >
+                          <RotateCcw className="h-4 w-4" /> Kerjakan Remedial (Tahap{' '}
+                          {latestAttempt.attemptNumber})
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {/* SECTION A: MULTI-SUBJECT ACADEMIC TRANSCRIPT */}
+                <section className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                    <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                      A. Transkrip Nilai Akademik Seluruh Mata Pelajaran
+                    </h2>
+                    <span className="text-xs font-mono font-semibold text-slate-600">
+                      Rata-Rata Transkrip: {transcriptAverage.toFixed(2)} · Tuntas:{' '}
+                      {transcriptStats.passed}/{transcriptGroups.length} Mapel
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs sm:text-sm">
+                      <thead className="bg-slate-900 text-white text-xs font-semibold">
+                        <tr>
+                          <th className="px-3 py-2.5 text-left">No</th>
+                          <th className="px-3 py-2.5 text-left">Mata Pelajaran</th>
+                          <th className="px-3 py-2.5 text-left">Kelas</th>
+                          <th className="px-3 py-2.5 text-right">Murni</th>
+                          <th className="px-3 py-2.5 text-right">Rem 1</th>
+                          <th className="px-3 py-2.5 text-right">Rem 2</th>
+                          <th className="px-3 py-2.5 text-right">Rem 3</th>
+                          <th className="px-3 py-2.5 text-right">Skor Akhir</th>
+                          <th className="px-3 py-2.5 text-center">Predikat</th>
+                          <th className="px-3 py-2.5 text-left">Ketuntasan &amp; Penyelesaian</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {transcriptGroups.map((grp, idx) => {
+                          const gSorted = [...grp.attempts].sort(
+                            (a, b) => a.attemptNumber - b.attemptNumber
+                          );
+                          const murni = gSorted.find((a) => a.attemptNumber === 1);
+                          const rem1 = gSorted.find((a) => a.attemptNumber === 2);
+                          const rem2 = gSorted.find((a) => a.attemptNumber === 3);
+                          const rem3 = gSorted.find((a) => a.attemptNumber === 4);
+                          const gLatest = gSorted[gSorted.length - 1];
+                          const gScore = gLatest?.score ?? 0;
+                          const gPred = computeGradePredicate(gScore);
+                          const gComp = gLatest ? describeAttemptCompletion(gLatest) : null;
+                          return (
+                            <tr key={`${grp.subject}::${grp.className}`} className="hover:bg-slate-50">
+                              <td className="px-3 py-2.5 font-mono text-slate-600">{idx + 1}</td>
+                              <td className="px-3 py-2.5 font-semibold text-slate-900">
+                                {grp.subject}
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-700">{grp.className}</td>
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                                {murni ? murni.score.toFixed(1) : '-'}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                                {rem1 ? rem1.score.toFixed(1) : '-'}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                                {rem2 ? rem2.score.toFixed(1) : '-'}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                                {rem3 ? rem3.score.toFixed(1) : '-'}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900">
+                                {gScore.toFixed(1)}
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-900">
+                                {gPred.letter}
+                              </td>
+                              <td className="px-3 py-2.5 text-xs">
+                                <p
+                                  className={`font-semibold ${
+                                    gScore >= 70 ? 'text-emerald-700' : 'text-amber-700'
+                                  }`}
+                                >
+                                  {gScore >= 70 ? 'Tuntas (>=70)' : 'Remedial (<70)'}
+                                </p>
+                                {gComp && (
+                                  <p className="text-[11px] text-slate-500">{gComp.shortLabel}</p>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                {/* SECTION B: ATTEMPT HISTORY & COMPLETION MODE */}
+                <section className="space-y-2.5">
+                  <div className="border-b border-slate-200 pb-2">
+                    <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                      B. Riwayat Pengerjaan &amp; Keterangan Penyelesaian — {latestAttempt.subject}
+                    </h2>
+                  </div>
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-xs sm:text-sm">
+                      <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2.5 text-left">Tahap</th>
+                          <th className="px-3 py-2.5 text-left">Waktu Selesai &amp; Durasi</th>
+                          <th className="px-3 py-2.5 text-right">Terjawab</th>
+                          <th className="px-3 py-2.5 text-right">Keluar Tab</th>
+                          <th className="px-3 py-2.5 text-right">Skor</th>
+                          <th className="px-3 py-2.5 text-left">Status Penyelesaian</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {sortedAttempts.map((a) => {
+                          const comp = describeAttemptCompletion(a);
+                          return (
+                            <tr key={a.id}>
+                              <td className="px-3 py-2.5 font-semibold text-slate-900">
+                                {a.attemptLabel}
+                              </td>
+                              <td className="px-3 py-2.5 text-xs font-mono text-slate-600">
+                                {a.finishedAt
+                                  ? new Date(a.finishedAt).toLocaleString('id-ID', {
+                                      dateStyle: 'short',
+                                      timeStyle: 'short',
+                                    })
+                                  : 'Berlangsung'}{' '}
+                                · {formatAttemptDurationUsed(a)}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums">
+                                {countAttemptAnswered(a)}/{a.questionOrder.length}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums">
+                                {a.cheatCount}/3
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900">
+                                {a.score.toFixed(2)}
+                              </td>
+                              <td className="px-3 py-2.5 text-xs">
+                                <span
+                                  className={`font-semibold ${
+                                    comp.tone === 'emerald'
+                                      ? 'text-emerald-700'
+                                      : comp.tone === 'red'
+                                        ? 'text-red-700'
+                                        : comp.tone === 'amber'
+                                          ? 'text-amber-700'
+                                          : 'text-sky-700'
+                                  }`}
+                                >
+                                  {comp.label}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
+                {/* SECTION C: QUESTION MASTERY SUMMARY + OFFICIAL SIGNATURE */}
+                <section className="space-y-4">
+                  <div className="border-b border-slate-200 pb-2">
+                    <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                      C. Rincian Ketuntasan Butir Soal ({latestAttempt.attemptLabel})
+                    </h2>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2">
+                    {latestAttempt.questionOrder.map((qId, idx) => {
+                      const rec = latestAttempt.answers[qId];
+                      const ratio =
+                        typeof rec?.manualScoreRatio === 'number'
+                          ? rec.manualScoreRatio
+                          : rec?.autoScoreRatio ?? 0;
+                      const pct = Math.round(ratio * 100);
+                      const isUnanswered = Boolean(rec?.unansweredReason);
+                      return (
+                        <div
+                          key={qId}
+                          className={`rounded-lg border px-2.5 py-2 text-xs flex items-center justify-between ${
+                            isUnanswered
+                              ? 'border-slate-200 bg-slate-50 text-slate-500'
+                              : pct >= 70
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : pct > 0
+                                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                  : 'border-red-200 bg-red-50 text-red-800'
+                          }`}
+                        >
+                          <span className="font-mono font-semibold">No. {idx + 1}</span>
+                          <span className="font-mono font-bold tabular-nums">
+                            {isUnanswered ? 'Kosong' : `${pct}%`}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Institutional Validation Signature Block */}
+                  <div className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-xs text-slate-600">
+                    <div className="space-y-1">
+                      <p className="font-semibold text-slate-800">
+                        Dokumen Sertifikat &amp; Transkrip Nilai Digital Sah
+                      </p>
+                      <p>
+                        Dicetak melalui Sistem Asesmen TKA SMAN 1 Batudaa Pantai · No. {certNumber}
+                      </p>
+                    </div>
+                    <div className="sm:text-right space-y-1">
+                      <p>
+                        Batudaa Pantai,{' '}
+                        {new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}
+                      </p>
+                      <p>Kepala Sekolah / Guru Pengampu Asesmen,</p>
+                      <p className="pt-6 font-bold text-slate-900">SMAN 1 Batudaa Pantai</p>
+                    </div>
+                  </div>
+                </section>
+              </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
-                  <tr>
-                    <th className="px-4 py-3 text-left">Tahap</th>
-                    <th className="px-4 py-3 text-left">Waktu Selesai</th>
-                    <th className="px-4 py-3 text-right">Keluar Tab</th>
-                    <th className="px-4 py-3 text-right">Skor</th>
-                    <th className="px-4 py-3 text-left">Keterangan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {sortedAttempts.map((a) => (
-                    <tr key={a.id}>
-                      <td className="px-4 py-3 font-semibold text-slate-900">{a.attemptLabel}</td>
-                      <td className="px-4 py-3 text-xs font-mono text-slate-600">
-                        {a.finishedAt ? new Date(a.finishedAt).toLocaleString('id-ID') : '-'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
-                        {a.cheatCount}/3
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
-                        {a.score.toFixed(2)}
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        {a.status === 'terminated_cheat' ? (
-                          <span className="text-red-700 font-semibold">Terkunci (3x Keluar Tab)</span>
-                        ) : a.score >= 70 ? (
-                          <span className="text-emerald-700 font-semibold">Tuntas</span>
-                        ) : (
-                          <span className="text-amber-700 font-semibold">Perlu Remedial</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          </article>
         </main>
       </div>
     );

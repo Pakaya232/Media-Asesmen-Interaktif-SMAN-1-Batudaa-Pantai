@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  Clock,
   Copy,
   Database,
   Download,
@@ -11,7 +12,10 @@ import {
   FolderKanban,
   KeyRound,
   LogOut,
+  Menu,
   MonitorCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -79,6 +83,8 @@ export function StaffDashboard({
 }: StaffDashboardProps) {
   const isAdmin = currentUser.role === 'admin';
   const [activeTab, setActiveTab] = useState<StaffTab>(isAdmin ? 'teachers' : 'questions');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -120,11 +126,11 @@ export function StaffDashboard({
   const [customClassInput, setCustomClassInput] = useState('');
   const [formSubmitting, setFormSubmitting] = useState(false);
 
-  // Token Form State (Per-test durationMinutes + 10-minute auto rotation countdown)
+  // Token Form State (Per-test durationMinutes + continuous 10-minute pure duration countdown)
   const [tokenSubject, setTokenSubject] = useState(currentUser.subjects[0] || DEFAULT_SUBJECTS[0]);
   const [tokenClass, setTokenClass] = useState(currentUser.classes[0] || DEFAULT_CLASSES[0]);
   const [tokenDurationMinutes, setTokenDurationMinutes] = useState<number>(60);
-  const [tokenNowMs, setTokenNowMs] = useState(() => Date.now());
+  const [tokenCountdowns, setTokenCountdowns] = useState<Record<string, number>>({});
   const [editingTokenDurId, setEditingTokenDurId] = useState<string | null>(null);
   const [editingTokenDurValue, setEditingTokenDurValue] = useState<number>(60);
   const tokenRotationSyncRef = useRef<number>(0);
@@ -136,14 +142,30 @@ export function StaffDashboard({
   const [bulkStudentModalOpen, setBulkStudentModalOpen] = useState(false);
   const [studentClassFilter, setStudentClassFilter] = useState('');
 
-  // Dynamic Class Management (Admin & Guru)
+  // Dynamic Class & Subject Management (Admin & Guru)
   const [classList, setClassList] = useState<string[]>(DEFAULT_CLASSES);
+  const [subjectList, setSubjectList] = useState<string[]>(DEFAULT_SUBJECTS);
   const [classModalOpen, setClassModalOpen] = useState(false);
+  const [manageTab, setManageTab] = useState<'classes' | 'subjects'>('classes');
   const [newClassNameInput, setNewClassNameInput] = useState('');
   const [editingClassTarget, setEditingClassTarget] = useState<string | null>(null);
   const [editingClassValue, setEditingClassValue] = useState('');
   const [confirmDeleteClass, setConfirmDeleteClass] = useState<string | null>(null);
   const [classSubmitting, setClassSubmitting] = useState(false);
+  const [newSubjectNameInput, setNewSubjectNameInput] = useState('');
+  const [editingSubjectTarget, setEditingSubjectTarget] = useState<string | null>(null);
+  const [editingSubjectValue, setEditingSubjectValue] = useState('');
+  const [confirmDeleteSubject, setConfirmDeleteSubject] = useState<string | null>(null);
+  const [subjectSubmitting, setSubjectSubmitting] = useState(false);
+
+  const openManageModal = useCallback((tab: 'classes' | 'subjects') => {
+    setManageTab(tab);
+    setEditingClassTarget(null);
+    setConfirmDeleteClass(null);
+    setEditingSubjectTarget(null);
+    setConfirmDeleteSubject(null);
+    setClassModalOpen(true);
+  }, []);
 
   // Persistent Vault & Backup/Restore State
   const [backupModalOpen, setBackupModalOpen] = useState(false);
@@ -163,7 +185,7 @@ export function StaffDashboard({
 
   const loadAllData = useCallback(async () => {
     try {
-      const [meRes, usersRes, qRes, tokRes, monRes, rekRes, diagRes, backupRes, clsRes] = await Promise.all([
+      const [meRes, usersRes, qRes, tokRes, monRes, rekRes, diagRes, backupRes, clsRes, subjRes] = await Promise.all([
         apiFetch<{ user: UserAccount }>('/api/auth/me', token),
         apiFetch<{ users: UserAccount[] }>('/api/users', token),
         apiFetch<{ questions: Question[] }>('/api/questions', token),
@@ -179,12 +201,22 @@ export function StaffDashboard({
         apiFetch<{ healthy: boolean; issues: SyncDiagnosticIssue[] }>('/api/diagnostics', token),
         apiFetch<{ dbMeta: DbInstanceMeta; snapshot: PortableDatabaseSnapshot }>('/api/system/backup', token),
         apiFetch<{ classes: string[] }>('/api/classes', token),
+        apiFetch<{ subjects: string[] }>('/api/subjects', token),
       ]);
 
       onUserUpdated(meRes.user);
       setUsers(usersRes.users);
       setQuestions(qRes.questions);
       setTokens(tokRes.tokens);
+      setTokenCountdowns(() => {
+        const next: Record<string, number> = {};
+        for (const tk of tokRes.tokens) {
+          next[tk.id] = tk.isActive
+            ? Math.max(0, Math.min(600, tk.remainingSeconds ?? 600))
+            : 0;
+        }
+        return next;
+      });
       setMonitorStudents(monRes.students);
       setCheatLogs(monRes.cheatLogs);
       setRekapData(rekRes);
@@ -192,6 +224,9 @@ export function StaffDashboard({
       setLatestSnapshot(backupRes.snapshot);
       if (Array.isArray(clsRes.classes)) {
         setClassList(clsRes.classes);
+      }
+      if (Array.isArray(subjRes.subjects)) {
+        setSubjectList(subjRes.subjects);
       }
 
       const vaultKey = meRes.user.role === 'admin' ? 'school_admin' : `teacher_${meRes.user.id}`;
@@ -260,33 +295,72 @@ export function StaffDashboard({
     }
   });
 
-  // Live 1s countdown on Token Mapel tab + trigger reload once an active token expires (10 min rotation)
+  const refreshTokensOnly = useCallback(async () => {
+    try {
+      const tokRes = await apiFetch<{ tokens: SubjectToken[] }>('/api/tokens', token);
+      setTokens(tokRes.tokens);
+      setTokenCountdowns(() => {
+        const next: Record<string, number> = {};
+        for (const tk of tokRes.tokens) {
+          next[tk.id] = tk.isActive
+            ? Math.max(0, Math.min(600, tk.remainingSeconds ?? 600))
+            : 0;
+        }
+        return next;
+      });
+    } catch {
+      // ignore transient error
+    }
+  }, [token]);
+
+  // Continuous 1-second token duration countdown running as soon as Admin/Guru logs in (all tabs)
   useEffect(() => {
-    if (activeTab !== 'tokens') return;
+    if (tokens.length === 0) return;
+
     const id = window.setInterval(() => {
-      const now = Date.now();
-      setTokenNowMs(now);
-      const hasExpiredActive = tokens.some(
-        (tk) => tk.isActive && tk.expiresAt && new Date(tk.expiresAt).getTime() <= now
-      );
-      if (hasExpiredActive && now - tokenRotationSyncRef.current > 4000) {
-        tokenRotationSyncRef.current = now;
-        loadAllData();
+      let hitZero = false;
+      setTokenCountdowns((prev) => {
+        const next: Record<string, number> = {};
+        for (const tk of tokens) {
+          if (!tk.isActive) {
+            next[tk.id] = 0;
+            continue;
+          }
+          const cur =
+            typeof prev[tk.id] === 'number'
+              ? prev[tk.id]
+              : Math.max(0, Math.min(600, tk.remainingSeconds ?? 600));
+          const updated = Math.max(0, cur - 1);
+          next[tk.id] = updated;
+          if (updated === 0) hitZero = true;
+        }
+        return next;
+      });
+
+      if (hitZero) {
+        const now = Date.now();
+        if (now - tokenRotationSyncRef.current > 2000) {
+          tokenRotationSyncRef.current = now;
+          refreshTokensOnly();
+        }
       }
     }, 1000);
+
     return () => window.clearInterval(id);
-  }, [activeTab, tokens, loadAllData]);
+  }, [tokens, refreshTokensOnly]);
 
   const teachers = useMemo(() => users.filter((u) => u.role === 'teacher'), [users]);
   const students = useMemo(() => users.filter((u) => u.role === 'student'), [users]);
 
   const availableSubjects = useMemo(() => {
-    if (!isAdmin) return currentUser.subjects;
-    const set = new Set(DEFAULT_SUBJECTS);
+    if (!isAdmin) {
+      return currentUser.subjects.length > 0 ? currentUser.subjects : subjectList;
+    }
+    const set = new Set(subjectList);
     teachers.forEach((t) => t.subjects.forEach((s) => set.add(s)));
     questions.forEach((q) => set.add(q.subject));
     return Array.from(set);
-  }, [isAdmin, currentUser.subjects, teachers, questions]);
+  }, [isAdmin, currentUser.subjects, subjectList, teachers, questions]);
 
   const availableClasses = useMemo(() => {
     if (!isAdmin) {
@@ -296,13 +370,13 @@ export function StaffDashboard({
   }, [isAdmin, currentUser.classes, classList]);
 
   useEffect(() => {
-    if (!isAdmin && currentUser.subjects.length > 0 && !currentUser.subjects.includes(tokenSubject)) {
-      setTokenSubject(currentUser.subjects[0]);
+    if (availableSubjects.length > 0 && !availableSubjects.includes(tokenSubject)) {
+      setTokenSubject(availableSubjects[0]);
     }
-    if (!isAdmin && currentUser.classes.length > 0 && !currentUser.classes.includes(tokenClass)) {
-      setTokenClass(currentUser.classes[0]);
+    if (availableClasses.length > 0 && !availableClasses.includes(tokenClass)) {
+      setTokenClass(availableClasses[0]);
     }
-  }, [isAdmin, currentUser.subjects, currentUser.classes, tokenSubject, tokenClass]);
+  }, [availableSubjects, availableClasses, tokenSubject, tokenClass]);
 
   const filteredQuestions = useMemo(() => {
     return questions.filter((q) => {
@@ -510,80 +584,194 @@ export function StaffDashboard({
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Top Bar Contract */}
-      <header className="bg-white border-b border-slate-200 px-6 py-3.5 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-8">
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            SMAN 1 Batudaa Pantai
-          </span>
+    <div className="min-h-screen bg-slate-50 flex">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
 
-          <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-slate-600 overflow-x-auto">
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 cursor-pointer ${
-                  activeTab === item.id
-                    ? 'border-slate-900 text-slate-900 font-semibold'
-                    : 'border-transparent hover:text-slate-900'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+      {/* Gemini-Style Collapsible Left Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 lg:sticky lg:top-0 lg:h-screen bg-white border-r border-slate-200 flex flex-col justify-between transition-all duration-200 shrink-0 ${
+          mobileSidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'
+        } ${sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-64'}`}
+      >
+        <div className="flex flex-col min-h-0 flex-1">
+          <div
+            className={`h-14 border-b border-slate-200 px-3.5 flex items-center ${
+              sidebarCollapsed ? 'lg:justify-center' : 'justify-between'
+            }`}
+          >
+            {!sidebarCollapsed && (
+              <div className="min-w-0 pr-2">
+                <p className="font-display text-sm font-bold tracking-tight text-slate-900 truncate">
+                  SMAN 1 Batudaa Pantai
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {isAdmin ? 'Admin & Operator' : 'Guru Mata Pelajaran'}
+                </p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              title={sidebarCollapsed ? 'Perluas bilah menu' : 'Minimize bilah menu'}
+              aria-label={sidebarCollapsed ? 'Perluas bilah menu' : 'Minimize bilah menu'}
+              className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(false)}
+              aria-label="Tutup bilah menu"
+              className="lg:hidden inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <nav className="p-2.5 space-y-1 overflow-y-auto flex-1">
+            {!sidebarCollapsed && (
+              <p className="px-3 pt-1 pb-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                Menu Utama
+              </p>
+            )}
+            {navItems.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileSidebarOpen(false);
+                  }}
+                  title={sidebarCollapsed ? item.label : undefined}
+                  className={`w-full flex items-center gap-3 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                    sidebarCollapsed
+                      ? 'lg:justify-center lg:px-0 lg:h-10 px-3 py-2.5'
+                      : 'px-3 py-2.5'
+                  } ${
+                    isActive
+                      ? 'bg-slate-900 text-white font-semibold'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="shrink-0 relative">
+                    {item.icon}
+                    {sidebarCollapsed &&
+                      item.id === 'diagnostics' &&
+                      diagnostics.issues.length > 0 && (
+                        <span className="hidden lg:block absolute -top-1 -right-1 h-2 w-2 rounded-full bg-amber-500" />
+                      )}
+                  </span>
+                  <span className={`truncate whitespace-nowrap ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
           </nav>
+        </div>
+
+        {/* Sidebar Bottom Profile & Actions */}
+        <div className="border-t border-slate-200 p-2.5 space-y-1.5">
+          {!sidebarCollapsed && (
+            <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 mb-1">
+              <p className="text-xs font-semibold text-slate-900 truncate">
+                {currentUser.fullName}
+              </p>
+              <p className="text-[11px] text-slate-500 truncate">
+                {isAdmin ? 'Admin / Pengembang' : `Guru · ${currentUser.subjects.join(', ')}`}
+              </p>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setBackupModalOpen(true);
+              setMobileSidebarOpen(false);
+            }}
+            title="Cadangkan & Pulihkan Data Lintas Pembaruan / Deploy"
+            className={`w-full flex items-center gap-2.5 rounded-xl border border-sky-200 bg-sky-50 text-xs font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer ${
+              sidebarCollapsed ? 'lg:justify-center lg:px-0 lg:h-10 px-3 py-2' : 'px-3 py-2'
+            }`}
+          >
+            <Database className="h-4 w-4 shrink-0" />
+            <span className={`whitespace-nowrap truncate ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+              Backup Data
+            </span>
+            {pendingVaultMissingCount > 0 && (
+              <span
+                className={`h-2 w-2 rounded-full bg-amber-500 shrink-0 ${
+                  sidebarCollapsed ? 'lg:hidden' : 'ml-auto'
+                }`}
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            title="Keluar Portal"
+            className={`w-full flex items-center gap-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer ${
+              sidebarCollapsed ? 'lg:justify-center lg:px-0 lg:h-10 px-3 py-2' : 'px-3 py-2'
+            }`}
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            <span className={`whitespace-nowrap truncate ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+              Keluar
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="Buka menu navigasi"
+              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <span className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">
+              {navItems.find((n) => n.id === activeTab)?.label || 'Dasbor Staf'}
+            </span>
+          </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
             <div className="hidden sm:block text-right">
-              <p className="text-xs font-semibold text-slate-900 truncate max-w-[180px]">
+              <p className="text-xs font-semibold text-slate-900 truncate max-w-[200px]">
                 {currentUser.fullName}
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-500 truncate max-w-[220px]">
                 {isAdmin ? 'Admin / Pengembang' : `Guru · ${currentUser.subjects.join(', ')}`}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setBackupModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 whitespace-nowrap shrink-0 cursor-pointer"
-              title="Cadangkan & Pulihkan Data Lintas Pembaruan / Deploy"
+              className="lg:hidden inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800"
             >
-              <Database className="h-3.5 w-3.5" /> Backup Data
-              {pendingVaultMissingCount > 0 && (
-                <span className="ml-0.5 inline-flex h-2 w-2 rounded-full bg-amber-500" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" /> Keluar
+              <Database className="h-3.5 w-3.5" /> Backup
             </button>
           </div>
-        </div>
-      </header>
-
-      {/* Mobile Nav Strip */}
-      <div className="lg:hidden bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-2 overflow-x-auto">
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setActiveTab(item.id)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
-              activeTab === item.id
-                ? 'bg-slate-900 text-white'
-                : 'bg-slate-100 text-slate-700'
-            }`}
-          >
-            {item.icon}
-            {item.label}
-          </button>
-        ))}
-      </div>
+        </header>
 
       {/* Toast Notification */}
       {toast && (
@@ -604,9 +792,61 @@ export function StaffDashboard({
         </div>
       )}
 
+      {/* Continuous Live Token & 10-Minute Countdown Bar (Always Active Across Tabs When Admin/Guru Logs In) */}
+      {tokens.some((tk) => tk.isActive) && (
+        <div className="max-w-7xl mx-auto w-full px-6 pt-4">
+          <div className="bg-slate-900 text-white rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-sky-300 shrink-0">
+              <Clock className="h-3.5 w-3.5" />
+              <span>Token Aktif (Durasi Mundur 10 Menit · Otomatis Berganti):</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {tokens
+                .filter((tk) => tk.isActive)
+                .map((tk) => {
+                  const remSec =
+                    typeof tokenCountdowns[tk.id] === 'number'
+                      ? tokenCountdowns[tk.id]
+                      : Math.max(0, Math.min(600, tk.remainingSeconds ?? 600));
+                  const remMM = String(Math.floor(remSec / 60)).padStart(2, '0');
+                  const remSS = String(remSec % 60).padStart(2, '0');
+                  return (
+                    <button
+                      key={tk.id}
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(tk.token);
+                        showToast('ok', `Token ${tk.token} (${tk.subject} · ${tk.className}) disalin.`);
+                      }}
+                      title="Klik untuk menyalin token"
+                      className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-sky-500 px-2.5 py-1 text-xs cursor-pointer transition-colors"
+                    >
+                      <span className="text-slate-300">
+                        {tk.subject} ({tk.className})
+                      </span>
+                      <span className="font-mono font-bold tracking-wider text-white">
+                        {tk.token}
+                      </span>
+                      <span
+                        className={`font-mono font-bold tabular-nums px-1.5 py-0.5 rounded text-[11px] ${
+                          remSec <= 60
+                            ? 'bg-red-500/20 text-red-300'
+                            : 'bg-sky-500/20 text-sky-300'
+                        }`}
+                      >
+                        {remMM}:{remSS}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Teacher Scope Info Banner */}
       {!isAdmin && (
-        <div className="max-w-7xl mx-auto w-full px-6 pt-5">
+        <div className="max-w-7xl mx-auto w-full px-6 pt-4">
           <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="font-semibold text-slate-900">Ruang Lingkup Tugas (Sinkron Admin):</span>
@@ -614,13 +854,22 @@ export function StaffDashboard({
               <span aria-hidden="true">·</span>
               <span>Kelas: <strong className="text-slate-900">{currentUser.classes.join(', ') || 'Belum ditentukan'}</strong></span>
             </div>
-            <button
-              type="button"
-              onClick={loadAllData}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:underline"
-            >
-              <RefreshCw className="h-3.5 w-3.5" /> Segarkan Data
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => openManageModal('subjects')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <FolderKanban className="h-3.5 w-3.5 text-sky-700" /> Kelola Kelas &amp; Mata Pelajaran
+              </button>
+              <button
+                type="button"
+                onClick={loadAllData}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:underline"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Segarkan Data
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -639,10 +888,17 @@ export function StaffDashboard({
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setClassModalOpen(true)}
+                  onClick={() => openManageModal('classes')}
                   className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                 >
                   <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas ({classList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openManageModal('subjects')}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <BookOpen className="h-4 w-4 text-sky-700" /> Kelola Mata Pelajaran ({subjectList.length})
                 </button>
                 <button
                   type="button"
@@ -753,10 +1009,10 @@ export function StaffDashboard({
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setClassModalOpen(true)}
+                  onClick={() => openManageModal('classes')}
                   className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                 >
-                  <FolderKanban className="h-4 w-4 text-sky-700" /> Ubah / Hapus Kelas
+                  <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas &amp; Mapel
                 </button>
                 <button
                   type="button"
@@ -916,15 +1172,15 @@ export function StaffDashboard({
                   Token Akses &amp; Durasi Tes Mata Pelajaran
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Setiap token berlaku selama <strong>10 menit</strong> dan otomatis diacak ulang. Durasi pengerjaan berlaku per tes sesuai pengaturan Admin/Guru.
+                  Timer token berjalan mundur <strong>10 menit</strong> terus-menerus sejak Admin/Guru login tanpa batas jam ke jam dan berganti otomatis setiap 10 menit. Durasi tes berlaku per tes.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setClassModalOpen(true)}
+                onClick={() => openManageModal('subjects')}
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
-                <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas
+                <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas &amp; Mapel
               </button>
             </div>
 
@@ -984,9 +1240,11 @@ export function StaffDashboard({
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {tokens.map((tk) => {
-                const remSec = tk.expiresAt
-                  ? Math.max(0, Math.floor((new Date(tk.expiresAt).getTime() - tokenNowMs) / 1000))
-                  : 0;
+                const remSec = !tk.isActive
+                  ? 0
+                  : typeof tokenCountdowns[tk.id] === 'number'
+                    ? tokenCountdowns[tk.id]
+                    : Math.max(0, Math.min(600, tk.remainingSeconds ?? 600));
                 const remMM = String(Math.floor(remSec / 60)).padStart(2, '0');
                 const remSS = String(remSec % 60).padStart(2, '0');
                 const isEditingDur = editingTokenDurId === tk.id;
@@ -1449,6 +1707,7 @@ export function StaffDashboard({
           </section>
         )}
       </main>
+      </div>
 
       {/* ADD / EDIT USER MODAL */}
       {userModalOpen && (
@@ -1510,7 +1769,7 @@ export function StaffDashboard({
                     Mata Pelajaran yang Diajar (Boleh lebih dari 1)
                   </label>
                   <div className="flex flex-wrap gap-1.5 mb-2">
-                    {Array.from(new Set([...DEFAULT_SUBJECTS, ...formSubjects])).map((subj) => {
+                    {Array.from(new Set([...subjectList, ...formSubjects])).map((subj) => {
                       const active = formSubjects.includes(subj);
                       return (
                         <button
@@ -1677,17 +1936,17 @@ export function StaffDashboard({
         }}
       />
 
-      {/* MANAGE CLASSES MODAL (ADMIN & GURU) */}
+      {/* MANAGE CLASSES & SUBJECTS MODAL (ADMIN & GURU) */}
       {classModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
                 <h3 className="font-display text-lg font-bold text-slate-900">
-                  Kelola Daftar Kelas (Tambah, Ubah &amp; Hapus)
+                  Kelola Kelas &amp; Mata Pelajaran (Tambah, Ubah &amp; Hapus)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Perubahan nama kelas otomatis memperbarui data guru, murid, bank soal, token, dan riwayat nilai terkait.
+                  Perubahan nama kelas atau mata pelajaran otomatis memperbarui data guru, murid, bank soal, token, dan riwayat nilai terkait.
                 </p>
               </div>
               <button
@@ -1696,6 +1955,8 @@ export function StaffDashboard({
                   setClassModalOpen(false);
                   setEditingClassTarget(null);
                   setConfirmDeleteClass(null);
+                  setEditingSubjectTarget(null);
+                  setConfirmDeleteSubject(null);
                 }}
                 className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
               >
@@ -1703,174 +1964,374 @@ export function StaffDashboard({
               </button>
             </div>
 
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const name = newClassNameInput.trim();
-                if (!name) return;
-                setClassSubmitting(true);
-                try {
-                  await apiFetch('/api/classes', token, {
-                    method: 'POST',
-                    body: JSON.stringify({ name }),
-                  });
-                  setNewClassNameInput('');
-                  showToast('ok', `Kelas "${name}" berhasil ditambahkan.`);
-                  await loadAllData();
-                } catch (err) {
-                  showToast('err', err instanceof Error ? err.message : 'Gagal menambah kelas.');
-                } finally {
-                  setClassSubmitting(false);
-                }
-              }}
-              className="flex gap-2"
-            >
-              <input
-                type="text"
-                value={newClassNameInput}
-                onChange={(e) => setNewClassNameInput(e.target.value)}
-                placeholder="Tambah kelas baru (cth: XII-IPA-2)..."
-                className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
-              />
+            <div className="flex border-b border-slate-200 gap-4">
               <button
-                type="submit"
-                disabled={classSubmitting || !newClassNameInput.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                type="button"
+                onClick={() => setManageTab('classes')}
+                className={`pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+                  manageTab === 'classes'
+                    ? 'border-slate-900 text-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
               >
-                <Plus className="h-4 w-4" /> Tambah
+                Daftar Kelas ({classList.length})
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={() => setManageTab('subjects')}
+                className={`pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+                  manageTab === 'subjects'
+                    ? 'border-slate-900 text-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Daftar Mata Pelajaran ({subjectList.length})
+              </button>
+            </div>
 
-            <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
-              {classList.map((cls) => {
-                const studentCnt = students.filter((s) => s.classes.includes(cls)).length;
-                const questionCnt = questions.filter((q) => q.className === cls).length;
-                const isEditing = editingClassTarget === cls;
-                const isDeleting = confirmDeleteClass === cls;
+            {manageTab === 'classes' ? (
+              <>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const name = newClassNameInput.trim();
+                    if (!name) return;
+                    setClassSubmitting(true);
+                    try {
+                      await apiFetch('/api/classes', token, {
+                        method: 'POST',
+                        body: JSON.stringify({ name }),
+                      });
+                      setNewClassNameInput('');
+                      showToast('ok', `Kelas "${name}" berhasil ditambahkan.`);
+                      await loadAllData();
+                    } catch (err) {
+                      showToast('err', err instanceof Error ? err.message : 'Gagal menambah kelas.');
+                    } finally {
+                      setClassSubmitting(false);
+                    }
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={newClassNameInput}
+                    onChange={(e) => setNewClassNameInput(e.target.value)}
+                    placeholder="Tambah kelas baru (cth: XII-IPA-2)..."
+                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    disabled={classSubmitting || !newClassNameInput.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" /> Tambah
+                  </button>
+                </form>
 
-                return (
-                  <div key={cls} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
-                    {isEditing ? (
-                      <div className="flex-1 flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          value={editingClassValue}
-                          onChange={(e) => setEditingClassValue(e.target.value)}
-                          className="flex-1 min-w-[160px] rounded-lg border border-sky-400 px-3 py-1.5 text-sm font-semibold"
-                        />
-                        <button
-                          type="button"
-                          disabled={classSubmitting || !editingClassValue.trim()}
-                          onClick={async () => {
-                            setClassSubmitting(true);
-                            try {
-                              await apiFetch('/api/classes', token, {
-                                method: 'PUT',
-                                body: JSON.stringify({ oldName: cls, newName: editingClassValue.trim() }),
-                              });
-                              showToast('ok', `Kelas "${cls}" diubah menjadi "${editingClassValue.trim()}".`);
-                              setEditingClassTarget(null);
-                              await loadAllData();
-                            } catch (err) {
-                              showToast('err', err instanceof Error ? err.message : 'Gagal mengubah kelas.');
-                            } finally {
-                              setClassSubmitting(false);
-                            }
-                          }}
-                          className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
-                        >
-                          Simpan
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingClassTarget(null)}
-                          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
-                        >
-                          Batal
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">{cls}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {studentCnt} murid · {questionCnt} soal terdaftar
-                          </p>
-                        </div>
+                <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
+                  {classList.map((cls) => {
+                    const studentCnt = students.filter((s) => s.classes.includes(cls)).length;
+                    const questionCnt = questions.filter((q) => q.className === cls).length;
+                    const isEditing = editingClassTarget === cls;
+                    const isDeleting = confirmDeleteClass === cls;
 
-                        {isDeleting ? (
-                          <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
-                            <span className="text-[11px] font-medium text-red-900">
-                              Hapus kelas ini beserta token &amp; soalnya?
-                            </span>
+                    return (
+                      <div key={cls} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        {isEditing ? (
+                          <div className="flex-1 flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={editingClassValue}
+                              onChange={(e) => setEditingClassValue(e.target.value)}
+                              className="flex-1 min-w-[160px] rounded-lg border border-sky-400 px-3 py-1.5 text-sm font-semibold"
+                            />
                             <button
                               type="button"
-                              disabled={classSubmitting}
+                              disabled={classSubmitting || !editingClassValue.trim()}
                               onClick={async () => {
                                 setClassSubmitting(true);
                                 try {
-                                  await apiFetch(`/api/classes/${encodeURIComponent(cls)}`, token, {
-                                    method: 'DELETE',
+                                  await apiFetch('/api/classes', token, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({ oldName: cls, newName: editingClassValue.trim() }),
                                   });
-                                  showToast('ok', `Kelas "${cls}" berhasil dihapus.`);
-                                  setConfirmDeleteClass(null);
-                                  if (studentClassFilter === cls) setStudentClassFilter('');
-                                  if (filterClass === cls) setFilterClass('');
+                                  showToast('ok', `Kelas "${cls}" diubah menjadi "${editingClassValue.trim()}".`);
+                                  setEditingClassTarget(null);
                                   await loadAllData();
                                 } catch (err) {
-                                  showToast('err', err instanceof Error ? err.message : 'Gagal menghapus kelas.');
+                                  showToast('err', err instanceof Error ? err.message : 'Gagal mengubah kelas.');
                                 } finally {
                                   setClassSubmitting(false);
                                 }
                               }}
-                              className="rounded bg-red-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-800"
+                              className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
                             >
-                              Ya, Hapus
+                              Simpan
                             </button>
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteClass(null)}
-                              className="text-xs font-medium text-slate-700 px-1.5"
+                              onClick={() => setEditingClassTarget(null)}
+                              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
                             >
                               Batal
                             </button>
                           </div>
                         ) : (
-                          <div className="flex items-center gap-2">
+                          <>
+                            <div>
+                              <p className="text-sm font-bold text-slate-900">{cls}</p>
+                              <p className="text-[11px] text-slate-500">
+                                {studentCnt} murid · {questionCnt} soal terdaftar
+                              </p>
+                            </div>
+
+                            {isDeleting ? (
+                              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
+                                <span className="text-[11px] font-medium text-red-900">
+                                  Hapus kelas ini beserta token &amp; soalnya?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={classSubmitting}
+                                  onClick={async () => {
+                                    setClassSubmitting(true);
+                                    try {
+                                      await apiFetch(`/api/classes/${encodeURIComponent(cls)}`, token, {
+                                        method: 'DELETE',
+                                      });
+                                      showToast('ok', `Kelas "${cls}" berhasil dihapus.`);
+                                      setConfirmDeleteClass(null);
+                                      if (studentClassFilter === cls) setStudentClassFilter('');
+                                      if (filterClass === cls) setFilterClass('');
+                                      await loadAllData();
+                                    } catch (err) {
+                                      showToast('err', err instanceof Error ? err.message : 'Gagal menghapus kelas.');
+                                    } finally {
+                                      setClassSubmitting(false);
+                                    }
+                                  }}
+                                  className="rounded bg-red-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-800"
+                                >
+                                  Ya, Hapus
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteClass(null)}
+                                  className="text-xs font-medium text-slate-700 px-1.5"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeleteClass(null);
+                                    setEditingClassTarget(cls);
+                                    setEditingClassValue(cls);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" /> Ubah
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingClassTarget(null);
+                                    setConfirmDeleteClass(cls);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" /> Hapus
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {classList.length === 0 && (
+                    <p className="p-6 text-center text-sm text-slate-500">
+                      Belum ada daftar kelas. Tambahkan kelas baru di atas.
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const name = newSubjectNameInput.trim();
+                    if (!name) return;
+                    setSubjectSubmitting(true);
+                    try {
+                      await apiFetch('/api/subjects', token, {
+                        method: 'POST',
+                        body: JSON.stringify({ name }),
+                      });
+                      setNewSubjectNameInput('');
+                      showToast('ok', `Mata pelajaran "${name}" berhasil ditambahkan.`);
+                      await loadAllData();
+                    } catch (err) {
+                      showToast('err', err instanceof Error ? err.message : 'Gagal menambah mata pelajaran.');
+                    } finally {
+                      setSubjectSubmitting(false);
+                    }
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={newSubjectNameInput}
+                    onChange={(e) => setNewSubjectNameInput(e.target.value)}
+                    placeholder="Tambah mata pelajaran baru (cth: Sosiologi)..."
+                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    disabled={subjectSubmitting || !newSubjectNameInput.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" /> Tambah
+                  </button>
+                </form>
+
+                <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
+                  {subjectList.map((subj) => {
+                    const teacherCnt = teachers.filter((t) => t.subjects.includes(subj)).length;
+                    const questionCnt = questions.filter((q) => q.subject === subj).length;
+                    const isEditing = editingSubjectTarget === subj;
+                    const isDeleting = confirmDeleteSubject === subj;
+
+                    return (
+                      <div key={subj} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        {isEditing ? (
+                          <div className="flex-1 flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={editingSubjectValue}
+                              onChange={(e) => setEditingSubjectValue(e.target.value)}
+                              className="flex-1 min-w-[160px] rounded-lg border border-sky-400 px-3 py-1.5 text-sm font-semibold"
+                            />
                             <button
                               type="button"
-                              onClick={() => {
-                                setConfirmDeleteClass(null);
-                                setEditingClassTarget(cls);
-                                setEditingClassValue(cls);
+                              disabled={subjectSubmitting || !editingSubjectValue.trim()}
+                              onClick={async () => {
+                                setSubjectSubmitting(true);
+                                try {
+                                  await apiFetch('/api/subjects', token, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({ oldName: subj, newName: editingSubjectValue.trim() }),
+                                  });
+                                  showToast('ok', `Mata pelajaran "${subj}" diubah menjadi "${editingSubjectValue.trim()}".`);
+                                  setEditingSubjectTarget(null);
+                                  await loadAllData();
+                                } catch (err) {
+                                  showToast('err', err instanceof Error ? err.message : 'Gagal mengubah mata pelajaran.');
+                                } finally {
+                                  setSubjectSubmitting(false);
+                                }
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
                             >
-                              <Edit3 className="h-3.5 w-3.5" /> Ubah
+                              Simpan
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setEditingClassTarget(null);
-                                setConfirmDeleteClass(cls);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                              onClick={() => setEditingSubjectTarget(null)}
+                              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
                             >
-                              <Trash2 className="h-3.5 w-3.5" /> Hapus
+                              Batal
                             </button>
                           </div>
+                        ) : (
+                          <>
+                            <div>
+                              <p className="text-sm font-bold text-slate-900">{subj}</p>
+                              <p className="text-[11px] text-slate-500">
+                                {isAdmin ? `${teacherCnt} guru · ` : ''}
+                                {questionCnt} soal terdaftar
+                              </p>
+                            </div>
+
+                            {isDeleting ? (
+                              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
+                                <span className="text-[11px] font-medium text-red-900">
+                                  Hapus mata pelajaran ini beserta token &amp; soalnya?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={subjectSubmitting}
+                                  onClick={async () => {
+                                    setSubjectSubmitting(true);
+                                    try {
+                                      await apiFetch(`/api/subjects/${encodeURIComponent(subj)}`, token, {
+                                        method: 'DELETE',
+                                      });
+                                      showToast('ok', `Mata pelajaran "${subj}" berhasil dihapus.`);
+                                      setConfirmDeleteSubject(null);
+                                      if (filterSubject === subj) setFilterSubject('');
+                                      await loadAllData();
+                                    } catch (err) {
+                                      showToast('err', err instanceof Error ? err.message : 'Gagal menghapus mata pelajaran.');
+                                    } finally {
+                                      setSubjectSubmitting(false);
+                                    }
+                                  }}
+                                  className="rounded bg-red-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-800"
+                                >
+                                  Ya, Hapus
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteSubject(null)}
+                                  className="text-xs font-medium text-slate-700 px-1.5"
+                                >
+                                  Batal
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeleteSubject(null);
+                                    setEditingSubjectTarget(subj);
+                                    setEditingSubjectValue(subj);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" /> Ubah
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingSubjectTarget(null);
+                                    setConfirmDeleteSubject(subj);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" /> Hapus
+                                </button>
+                              </div>
+                            )}
+                          </>
                         )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-              {classList.length === 0 && (
-                <p className="p-6 text-center text-sm text-slate-500">
-                  Belum ada daftar kelas. Tambahkan kelas baru di atas.
-                </p>
-              )}
-            </div>
+                      </div>
+                    );
+                  })}
+                  {subjectList.length === 0 && (
+                    <p className="p-6 text-center text-sm text-slate-500">
+                      Belum ada daftar mata pelajaran. Tambahkan mata pelajaran baru di atas.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

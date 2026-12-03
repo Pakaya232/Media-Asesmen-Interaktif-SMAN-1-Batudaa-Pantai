@@ -153,7 +153,7 @@ export function LoginPortal({ onLoginSuccess }: LoginPortalProps) {
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Contoh: Admin, guru_ekonomi, atau SBP-1042"
+                    placeholder="Masukkan username akun"
                     className="w-full rounded-lg border border-slate-300 bg-white pl-10 pr-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                   />
                 </div>
@@ -195,19 +195,6 @@ export function LoginPortal({ onLoginSuccess }: LoginPortalProps) {
                 {loading ? 'Memverifikasi...' : 'Masuk ke Portal'}
               </button>
             </form>
-
-            <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-500 space-y-1.5">
-              <p className="font-semibold text-slate-700">Panduan Akses Awal:</p>
-              <p>
-                <span className="font-medium text-slate-800">Admin:</span> Username <span className="font-mono text-slate-900">Admin</span> · Password awal <span className="font-mono text-slate-900">Admin123</span>
-              </p>
-              <p>
-                <span className="font-medium text-slate-800">Guru:</span> Username dari Admin (cth. <span className="font-mono text-slate-900">guru_ekonomi</span>) · Password <span className="font-mono text-slate-900">Guru123</span>
-              </p>
-              <p>
-                <span className="font-medium text-slate-800">Murid:</span> Username acak dari Guru (cth. <span className="font-mono text-slate-900">SBP-1042</span>) · Password <span className="font-mono text-slate-900">Murid123</span>
-              </p>
-            </div>
           </section>
         </div>
       </main>
