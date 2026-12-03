@@ -1,0 +1,6 @@
+{
+  "name": "Media Asesmen Interaktif TKA SMAN 1 Batudaa Pantai",
+  "description": "Aplikasi asesmen interaktif model Tes Kemampuan Akademik (TKA) SMAN 1 Batudaa Pantai dengan portal Admin, Guru, dan Siswa, bank soal kaya media & impor Word, monitoring real-time multi-perangkat, papan interaktif digital, dan kartu hasil PDF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
