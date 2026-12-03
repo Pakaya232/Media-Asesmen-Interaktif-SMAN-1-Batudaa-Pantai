@@ -20,8 +20,8 @@ import type {
   SyncDiagnosticIssue,
   UserAccount,
   UserRole,
-} from '../src/types.ts';
-import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS } from '../src/types.ts';
+} from '../src/types.js';
+import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS } from '../src/types.js';
 
 const IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT

@@ -40,9 +40,9 @@ import {
   shuffleArray,
   syncDevSnapshotIfApplicable,
   verifyPassword,
-} from './server/db.ts';
-import type { ExamAttempt, Question, StudentAnswerRecord, UserAccount } from './src/types.ts';
-import { DEFAULT_QUESTION_DURATION } from './src/types.ts';
+} from './server/db.js';
+import type { ExamAttempt, Question, StudentAnswerRecord, UserAccount } from './src/types.js';
+import { DEFAULT_QUESTION_DURATION } from './src/types.js';
 
 seedDatabaseIfNeeded();
 
