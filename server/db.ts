@@ -22,6 +22,13 @@ import type {
   UserRole,
 } from '../src/types.js';
 import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS } from '../src/types.js';
+import {
+  fetchRemoteRevision,
+  fetchRemoteState,
+  hasRemotePersistentStore,
+  pushRemoteState,
+  type RemotePersistentStatePayload,
+} from './remoteSync.js';
 
 const IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
@@ -837,6 +844,10 @@ export function addClassGlobally(name: string, actor?: UserAccount): string[] {
     list.push(cleanName);
     saveClassList(list);
   }
+  const delCls = getDeletedNamesMeta('deleted_classes');
+  if (delCls.delete(cleanName)) {
+    saveDeletedNamesMeta('deleted_classes', delCls);
+  }
   if (actor && actor.role === 'teacher') {
     const uRow = db.prepare('SELECT classes_json FROM users WHERE id = ?').get(actor.id) as
       | { classes_json: string }
@@ -966,6 +977,10 @@ export function deleteClassGlobally(name: string): {
     throw err;
   }
 
+  const delCls = getDeletedNamesMeta('deleted_classes');
+  delCls.add(cleanName);
+  saveDeletedNamesMeta('deleted_classes', delCls);
+
   if (deletedTokenIds.length > 0 || deletedQuestionIds.length > 0) {
     const deleted = getDeletedSeedIds();
     deletedTokenIds.forEach((id) => deleted.add(id));
@@ -1041,6 +1056,10 @@ export function addSubjectGlobally(name: string, actor?: UserAccount): string[] 
   if (!list.includes(cleanName)) {
     list.push(cleanName);
     saveSubjectList(list);
+  }
+  const delSubj = getDeletedNamesMeta('deleted_subjects');
+  if (delSubj.delete(cleanName)) {
+    saveDeletedNamesMeta('deleted_subjects', delSubj);
   }
   if (actor && actor.role === 'teacher') {
     const uRow = db.prepare('SELECT subjects_json FROM users WHERE id = ?').get(actor.id) as
@@ -1171,6 +1190,10 @@ export function deleteSubjectGlobally(name: string): {
     throw err;
   }
 
+  const delSubj = getDeletedNamesMeta('deleted_subjects');
+  delSubj.add(cleanName);
+  saveDeletedNamesMeta('deleted_subjects', delSubj);
+
   if (deletedTokenIds.length > 0 || deletedQuestionIds.length > 0) {
     const deleted = getDeletedSeedIds();
     deletedTokenIds.forEach((id) => deleted.add(id));
@@ -1185,6 +1208,14 @@ export function deleteSubjectGlobally(name: string): {
   };
 }
 
+export function getLocalRemoteSyncRev(): number {
+  const row = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'remote_sync_rev'")
+    .get() as { value: string } | undefined;
+  const n = Number(row?.value || 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
 export function getDbInstanceMeta(): DbInstanceMeta {
   const instRow = db
     .prepare("SELECT value FROM system_meta WHERE key = 'db_instance_id'")
@@ -1197,6 +1228,8 @@ export function getDbInstanceMeta(): DbInstanceMeta {
     runtimeMutations: Number(mutRow?.value || 0),
     isServerless: IS_SERVERLESS,
     hasSessionSecret: Boolean((process.env.SESSION_SECRET || '').trim()),
+    hasPersistentStorage: !IS_SERVERLESS || hasRemotePersistentStore(),
+    remoteSyncRev: getLocalRemoteSyncRev(),
   };
 }
 
@@ -1216,6 +1249,24 @@ export function getDeletedSeedIds(): Set<string> {
 function saveDeletedSeedIds(ids: Set<string>) {
   db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('deleted_seed_ids', ?)").run(
     JSON.stringify(Array.from(ids))
+  );
+}
+
+function getDeletedNamesMeta(key: 'deleted_classes' | 'deleted_subjects'): Set<string> {
+  const row = db.prepare('SELECT value FROM system_meta WHERE key = ?').get(key) as { value: string } | undefined;
+  if (!row) return new Set();
+  try {
+    const arr = JSON.parse(row.value);
+    return Array.isArray(arr) ? new Set(arr.map((x) => String(x).trim()).filter(Boolean)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDeletedNamesMeta(key: 'deleted_classes' | 'deleted_subjects', values: Set<string>) {
+  db.prepare('INSERT OR REPLACE INTO system_meta (key, value) VALUES (?, ?)').run(
+    key,
+    JSON.stringify(Array.from(values))
   );
 }
 
@@ -1312,6 +1363,11 @@ export function mergeSnapshotIntoDb(
   const respectLocalDeletes = options?.respectLocalDeletes !== false;
   const allowOverwrite = options?.allowOverwrite === true;
   const deletedSet = respectLocalDeletes ? getDeletedSeedIds() : new Set<string>();
+  if (respectLocalDeletes && Array.isArray(snapshot.deletedIds)) {
+    for (const delId of snapshot.deletedIds) {
+      if (delId) deletedSet.add(String(delId));
+    }
+  }
   const isTeacher = options?.scope?.role === 'teacher';
   const allowedSubj = new Set(options?.scope?.subjects || []);
   const allowedCls = new Set(options?.scope?.classes || []);
@@ -1623,13 +1679,27 @@ function hydrateFromSeedSnapshotIfPresent(): boolean {
   }
 }
 
+let remoteStateDirty = false;
+let remotePullInFlight: Promise<void> | null = null;
+let remotePushInFlight: Promise<void> | null = null;
+
+export function markRemoteStateDirty() {
+  remoteStateDirty = true;
+}
+
 export function syncDevSnapshotIfApplicable(options?: {
   incrementMutation?: boolean;
   deletedId?: string;
+  deletedIds?: string[];
 }) {
-  if (options?.deletedId) {
+  if (options?.deletedId || (options?.deletedIds && options.deletedIds.length > 0)) {
     const deleted = getDeletedSeedIds();
-    deleted.add(options.deletedId);
+    if (options.deletedId) deleted.add(options.deletedId);
+    if (options.deletedIds) {
+      for (const id of options.deletedIds) {
+        if (id) deleted.add(id);
+      }
+    }
     saveDeletedSeedIds(deleted);
   }
   if (options?.incrementMutation !== false) {
@@ -1637,6 +1707,7 @@ export function syncDevSnapshotIfApplicable(options?: {
     db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('runtime_mutations', ?)").run(
       String(meta.runtimeMutations + 1)
     );
+    markRemoteStateDirty();
   }
 
   // Persist snapshot into server/seedSnapshot.json in Development mode so Deploy/Update includes all inputted data
@@ -1650,6 +1721,300 @@ export function syncDevSnapshotIfApplicable(options?: {
       // Ignore if filesystem is read-only
     }
   }
+}
+
+export function buildInternalRemoteState(rev: number): RemotePersistentStatePayload {
+  const meta = getDbInstanceMeta();
+  const snapshot = buildPortableSnapshot();
+  const userHashRows = db.prepare('SELECT id, password_hash FROM users').all() as Array<{
+    id: string;
+    password_hash: string;
+  }>;
+  const passwordHashes: Record<string, string> = {};
+  for (const r of userHashRows) {
+    passwordHashes[String(r.id)] = String(r.password_hash);
+  }
+
+  return {
+    rev,
+    updatedAt: nowIso(),
+    dbInstanceId: meta.dbInstanceId,
+    runtimeMutations: meta.runtimeMutations,
+    snapshot,
+    deletedIds: Array.from(getDeletedSeedIds()),
+    deletedClasses: Array.from(getDeletedNamesMeta('deleted_classes')),
+    deletedSubjects: Array.from(getDeletedNamesMeta('deleted_subjects')),
+    passwordHashes,
+  };
+}
+
+export function applyRemotePersistentState(payload: RemotePersistentStatePayload) {
+  const snap = payload.snapshot;
+  if (!snap || typeof snap !== 'object') return;
+  const teacherDefaultHash = hashPassword('Guru123');
+  const studentDefaultHash = hashPassword('Murid123');
+  const hashes = payload.passwordHashes || {};
+
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM cheat_logs');
+    db.exec('DELETE FROM exam_attempts');
+    db.exec('DELETE FROM tokens');
+    db.exec('DELETE FROM questions');
+
+    const incomingUsers = Array.isArray(snap.users) ? snap.users : [];
+    const keepUserIds = new Set<string>(incomingUsers.map((u) => String(u.id)));
+    const existingUsers = db.prepare('SELECT id, role FROM users').all() as Array<{ id: string; role: string }>;
+    for (const eu of existingUsers) {
+      if (eu.role === 'admin') {
+        keepUserIds.add(eu.id);
+      } else if (!keepUserIds.has(eu.id)) {
+        db.prepare('DELETE FROM users WHERE id = ?').run(eu.id);
+      }
+    }
+
+    for (const u of incomingUsers) {
+      if (!u || !u.id || !u.username || !u.fullName) continue;
+      if (u.role !== 'teacher' && u.role !== 'student') continue;
+      const pwHash =
+        hashes[String(u.id)] || (u.role === 'teacher' ? teacherDefaultHash : studentDefaultHash);
+      db.prepare(
+        `INSERT INTO users (id, username, password_hash, full_name, role, subjects_json, classes_json, is_active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           username = excluded.username,
+           password_hash = excluded.password_hash,
+           full_name = excluded.full_name,
+           role = excluded.role,
+           subjects_json = excluded.subjects_json,
+           classes_json = excluded.classes_json,
+           is_active = excluded.is_active`
+      ).run(
+        String(u.id),
+        String(u.username),
+        pwHash,
+        String(u.fullName),
+        u.role,
+        JSON.stringify(Array.isArray(u.subjects) ? u.subjects.map(String) : []),
+        JSON.stringify(Array.isArray(u.classes) ? u.classes.map(String) : []),
+        u.isActive === false ? 0 : 1,
+        String(u.createdAt || nowIso())
+      );
+    }
+
+    const fallbackAdmin = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get() as
+      | { id: string }
+      | undefined;
+    const fallbackTeacherId = fallbackAdmin?.id || 'usr_admin_1';
+    const resolveTid = (cand: string): string => {
+      const row = db.prepare('SELECT id FROM users WHERE id = ?').get(cand) as { id: string } | undefined;
+      return row ? row.id : fallbackTeacherId;
+    };
+
+    for (const t of Array.isArray(snap.tokens) ? snap.tokens : []) {
+      if (!t || !t.id || !t.token) continue;
+      db.prepare(
+        `INSERT INTO tokens (id, token, teacher_id, subject, class_name, is_active, duration_minutes, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        String(t.id),
+        String(t.token),
+        resolveTid(String(t.teacherId || fallbackTeacherId)),
+        String(t.subject),
+        String(t.className),
+        t.isActive === false ? 0 : 1,
+        Math.max(1, Number(t.durationMinutes || 60)),
+        String(t.expiresAt || computeTokenExpiresAt()),
+        String(t.createdAt || nowIso())
+      );
+    }
+
+    const insertQ = db.prepare(
+      `INSERT INTO questions (
+        id, teacher_id, subject, class_name, type, prompt_html, chart_config_json,
+        options_json, correct_keys_json, bs_statements_json, matching_statements_json,
+        short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const q of Array.isArray(snap.questions) ? snap.questions : []) {
+      if (!q || !q.id || !q.promptHtml) continue;
+      insertQ.run(
+        String(q.id),
+        resolveTid(String(q.teacherId || fallbackTeacherId)),
+        String(q.subject),
+        String(q.className),
+        String(q.type || 'PG'),
+        String(q.promptHtml),
+        q.chartConfig ? JSON.stringify(q.chartConfig) : null,
+        JSON.stringify(Array.isArray(q.options) ? q.options : []),
+        JSON.stringify(Array.isArray(q.correctKeys) ? q.correctKeys : []),
+        JSON.stringify(Array.isArray(q.bsStatements) ? q.bsStatements : []),
+        JSON.stringify(Array.isArray(q.matchingStatements) ? q.matchingStatements : []),
+        String(q.shortAnswerKey || ''),
+        String(q.essayKeywords || ''),
+        Number(q.durationSeconds || 180),
+        q.source === 'word' ? 'word' : 'manual',
+        String(q.createdAt || nowIso()),
+        String(q.updatedAt || nowIso())
+      );
+    }
+
+    const insertAtt = db.prepare(
+      `INSERT INTO exam_attempts (
+        id, student_id, student_username, student_name, class_name, absent_number,
+        token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
+        status, question_order_json, option_orders_json, current_question_index,
+        question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
+        started_at, finished_at, last_heartbeat_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const a of Array.isArray(snap.examAttempts) ? snap.examAttempts : []) {
+      if (!a || !a.id || !a.studentId) continue;
+      const stu = db.prepare('SELECT id FROM users WHERE id = ?').get(String(a.studentId)) as
+        | { id: string }
+        | undefined;
+      if (!stu) continue;
+      insertAtt.run(
+        String(a.id),
+        String(a.studentId),
+        String(a.studentUsername || ''),
+        String(a.studentName || ''),
+        String(a.className),
+        String(a.absentNumber || ''),
+        String(a.tokenId || ''),
+        String(a.tokenCode || ''),
+        resolveTid(String(a.teacherId || fallbackTeacherId)),
+        String(a.subject),
+        Number(a.attemptNumber || 1),
+        String(a.attemptLabel || 'Nilai Murni'),
+        String(a.status || 'completed'),
+        JSON.stringify(Array.isArray(a.questionOrder) ? a.questionOrder : []),
+        JSON.stringify(a.optionOrders && typeof a.optionOrders === 'object' ? a.optionOrders : {}),
+        Number(a.currentQuestionIndex || 0),
+        JSON.stringify(a.questionTimers && typeof a.questionTimers === 'object' ? a.questionTimers : {}),
+        Math.max(60, Number(a.testDurationSeconds || 3600)),
+        Math.max(0, Number(a.remainingSeconds ?? a.testDurationSeconds ?? 3600)),
+        JSON.stringify(a.answers && typeof a.answers === 'object' ? a.answers : {}),
+        Number(a.cheatCount || 0),
+        Number(a.score || 0),
+        String(a.deviceType || 'Desktop'),
+        String(a.startedAt || nowIso()),
+        a.finishedAt ? String(a.finishedAt) : null,
+        String(a.lastHeartbeatAt || nowIso())
+      );
+    }
+
+    const insertLog = db.prepare(
+      `INSERT INTO cheat_logs (
+        id, attempt_id, student_id, student_name, class_name, subject,
+        event_type, detail, question_number, device_type, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const c of Array.isArray(snap.cheatLogs) ? snap.cheatLogs : []) {
+      if (!c || !c.id || !c.attemptId) continue;
+      insertLog.run(
+        String(c.id),
+        String(c.attemptId),
+        String(c.studentId || ''),
+        String(c.studentName || ''),
+        String(c.className || ''),
+        String(c.subject || ''),
+        String(c.eventType || 'TAB_SWITCH'),
+        String(c.detail || ''),
+        Number(c.questionNumber || 1),
+        String(c.deviceType || 'Desktop'),
+        String(c.createdAt || nowIso())
+      );
+    }
+
+    if (Array.isArray(snap.classes)) saveClassList(snap.classes);
+    if (Array.isArray(snap.subjects)) saveSubjectList(snap.subjects);
+    saveDeletedSeedIds(new Set(Array.isArray(payload.deletedIds) ? payload.deletedIds.map(String) : []));
+    saveDeletedNamesMeta(
+      'deleted_classes',
+      new Set(Array.isArray(payload.deletedClasses) ? payload.deletedClasses.map(String) : [])
+    );
+    saveDeletedNamesMeta(
+      'deleted_subjects',
+      new Set(Array.isArray(payload.deletedSubjects) ? payload.deletedSubjects.map(String) : [])
+    );
+    if (payload.dbInstanceId) {
+      db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('db_instance_id', ?)").run(
+        String(payload.dbInstanceId)
+      );
+    }
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('runtime_mutations', ?)").run(
+      String(Number(payload.runtimeMutations || 0))
+    );
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
+      String(Number(payload.rev || 1))
+    );
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export async function ensureRemoteStateSynced(): Promise<void> {
+  if (!hasRemotePersistentStore()) return;
+  if (remotePullInFlight) {
+    await remotePullInFlight;
+    return;
+  }
+  remotePullInFlight = (async () => {
+    try {
+      const remoteRev = await fetchRemoteRevision();
+      const localRev = getLocalRemoteSyncRev();
+      if (remoteRev === null) {
+        const pushedRev = await pushRemoteState((nextRev) => buildInternalRemoteState(nextRev));
+        if (pushedRev > 0) {
+          db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
+            String(pushedRev)
+          );
+        }
+        return;
+      }
+      if (remoteRev !== localRev) {
+        const remotePayload = await fetchRemoteState();
+        if (remotePayload) {
+          applyRemotePersistentState(remotePayload);
+        }
+      }
+    } catch (err) {
+      console.warn('Remote state pull skipped:', err instanceof Error ? err.message : err);
+    } finally {
+      remotePullInFlight = null;
+    }
+  })();
+  await remotePullInFlight;
+}
+
+export async function flushRemoteStateIfDirty(): Promise<void> {
+  if (!remoteStateDirty || !hasRemotePersistentStore()) {
+    remoteStateDirty = false;
+    return;
+  }
+  if (remotePushInFlight) {
+    await remotePushInFlight;
+  }
+  remotePushInFlight = (async () => {
+    try {
+      remoteStateDirty = false;
+      const pushedRev = await pushRemoteState((nextRev) => buildInternalRemoteState(nextRev));
+      if (pushedRev > 0) {
+        db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
+          String(pushedRev)
+        );
+      }
+    } catch (err) {
+      console.warn('Remote state push failed:', err instanceof Error ? err.message : err);
+    } finally {
+      remotePushInFlight = null;
+    }
+  })();
+  await remotePushInFlight;
 }
 
 export function buildLiveMonitorData(

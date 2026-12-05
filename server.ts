@@ -17,6 +17,8 @@ import {
   db,
   deleteClassGlobally,
   deleteSubjectGlobally,
+  ensureRemoteStateSynced,
+  flushRemoteStateIfDirty,
   genId,
   generateRandomStudentUsername,
   generateTokenCode,
@@ -25,6 +27,7 @@ import {
   getDbInstanceMeta,
   getSubjectList,
   hashPassword,
+  markRemoteStateDirty,
   mergeSnapshotIntoDb,
   nowIso,
   recalculateAttemptScore,
@@ -41,6 +44,7 @@ import {
   syncDevSnapshotIfApplicable,
   verifyPassword,
 } from './server/db.js';
+import { hasRemotePersistentStore } from './server/remoteSync.js';
 import type { ExamAttempt, Question, StudentAnswerRecord, UserAccount } from './src/types.js';
 import { DEFAULT_QUESTION_DURATION } from './src/types.js';
 
@@ -63,16 +67,44 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '30mb' }));
 
-if (isServerless) {
-  app.use('/api', (_req, _res, next) => {
+app.use('/api', async (_req, res, next) => {
+  try {
+    await ensureRemoteStateSynced();
+  } catch {
+    // ignore transient sync failure
+  }
+  if (isServerless) {
     try {
-      rotateExpiredTokensIfNeeded();
+      if (rotateExpiredTokensIfNeeded()) {
+        markRemoteStateDirty();
+      }
     } catch {
       // ignore transient errors
     }
-    next();
+  }
+  if (hasRemotePersistentStore()) {
+    const origJson = res.json.bind(res);
+    res.json = ((body?: unknown) => {
+      flushRemoteStateIfDirty()
+        .catch(() => {
+          // ignore remote push failure so response still completes
+        })
+        .finally(() => {
+          origJson(body);
+        });
+      return res;
+    }) as Response['json'];
+  }
+  next();
+});
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    isServerless,
+    hasPersistentStorage: !isServerless || hasRemotePersistentStore(),
   });
-}
+});
 
 interface AuthenticatedRequest extends Request {
   user?: UserAccount;
@@ -599,11 +631,21 @@ app.delete('/api/users/:id', requireAuth, requireRole('admin', 'teacher'), (req:
     res.status(403).json({ error: 'Guru hanya dapat menghapus data Murid.' });
     return;
   }
+  const cascadedIds: string[] = [target.id];
+  const tokRows = db.prepare('SELECT id FROM tokens WHERE teacher_id = ?').all(target.id) as Array<{ id: string }>;
+  for (const r of tokRows) cascadedIds.push(r.id);
+  const qRows = db.prepare('SELECT id FROM questions WHERE teacher_id = ?').all(target.id) as Array<{ id: string }>;
+  for (const r of qRows) cascadedIds.push(r.id);
+  const attRows = db
+    .prepare('SELECT id FROM exam_attempts WHERE student_id = ?')
+    .all(target.id) as Array<{ id: string }>;
+  for (const r of attRows) cascadedIds.push(r.id);
+
+  db.prepare('DELETE FROM cheat_logs WHERE student_id = ?').run(target.id);
   db.prepare('DELETE FROM users WHERE id = ?').run(target.id);
-  syncDevSnapshotIfApplicable({ deletedId: target.id });
+  syncDevSnapshotIfApplicable({ deletedIds: cascadedIds });
   broadcastSyncToAll('users');
-  broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
-  res.json({ ok: true });
+  res.json({ ok: true, deletedId: target.id });
 });
 
 app.get('/api/users/generate-username', requireAuth, requireRole('admin', 'teacher'), (_req, res: Response) => {
@@ -2099,11 +2141,8 @@ app.get('/api/monitor', requireAuth, requireRole('admin', 'teacher'), (req: Auth
   res.json(data);
 });
 
-app.get('/api/rekap', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
-  const subject = req.query.subject ? String(req.query.subject) : undefined;
-  const className = req.query.className ? String(req.query.className) : undefined;
-  const isTeacher = req.user!.role === 'teacher';
-
+function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?: string) {
+  const isTeacher = actor.role === 'teacher';
   const attemptRows = db
     .prepare('SELECT * FROM exam_attempts ORDER BY student_name ASC, attempt_number ASC')
     .all() as Array<Record<string, unknown>>;
@@ -2113,7 +2152,7 @@ app.get('/api/rekap', requireAuth, requireRole('admin', 'teacher'), (req: Authen
   if (className) attempts = attempts.filter((a) => a.className === className);
   if (isTeacher) {
     attempts = attempts.filter(
-      (a) => req.user!.subjects.includes(a.subject) && req.user!.classes.includes(a.className)
+      (a) => actor.subjects.includes(a.subject) && actor.classes.includes(a.className)
     );
   }
 
@@ -2176,8 +2215,8 @@ app.get('/api/rekap', requireAuth, requireRole('admin', 'teacher'), (req: Authen
   const questionAnalysis = buildQuestionAnalysis(
     subject,
     className,
-    isTeacher ? req.user!.subjects : undefined,
-    isTeacher ? req.user!.classes : undefined
+    isTeacher ? actor.subjects : undefined,
+    isTeacher ? actor.classes : undefined
   );
 
   // Include all questions for detailed per-student analysis drawer
@@ -2188,18 +2227,105 @@ app.get('/api/rekap', requireAuth, requireRole('admin', 'teacher'), (req: Authen
     onlineStudentIds,
     subject,
     className,
-    isTeacher ? req.user!.subjects : undefined,
-    isTeacher ? req.user!.classes : undefined
+    isTeacher ? actor.subjects : undefined,
+    isTeacher ? actor.classes : undefined
   ).cheatLogs;
 
-  res.json({
+  return {
     summaries: Array.from(summaryMap.values()),
     attempts,
     questionAnalysis,
     questions,
     cheatLogs,
-  });
+  };
+}
+
+app.get('/api/rekap', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  const subject = req.query.subject ? String(req.query.subject) : undefined;
+  const className = req.query.className ? String(req.query.className) : undefined;
+  res.json(buildStaffRekapPayload(req.user!, subject, className));
 });
+
+app.get(
+  '/api/staff/bootstrap',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    checkAndBroadcastTokenRotation();
+    const actor = req.user!;
+    const isTeacher = actor.role === 'teacher';
+
+    const userRows = isTeacher
+      ? (db.prepare("SELECT * FROM users WHERE role = 'student' ORDER BY created_at DESC").all() as Array<
+          Record<string, unknown>
+        >)
+      : (db.prepare("SELECT * FROM users WHERE role != 'admin' ORDER BY role ASC, created_at DESC").all() as Array<
+          Record<string, unknown>
+        >);
+    const users = userRows.map(rowToUser);
+
+    const qRows = db
+      .prepare(
+        `SELECT q.*, u.full_name as teacher_name
+         FROM questions q
+         LEFT JOIN users u ON u.id = q.teacher_id
+         ORDER BY q.created_at ASC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    let questions = qRows.map(rowToQuestion);
+    if (isTeacher) {
+      questions = questions.filter(
+        (q) => actor.subjects.includes(q.subject) && actor.classes.includes(q.className)
+      );
+    }
+
+    const tokRows = db
+      .prepare(
+        `SELECT t.*, u.full_name as teacher_name,
+          (SELECT COUNT(*) FROM questions q WHERE q.subject = t.subject AND q.class_name = t.class_name) as question_count
+         FROM tokens t
+         LEFT JOIN users u ON u.id = t.teacher_id
+         ORDER BY t.created_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    let tokens = tokRows.map(rowToToken);
+    if (isTeacher) {
+      tokens = tokens.filter(
+        (t) => actor.subjects.includes(t.subject) && actor.classes.includes(t.className)
+      );
+    }
+
+    const monitor = buildLiveMonitorData(
+      onlineStudentIds,
+      undefined,
+      undefined,
+      isTeacher ? actor.subjects : undefined,
+      isTeacher ? actor.classes : undefined
+    );
+    const rekap = buildStaffRekapPayload(actor);
+    const issues = buildSyncDiagnostics();
+    const scope = isTeacher
+      ? { role: 'teacher' as const, subjects: actor.subjects, classes: actor.classes }
+      : undefined;
+
+    res.json({
+      user: actor,
+      users,
+      questions,
+      tokens,
+      monitor,
+      rekap,
+      diagnostics: {
+        healthy: issues.filter((i) => i.severity === 'error').length === 0,
+        issues,
+      },
+      dbMeta: getDbInstanceMeta(),
+      snapshot: buildPortableSnapshot(scope),
+      classes: getClassList(),
+      subjects: getSubjectList(),
+    });
+  }
+);
 
 app.post(
   '/api/rekap/grade-question',

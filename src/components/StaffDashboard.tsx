@@ -176,7 +176,11 @@ export function StaffDashboard({
   const [pendingVaultMissingCount, setPendingVaultMissingCount] = useState(0);
   const [restoringBackup, setRestoringBackup] = useState(false);
   const [overwriteOnManualImport, setOverwriteOnManualImport] = useState(false);
+  const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
   const vaultRecoveryCheckedRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const wsReloadTimerRef = useRef<number | null>(null);
+  const deletedIdsSessionRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -186,65 +190,87 @@ export function StaffDashboard({
   }, []);
 
   const loadAllData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
-      const meRes = await apiFetch<{ user: UserAccount }>('/api/auth/me', token);
-      const [usersRes, qRes, tokRes, monRes, rekRes, diagRes, backupRes, clsRes, subjRes] = await Promise.all([
-        apiFetch<{ users: UserAccount[] }>('/api/users', token),
-        apiFetch<{ questions: Question[] }>('/api/questions', token),
-        apiFetch<{ tokens: SubjectToken[] }>('/api/tokens', token),
-        apiFetch<{ students: LiveMonitorStudent[]; cheatLogs: CheatLogEntry[] }>('/api/monitor', token),
-        apiFetch<{
+      const boot = await apiFetch<{
+        user: UserAccount;
+        users: UserAccount[];
+        questions: Question[];
+        tokens: SubjectToken[];
+        monitor: { students: LiveMonitorStudent[]; cheatLogs: CheatLogEntry[] };
+        rekap: {
           summaries: RekapSummaryRow[];
           attempts: ExamAttempt[];
           questionAnalysis: QuestionAnalysisItem[];
           questions: Question[];
           cheatLogs: CheatLogEntry[];
-        }>('/api/rekap', token),
-        apiFetch<{ healthy: boolean; issues: SyncDiagnosticIssue[] }>('/api/diagnostics', token),
-        apiFetch<{ dbMeta: DbInstanceMeta; snapshot: PortableDatabaseSnapshot }>('/api/system/backup', token),
-        apiFetch<{ classes: string[] }>('/api/classes', token),
-        apiFetch<{ subjects: string[] }>('/api/subjects', token),
-      ]);
+        };
+        diagnostics: { healthy: boolean; issues: SyncDiagnosticIssue[] };
+        dbMeta: DbInstanceMeta;
+        snapshot: PortableDatabaseSnapshot;
+        classes: string[];
+        subjects: string[];
+      }>('/api/staff/bootstrap', token);
 
-      onUserUpdated(meRes.user);
-      setUsers(usersRes.users);
-      setQuestions(qRes.questions);
-      setTokens(tokRes.tokens);
+      if (seq !== loadSeqRef.current) return;
+
+      for (const id of boot.snapshot.deletedIds || []) {
+        if (id) deletedIdsSessionRef.current.add(id);
+      }
+
+      onUserUpdated(boot.user);
+      setUsers(boot.users);
+      setQuestions(boot.questions);
+      setTokens(boot.tokens);
       setTokenCountdowns(() => {
         const next: Record<string, number> = {};
-        for (const tk of tokRes.tokens) {
+        for (const tk of boot.tokens) {
           next[tk.id] = tk.isActive
             ? Math.max(0, Math.min(600, tk.remainingSeconds ?? 600))
             : 0;
         }
         return next;
       });
-      setMonitorStudents(monRes.students);
-      setCheatLogs(monRes.cheatLogs);
-      setRekapData(rekRes);
-      setDiagnostics(diagRes);
-      setLatestSnapshot(backupRes.snapshot);
-      setServerMeta(backupRes.dbMeta);
-      if (Array.isArray(clsRes.classes)) {
-        setClassList(clsRes.classes);
+      setMonitorStudents(boot.monitor.students);
+      setCheatLogs(boot.monitor.cheatLogs);
+      setRekapData(boot.rekap);
+      setDiagnostics(boot.diagnostics);
+      setLatestSnapshot(boot.snapshot);
+      setServerMeta(boot.dbMeta);
+      if (Array.isArray(boot.classes)) {
+        setClassList(boot.classes);
       }
-      if (Array.isArray(subjRes.subjects)) {
-        setSubjectList(subjRes.subjects);
+      if (Array.isArray(boot.subjects)) {
+        setSubjectList(boot.subjects);
       }
 
-      const vaultKey = meRes.user.role === 'admin' ? 'school_admin' : `teacher_${meRes.user.id}`;
+      const vaultKey = boot.user.role === 'admin' ? 'school_admin' : `teacher_${boot.user.id}`;
       let handledAutoRestore = false;
 
       if (!vaultRecoveryCheckedRef.current) {
         vaultRecoveryCheckedRef.current = true;
         const storedVault = await loadVaultBackup(vaultKey);
-        if (storedVault && storedVault.dbInstanceId !== backupRes.dbMeta.dbInstanceId) {
-          const missingCount = countMissingRecords(storedVault.snapshot, backupRes.snapshot);
-          if (missingCount > 0 && backupRes.dbMeta.runtimeMutations === 0) {
+        const mergedDeleted = Array.from(
+          new Set([
+            ...Array.from(deletedIdsSessionRef.current),
+            ...(storedVault?.deletedIds || []),
+            ...(boot.snapshot.deletedIds || []),
+          ])
+        );
+        for (const d of mergedDeleted) deletedIdsSessionRef.current.add(d);
+
+        if (storedVault && storedVault.dbInstanceId !== boot.dbMeta.dbInstanceId) {
+          const missingCount = countMissingRecords(storedVault.snapshot, boot.snapshot, mergedDeleted);
+          // Only auto-merge on persistent single-node servers (never silently resurrect deleted data across serverless containers)
+          if (!boot.dbMeta.isServerless && missingCount > 0 && boot.dbMeta.runtimeMutations === 0) {
             try {
+              const filteredSnapshot: PortableDatabaseSnapshot = {
+                ...storedVault.snapshot,
+                deletedIds: mergedDeleted,
+              };
               const restoreRes = await apiFetch<{ totalChanged: number }>('/api/system/restore', token, {
                 method: 'POST',
-                body: JSON.stringify({ mode: 'auto_merge', snapshot: storedVault.snapshot }),
+                body: JSON.stringify({ mode: 'auto_merge', snapshot: filteredSnapshot }),
               });
               if (restoreRes.totalChanged > 0) {
                 handledAutoRestore = true;
@@ -259,7 +285,7 @@ export function StaffDashboard({
               setPendingVaultEntry(storedVault);
               setPendingVaultMissingCount(missingCount);
             }
-          } else if (missingCount > 0) {
+          } else if (missingCount > 0 && (!boot.dbMeta.isServerless || !boot.dbMeta.hasPersistentStorage)) {
             setPendingVaultEntry(storedVault);
             setPendingVaultMissingCount(missingCount);
           }
@@ -269,32 +295,50 @@ export function StaffDashboard({
       if (!handledAutoRestore) {
         await saveVaultBackup({
           vaultKey,
-          dbInstanceId: backupRes.dbMeta.dbInstanceId,
-          runtimeMutations: backupRes.dbMeta.runtimeMutations,
+          dbInstanceId: boot.dbMeta.dbInstanceId,
+          runtimeMutations: boot.dbMeta.runtimeMutations,
           savedAt: new Date().toISOString(),
-          snapshot: backupRes.snapshot,
+          deletedIds: Array.from(deletedIdsSessionRef.current),
+          snapshot: boot.snapshot,
         });
       }
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Gagal memuat data.');
+      if (seq === loadSeqRef.current) {
+        showToast('err', err instanceof Error ? err.message : 'Gagal memuat data.');
+      }
     }
   }, [token, onUserUpdated, showToast]);
 
+  const scheduleLoadAllData = useCallback(() => {
+    if (wsReloadTimerRef.current) {
+      window.clearTimeout(wsReloadTimerRef.current);
+    }
+    wsReloadTimerRef.current = window.setTimeout(() => {
+      wsReloadTimerRef.current = null;
+      loadAllData();
+    }, 150);
+  }, [loadAllData]);
+
   useEffect(() => {
     loadAllData();
+    return () => {
+      if (wsReloadTimerRef.current) {
+        window.clearTimeout(wsReloadTimerRef.current);
+      }
+    };
   }, [loadAllData]);
 
   // Real-time WebSocket listener for Monitor, Cheat Alerts, and Admin>Guru>Siswa Sync
   useRealtimeWebSocket(token, (ev) => {
     if (ev.type === 'monitor:update' || ev.type === 'sync:updated') {
-      loadAllData();
+      scheduleLoadAllData();
     } else if (ev.type === 'cheat:alert' && ev.log) {
       const log = ev.log as unknown as CheatLogEntry;
       showToast(
         'err',
         `Peringatan Kecurangan: ${log.studentName} (${log.className}) — ${log.detail}`
       );
-      loadAllData();
+      scheduleLoadAllData();
     }
   });
 
@@ -527,12 +571,26 @@ export function StaffDashboard({
   };
 
   const handleDeleteUser = async (u: UserAccount) => {
+    if (deletingIds[u.id]) return;
+    setDeletingIds((prev) => ({ ...prev, [u.id]: true }));
     try {
       await apiFetch(`/api/users/${u.id}`, token, { method: 'DELETE' });
-      showToast('ok', `${u.fullName} telah dihapus.`);
+      deletedIdsSessionRef.current.add(u.id);
+      setUsers((prev) => prev.filter((item) => item.id !== u.id));
+      if (u.role === 'teacher') {
+        setQuestions((prev) => prev.filter((q) => q.teacherId !== u.id));
+        setTokens((prev) => prev.filter((tk) => tk.teacherId !== u.id));
+      }
+      showToast('ok', `${u.fullName} telah dihapus permanen.`);
       await loadAllData();
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Gagal menghapus.');
+    } finally {
+      setDeletingIds((prev) => {
+        const next = { ...prev };
+        delete next[u.id];
+        return next;
+      });
     }
   };
 
@@ -585,12 +643,22 @@ export function StaffDashboard({
   };
 
   const handleDeleteQuestion = async (id: string) => {
+    if (deletingIds[id]) return;
+    setDeletingIds((prev) => ({ ...prev, [id]: true }));
     try {
       await apiFetch(`/api/questions/${id}`, token, { method: 'DELETE' });
-      showToast('ok', 'Soal berhasil dihapus.');
+      deletedIdsSessionRef.current.add(id);
+      setQuestions((prev) => prev.filter((item) => item.id !== id));
+      showToast('ok', 'Soal berhasil dihapus permanen.');
       await loadAllData();
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Gagal menghapus soal.');
+    } finally {
+      setDeletingIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
@@ -796,6 +864,29 @@ export function StaffDashboard({
           </div>
         </header>
 
+      {/* Serverless Temporary Storage Notice (shown on Vercel only when Upstash Redis is not yet connected) */}
+      {serverMeta?.isServerless && serverMeta?.hasPersistentStorage === false && (
+        <div className="max-w-7xl mx-auto w-full px-6 pt-4">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="font-bold">
+                Vercel masih memakai penyimpanan sementara (/tmp) — Database Cloud belum terhubung
+              </p>
+              <p className="text-xs text-amber-900">
+                Tanpa database cloud, data yang baru dihapus atau ditambah bisa muncul kembali saat server Vercel berpindah kontainer. Hubungkan Upstash Redis gratis (2 klik di Vercel Storage) agar penghapusan &amp; perubahan permanen.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBackupModalOpen(true)}
+              className="rounded-lg bg-amber-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-900 shrink-0 cursor-pointer"
+            >
+              Lihat Panduan Hubungkan
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Toast Notification */}
       {toast && (
         <div className="max-w-7xl mx-auto w-full px-6 pt-4">
@@ -995,8 +1086,9 @@ export function StaffDashboard({
                             </button>
                             <button
                               type="button"
+                              disabled={Boolean(deletingIds[t.id])}
                               onClick={() => handleDeleteUser(t)}
-                              className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50"
+                              className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
                               title="Hapus Guru"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -1163,8 +1255,10 @@ export function StaffDashboard({
                             </button>
                             <button
                               type="button"
+                              disabled={Boolean(deletingIds[s.id])}
                               onClick={() => handleDeleteUser(s)}
-                              className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50"
+                              className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                              title="Hapus Murid"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -1531,10 +1625,11 @@ export function StaffDashboard({
                       </button>
                       <button
                         type="button"
+                        disabled={Boolean(deletingIds[q.id])}
                         onClick={() => handleDeleteQuestion(q.id)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
                       >
-                        <Trash2 className="h-3.5 w-3.5" /> Hapus
+                        <Trash2 className="h-3.5 w-3.5" /> {deletingIds[q.id] ? 'Menghapus...' : 'Hapus'}
                       </button>
                     </div>
                   </div>
@@ -2531,25 +2626,63 @@ export function StaffDashboard({
                   <p className="text-xs font-bold text-slate-900">
                     Status Hosting &amp; Konfigurasi Vercel
                   </p>
-                  <span
-                    className={`text-[11px] font-semibold ${
-                      serverMeta.hasSessionSecret ? 'text-emerald-700' : 'text-amber-700'
-                    }`}
-                  >
-                    {serverMeta.hasSessionSecret
-                      ? 'SESSION_SECRET Aktif'
-                      : 'SESSION_SECRET Belum Diatur'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        serverMeta.hasPersistentStorage ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {serverMeta.hasPersistentStorage
+                        ? serverMeta.isServerless
+                          ? 'Database Cloud Aktif (Permanen)'
+                          : 'Disk Lokal Aktif (Permanen)'
+                        : 'Database Cloud Belum Terhubung'}
+                    </span>
+                    <span className="text-slate-300">·</span>
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        serverMeta.hasSessionSecret ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {serverMeta.hasSessionSecret
+                        ? 'SESSION_SECRET Aktif'
+                        : 'SESSION_SECRET Belum Diatur'}
+                    </span>
+                  </div>
                 </div>
 
                 <p className="text-xs text-slate-600">
                   Mode server:{' '}
                   <strong className="text-slate-900">
                     {serverMeta.isServerless
-                      ? 'Vercel Serverless (Penyimpanan sementara + Auto-Vault Browser)'
-                      : 'Server Node Permanen (Disk Lokal)'}
+                      ? serverMeta.hasPersistentStorage
+                        ? 'Vercel Serverless + Penyimpanan Cloud Upstash Redis (Sinkron Permanen Lintas Kontainer)'
+                        : 'Vercel Serverless (/tmp Sementara — Data yang dihapus/diubah tidak sinkron antar kontainer sampai Upstash Redis dihubungkan)'
+                      : 'Server Node Permanen (Disk Lokal SQLite)'}
                   </strong>
                 </p>
+
+                {serverMeta.isServerless && !serverMeta.hasPersistentStorage && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-950 space-y-1.5 leading-relaxed">
+                    <p className="font-bold">Cara Membuat Hapus &amp; Edit Data Permanen di Vercel (Gratis, Tanpa Coding):</p>
+                    <ol className="list-decimal pl-4 space-y-1">
+                      <li>
+                        Buka Dashboard proyek Anda di <strong>Vercel</strong> → klik tab <strong>Storage</strong> → klik{' '}
+                        <strong>Create Database</strong> → pilih <strong>Upstash</strong> (<strong>Upstash for Redis</strong>, paket Free).
+                      </li>
+                      <li>
+                        Klik <strong>Connect</strong> ke proyek Vercel Anda (Vercel otomatis mengisi variabel{' '}
+                        <span className="font-mono">KV_REST_API_URL</span> &amp;{' '}
+                        <span className="font-mono">KV_REST_API_TOKEN</span> atau{' '}
+                        <span className="font-mono">UPSTASH_REDIS_REST_URL</span>).
+                      </li>
+                      <li>
+                        Buka tab <strong>Deployments</strong> → klik titik tiga (<code>...</code>) pada deploy terakhir → pilih{' '}
+                        <strong>Redeploy</strong>. Setelah selesai, semua hapus/tambah/edit data dan nilai siswa tersimpan permanen di seluruh perangkat.
+                      </li>
+                    </ol>
+                  </div>
+                )}
 
                 <div className="space-y-2 pt-1">
                   <button
@@ -2576,7 +2709,7 @@ export function StaffDashboard({
                   )}
 
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Untuk Vercel: buka Dashboard Vercel proyek Anda → <strong>Settings</strong> →{' '}
+                    Untuk kunci sesi Vercel: buka Dashboard Vercel proyek Anda → <strong>Settings</strong> →{' '}
                     <strong>Environment Variables</strong> → tambahkan Name{' '}
                     <span className="font-mono text-slate-800">SESSION_SECRET</span> dengan Value kunci acak di atas, lalu lakukan <strong>Redeploy</strong>.
                   </p>

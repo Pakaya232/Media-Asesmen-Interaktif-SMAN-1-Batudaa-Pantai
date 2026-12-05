@@ -192,6 +192,8 @@ export interface DbInstanceMeta {
   runtimeMutations: number;
   isServerless?: boolean;
   hasSessionSecret?: boolean;
+  hasPersistentStorage?: boolean;
+  remoteSyncRev?: number;
 }
 
 export interface PortableDatabaseSnapshot {

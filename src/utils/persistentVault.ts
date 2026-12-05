@@ -8,6 +8,7 @@ export interface StoredVaultEntry {
   dbInstanceId: string;
   runtimeMutations: number;
   savedAt: string;
+  deletedIds?: string[];
   snapshot: PortableDatabaseSnapshot;
 }
 
@@ -76,8 +77,14 @@ export async function loadVaultBackup(vaultKey: string): Promise<StoredVaultEntr
 
 export function countMissingRecords(
   vaultSnapshot: PortableDatabaseSnapshot,
-  serverSnapshot: PortableDatabaseSnapshot
+  serverSnapshot: PortableDatabaseSnapshot,
+  deletedIds: string[] = []
 ): number {
+  const deleted = new Set([
+    ...deletedIds,
+    ...(vaultSnapshot.deletedIds || []),
+    ...(serverSnapshot.deletedIds || []),
+  ]);
   const sUsers = new Set(serverSnapshot.users.map((u) => u.id));
   const sTokens = new Set(serverSnapshot.tokens.map((t) => t.id));
   const sQuestions = new Set(serverSnapshot.questions.map((q) => q.id));
@@ -85,11 +92,11 @@ export function countMissingRecords(
   const sLogs = new Set(serverSnapshot.cheatLogs.map((c) => c.id));
 
   let missing = 0;
-  for (const u of vaultSnapshot.users) if (!sUsers.has(u.id)) missing++;
-  for (const t of vaultSnapshot.tokens) if (!sTokens.has(t.id)) missing++;
-  for (const q of vaultSnapshot.questions) if (!sQuestions.has(q.id)) missing++;
-  for (const a of vaultSnapshot.examAttempts) if (!sAttempts.has(a.id)) missing++;
-  for (const c of vaultSnapshot.cheatLogs) if (!sLogs.has(c.id)) missing++;
+  for (const u of vaultSnapshot.users) if (!sUsers.has(u.id) && !deleted.has(u.id)) missing++;
+  for (const t of vaultSnapshot.tokens) if (!sTokens.has(t.id) && !deleted.has(t.id)) missing++;
+  for (const q of vaultSnapshot.questions) if (!sQuestions.has(q.id) && !deleted.has(q.id)) missing++;
+  for (const a of vaultSnapshot.examAttempts) if (!sAttempts.has(a.id) && !deleted.has(a.id)) missing++;
+  for (const c of vaultSnapshot.cheatLogs) if (!sLogs.has(c.id) && !deleted.has(c.id)) missing++;
   return missing;
 }
 
