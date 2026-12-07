@@ -42,7 +42,7 @@ import type {
   UserAccount,
 } from '../types';
 import { DEFAULT_CLASSES, DEFAULT_SUBJECTS, QUESTION_TYPE_LABELS } from '../types';
-import { apiFetch, useRealtimeWebSocket } from '../utils/api';
+import { ApiError, apiFetch, useRealtimeWebSocket } from '../utils/api';
 import type { RekapSummaryRow } from '../utils/exportPdfAndSheet';
 import {
   countMissingRecords,
@@ -192,7 +192,7 @@ export function StaffDashboard({
   const loadAllData = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     try {
-      const boot = await apiFetch<{
+      type StaffBootstrapPayload = {
         user: UserAccount;
         users: UserAccount[];
         questions: Question[];
@@ -210,7 +210,55 @@ export function StaffDashboard({
         snapshot: PortableDatabaseSnapshot;
         classes: string[];
         subjects: string[];
-      }>('/api/staff/bootstrap', token);
+      };
+
+      let boot: StaffBootstrapPayload;
+      try {
+        boot = await apiFetch<StaffBootstrapPayload>('/api/staff/bootstrap', token);
+      } catch (bootErr) {
+        const isNotFound =
+          (bootErr instanceof ApiError && bootErr.status === 404) ||
+          (bootErr instanceof Error && /\b404\b/.test(bootErr.message));
+        if (!isNotFound) throw bootErr;
+
+        const [
+          meRes,
+          usersRes,
+          questionsRes,
+          tokensRes,
+          monitorRes,
+          rekapRes,
+          diagRes,
+          backupRes,
+          classesRes,
+          subjectsRes,
+        ] = await Promise.all([
+          apiFetch<{ user: UserAccount }>('/api/auth/me', token),
+          apiFetch<{ users: UserAccount[] }>('/api/users', token),
+          apiFetch<{ questions: Question[] }>('/api/questions', token),
+          apiFetch<{ tokens: SubjectToken[] }>('/api/tokens', token),
+          apiFetch<{ students: LiveMonitorStudent[]; cheatLogs: CheatLogEntry[] }>('/api/monitor', token),
+          apiFetch<StaffBootstrapPayload['rekap']>('/api/rekap', token),
+          apiFetch<{ healthy: boolean; issues: SyncDiagnosticIssue[] }>('/api/diagnostics', token),
+          apiFetch<{ dbMeta: DbInstanceMeta; snapshot: PortableDatabaseSnapshot }>('/api/system/backup', token),
+          apiFetch<{ classes: string[] }>('/api/classes', token),
+          apiFetch<{ subjects: string[] }>('/api/subjects', token),
+        ]);
+
+        boot = {
+          user: meRes.user,
+          users: usersRes.users,
+          questions: questionsRes.questions,
+          tokens: tokensRes.tokens,
+          monitor: monitorRes,
+          rekap: rekapRes,
+          diagnostics: diagRes,
+          dbMeta: backupRes.dbMeta,
+          snapshot: backupRes.snapshot,
+          classes: classesRes.classes,
+          subjects: subjectsRes.subjects,
+        };
+      }
 
       if (seq !== loadSeqRef.current) return;
 

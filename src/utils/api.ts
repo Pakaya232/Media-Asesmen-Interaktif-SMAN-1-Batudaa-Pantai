@@ -15,6 +15,15 @@ export function detectDeviceType(): string {
   return 'Laptop / Desktop';
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 export async function apiFetch<T = unknown>(
   url: string,
   token: string | null,
@@ -37,7 +46,7 @@ export async function apiFetch<T = unknown>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Permintaan gagal (${res.status})`);
+    throw new ApiError(data.error || `Permintaan gagal (${res.status})`, res.status);
   }
   return data as T;
 }

@@ -13,6 +13,7 @@ export default function handler(req: Request, res: Response) {
     } else if (req.url && !req.url.startsWith('/api')) {
       req.url = `/api${req.url.startsWith('/') ? '' : '/'}${req.url}`;
     }
+    (req as unknown as { originalUrl?: string }).originalUrl = req.url;
   } catch {
     // Keep req.url as-is if URL parsing fails
   }
