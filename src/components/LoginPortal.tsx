@@ -5,15 +5,37 @@ import { apiFetch } from '../utils/api';
 
 interface LoginPortalProps {
   onLoginSuccess: (token: string, user: UserAccount) => void;
+  initialError?: string;
 }
 
-export function LoginPortal({ onLoginSuccess }: LoginPortalProps) {
+export function LoginPortal({ onLoginSuccess, initialError = '' }: LoginPortalProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [imgFailed, setImgFailed] = useState(false);
+  const [missingServerlessSecret, setMissingServerlessSecret] = useState(false);
+
+  React.useEffect(() => {
+    setError(initialError);
+  }, [initialError]);
+
+  React.useEffect(() => {
+    if (!error) return;
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { isServerless?: boolean; hasSessionSecret?: boolean } | null) => {
+        if (data?.isServerless && data.hasSessionSecret === false) {
+          setMissingServerlessSecret(true);
+        } else {
+          setMissingServerlessSecret(false);
+        }
+      })
+      .catch(() => {
+        // ignore health check error
+      });
+  }, [error]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,9 +155,14 @@ export function LoginPortal({ onLoginSuccess }: LoginPortalProps) {
             {error && (
               <div
                 role="alert"
-                className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 space-y-1.5"
               >
-                {error}
+                <p>{error}</p>
+                {missingServerlessSecret && (
+                  <p className="text-xs text-red-700">
+                    Tip Vercel: Tambahkan Environment Variable <span className="font-mono font-semibold">SESSION_SECRET</span> (atau Upstash Redis) di Settings Vercel lalu Redeploy agar sesi login tidak terputus antar server.
+                  </p>
+                )}
               </div>
             )}
 

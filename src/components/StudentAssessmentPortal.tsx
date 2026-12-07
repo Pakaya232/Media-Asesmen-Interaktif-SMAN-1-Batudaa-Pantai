@@ -28,7 +28,7 @@ import type {
   UserAccount,
 } from '../types';
 import { DEFAULT_CLASSES, QUESTION_TYPE_LABELS } from '../types';
-import { apiFetch, detectDeviceType, useRealtimeWebSocket } from '../utils/api';
+import { ApiError, apiFetch, detectDeviceType, useRealtimeWebSocket } from '../utils/api';
 import {
   computeGradePredicate,
   countAttemptAnswered,
@@ -61,6 +61,7 @@ interface StudentAssessmentPortalProps {
   token: string;
   currentUser: UserAccount;
   onLogout: () => void;
+  onSessionExpired?: (reason?: string) => void;
 }
 
 function formatSeconds(sec: number): string {
@@ -74,6 +75,7 @@ export function StudentAssessmentPortal({
   token,
   currentUser,
   onLogout,
+  onSessionExpired,
 }: StudentAssessmentPortalProps) {
   const [phase, setPhase] = useState<'loading' | 'entry' | 'exam' | 'result'>('loading');
 
@@ -294,7 +296,14 @@ export function StudentAssessmentPortal({
           setRemedialEntryNotice(null);
           hydrateExamState(res);
         }
-      } catch {
+      } catch (err) {
+        const isUnauthorized =
+          (err instanceof ApiError && err.status === 401) ||
+          (err instanceof Error && /sesi tidak valid|telah berakhir|\b401\b/i.test(err.message));
+        if (isUnauthorized && onSessionExpired) {
+          onSessionExpired(err instanceof Error ? err.message : undefined);
+          return;
+        }
         if (active) {
           setWindowBlurred(false);
           setPhase('entry');
@@ -304,7 +313,7 @@ export function StudentAssessmentPortal({
     return () => {
       active = false;
     };
-  }, [token, currentUser.id, classListKey, hydrateExamState]);
+  }, [token, currentUser.id, classListKey, hydrateExamState, onSessionExpired]);
 
   const handleEnterExam = async (e: React.FormEvent) => {
     e.preventDefault();

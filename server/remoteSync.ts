@@ -10,6 +10,13 @@ export interface RemotePersistentStatePayload {
   deletedClasses: string[];
   deletedSubjects: string[];
   passwordHashes: Record<string, string>;
+  sessionSecret?: string;
+  sessions?: Array<{
+    token: string;
+    userId: string;
+    expiresAt: string;
+    createdAt: string;
+  }>;
 }
 
 const STATE_KEY = 'tka_sbp_state_v1';

@@ -9,7 +9,8 @@
     "isolatedModules": true,
     "moduleDetection": "force",
     "resolveJsonModule": true,
-    "rootDir": ".."
+    "rootDir": "..",
+    "noEmit": true
   },
   "include": ["./**/*.ts", "../server.ts", "../server/**/*.ts", "../src/types.ts"]
 }

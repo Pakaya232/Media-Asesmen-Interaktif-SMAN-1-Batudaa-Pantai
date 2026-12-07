@@ -63,6 +63,7 @@ interface StaffDashboardProps {
   token: string;
   currentUser: UserAccount;
   onLogout: () => void;
+  onSessionExpired?: (reason?: string) => void;
   onUserUpdated: (u: UserAccount) => void;
 }
 
@@ -79,6 +80,7 @@ export function StaffDashboard({
   token,
   currentUser,
   onLogout,
+  onSessionExpired,
   onUserUpdated,
 }: StaffDashboardProps) {
   const isAdmin = currentUser.role === 'admin';
@@ -352,10 +354,17 @@ export function StaffDashboard({
       }
     } catch (err) {
       if (seq === loadSeqRef.current) {
+        const isUnauthorized =
+          (err instanceof ApiError && err.status === 401) ||
+          (err instanceof Error && /sesi tidak valid|telah berakhir|\b401\b/i.test(err.message));
+        if (isUnauthorized && onSessionExpired) {
+          onSessionExpired(err instanceof Error ? err.message : undefined);
+          return;
+        }
         showToast('err', err instanceof Error ? err.message : 'Gagal memuat data.');
       }
     }
-  }, [token, onUserUpdated, showToast]);
+  }, [token, onUserUpdated, onSessionExpired, showToast]);
 
   const scheduleLoadAllData = useCallback(() => {
     if (wsReloadTimerRef.current) {

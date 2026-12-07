@@ -25,6 +25,7 @@ import {
   getAttemptLabel,
   getClassList,
   getDbInstanceMeta,
+  getSessionSigningSecret,
   getSubjectList,
   hashPassword,
   markRemoteStateDirty,
@@ -60,8 +61,6 @@ function checkAndBroadcastTokenRotation() {
 const isServerless = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
 );
-const SESSION_SIGNING_SECRET =
-  (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -103,6 +102,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     ok: true,
     isServerless,
     hasPersistentStorage: !isServerless || hasRemotePersistentStore(),
+    hasSessionSecret: !isServerless || Boolean((process.env.SESSION_SECRET || '').trim()) || hasRemotePersistentStore(),
   });
 });
 
@@ -158,7 +158,7 @@ function signSessionToken(userId: string, expiresAtMs: number): string {
     })
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .createHmac('sha256', getSessionSigningSecret())
     .update(payload)
     .digest('base64url');
   return `v1.${payload}.${sig}`;
@@ -171,7 +171,7 @@ function verifySignedSessionToken(token: string): { uid: string; exp: number } |
   const [, payload, sig] = parts;
   if (!payload || !sig) return null;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .createHmac('sha256', getSessionSigningSecret())
     .update(payload)
     .digest('base64url');
   const sigBuf = Buffer.from(sig);
@@ -354,6 +354,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     expiresAt,
     createdAt
   );
+  markRemoteStateDirty();
 
   res.setHeader('Set-Cookie', buildSessionCookieHeader(req, token, 30 * 24 * 60 * 60));
   res.json({ token, user });
@@ -362,6 +363,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   if (req.sessionToken) {
     db.prepare('DELETE FROM sessions WHERE token = ?').run(req.sessionToken);
+    markRemoteStateDirty();
   }
   res.setHeader('Set-Cookie', buildSessionCookieHeader(req, '', 0));
   res.json({ ok: true });

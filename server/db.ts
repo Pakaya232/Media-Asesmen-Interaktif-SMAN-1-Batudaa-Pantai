@@ -1216,6 +1216,25 @@ export function getLocalRemoteSyncRev(): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+export function getSessionSigningSecret(): string {
+  const envSecret = (process.env.SESSION_SECRET || '').trim();
+  if (envSecret) return envSecret;
+
+  const row = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'session_signing_secret'")
+    .get() as { value: string } | undefined;
+  if (row?.value && row.value.trim().length >= 32) {
+    return row.value.trim();
+  }
+
+  const generated = crypto.randomBytes(32).toString('hex');
+  db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('session_signing_secret', ?)").run(
+    generated
+  );
+  markRemoteStateDirty();
+  return generated;
+}
+
 export function getDbInstanceMeta(): DbInstanceMeta {
   const instRow = db
     .prepare("SELECT value FROM system_meta WHERE key = 'db_instance_id'")
@@ -1227,7 +1246,7 @@ export function getDbInstanceMeta(): DbInstanceMeta {
     dbInstanceId: instRow?.value || 'unknown',
     runtimeMutations: Number(mutRow?.value || 0),
     isServerless: IS_SERVERLESS,
-    hasSessionSecret: Boolean((process.env.SESSION_SECRET || '').trim()),
+    hasSessionSecret: Boolean((process.env.SESSION_SECRET || '').trim()) || hasRemotePersistentStore(),
     hasPersistentStorage: !IS_SERVERLESS || hasRemotePersistentStore(),
     remoteSyncRev: getLocalRemoteSyncRev(),
   };
@@ -1735,6 +1754,16 @@ export function buildInternalRemoteState(rev: number): RemotePersistentStatePayl
     passwordHashes[String(r.id)] = String(r.password_hash);
   }
 
+  const now = nowIso();
+  const activeSessionRows = db
+    .prepare('SELECT token, user_id, expires_at, created_at FROM sessions WHERE expires_at > ?')
+    .all(now) as Array<{
+    token: string;
+    user_id: string;
+    expires_at: string;
+    created_at: string;
+  }>;
+
   return {
     rev,
     updatedAt: nowIso(),
@@ -1745,6 +1774,13 @@ export function buildInternalRemoteState(rev: number): RemotePersistentStatePayl
     deletedClasses: Array.from(getDeletedNamesMeta('deleted_classes')),
     deletedSubjects: Array.from(getDeletedNamesMeta('deleted_subjects')),
     passwordHashes,
+    sessionSecret: getSessionSigningSecret(),
+    sessions: activeSessionRows.map((s) => ({
+      token: String(s.token),
+      userId: String(s.user_id),
+      expiresAt: String(s.expires_at),
+      createdAt: String(s.created_at),
+    })),
   };
 }
 
@@ -1949,6 +1985,28 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
     db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
       String(Number(payload.rev || 1))
     );
+    if (typeof payload.sessionSecret === 'string' && payload.sessionSecret.trim().length >= 32) {
+      db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('session_signing_secret', ?)").run(
+        payload.sessionSecret.trim()
+      );
+    }
+    if (Array.isArray(payload.sessions)) {
+      const now = nowIso();
+      db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+      const insertSess = db.prepare(
+        `INSERT OR REPLACE INTO sessions (token, user_id, expires_at, created_at)
+         VALUES (?, ?, ?, ?)`
+      );
+      for (const s of payload.sessions) {
+        if (!s || !s.token || !s.userId || !s.expiresAt || s.expiresAt <= now) continue;
+        insertSess.run(
+          String(s.token),
+          String(s.userId),
+          String(s.expiresAt),
+          String(s.createdAt || now)
+        );
+      }
+    }
 
     db.exec('COMMIT');
   } catch (err) {

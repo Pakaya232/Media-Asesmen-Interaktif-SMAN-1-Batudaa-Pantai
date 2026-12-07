@@ -9,6 +9,7 @@ export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserAccount | null>(null);
   const [restoring, setRestoring] = useState(true);
+  const [sessionNotice, setSessionNotice] = useState<string>('');
 
   useEffect(() => {
     let active = true;
@@ -32,8 +33,15 @@ export default function App() {
   }, []);
 
   const handleLoginSuccess = (newToken: string, loggedUser: UserAccount) => {
+    setSessionNotice('');
     setToken(newToken);
     setUser(loggedUser);
+  };
+
+  const handleSessionExpired = (reason?: string) => {
+    setToken(null);
+    setUser(null);
+    setSessionNotice(reason || 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.');
   };
 
   const handleLogout = async () => {
@@ -46,6 +54,7 @@ export default function App() {
         // ignore logout error
       }
     }
+    setSessionNotice('');
     setToken(null);
     setUser(null);
   };
@@ -59,11 +68,18 @@ export default function App() {
   }
 
   if (!token || !user) {
-    return <LoginPortal onLoginSuccess={handleLoginSuccess} />;
+    return <LoginPortal onLoginSuccess={handleLoginSuccess} initialError={sessionNotice} />;
   }
 
   if (user.role === 'student') {
-    return <StudentAssessmentPortal token={token} currentUser={user} onLogout={handleLogout} />;
+    return (
+      <StudentAssessmentPortal
+        token={token}
+        currentUser={user}
+        onLogout={handleLogout}
+        onSessionExpired={handleSessionExpired}
+      />
+    );
   }
 
   return (
@@ -71,6 +87,7 @@ export default function App() {
       token={token}
       currentUser={user}
       onLogout={handleLogout}
+      onSessionExpired={handleSessionExpired}
       onUserUpdated={(updated) => setUser(updated)}
     />
   );
