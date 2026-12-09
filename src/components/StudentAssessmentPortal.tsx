@@ -15,6 +15,8 @@ import {
   LogOut,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
+  Wifi,
   X,
 } from 'lucide-react';
 import type {
@@ -80,13 +82,14 @@ export function StudentAssessmentPortal({
   const [phase, setPhase] = useState<'loading' | 'entry' | 'exam' | 'result'>('loading');
 
   // Entry Form State
-  const defaultUserClass = currentUser.classes[0] || DEFAULT_CLASSES[3] || 'XI-IPS-1';
+  const defaultUserClass = currentUser.classes[0] || DEFAULT_CLASSES[0] || 'XA';
   const [studentName, setStudentName] = useState(currentUser.fullName);
   const [className, setClassName] = useState(defaultUserClass);
   const [absentNumber, setAbsentNumber] = useState('');
   const [tokenCode, setTokenCode] = useState('');
   const [entryError, setEntryError] = useState('');
   const [submittingEntry, setSubmittingEntry] = useState(false);
+  const [entryLogoFailed, setEntryLogoFailed] = useState(false);
 
   const [serverClasses, setServerClasses] = useState<string[]>(DEFAULT_CLASSES);
   const [remedialEntryNotice, setRemedialEntryNotice] = useState<{
@@ -126,6 +129,9 @@ export function StudentAssessmentPortal({
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [hasUnsyncedDraft, setHasUnsyncedDraft] = useState(false);
+  const [wifiSetupRemainingSec, setWifiSetupRemainingSec] = useState(0);
+  const [wifiSetupUsesCount, setWifiSetupUsesCount] = useState(0);
+  const [networkSafeNotice, setNetworkSafeNotice] = useState('');
 
   const deviceType = useMemo(() => detectDeviceType(), []);
   const lastCheatTimestampRef = useRef(0);
@@ -134,11 +140,31 @@ export function StudentAssessmentPortal({
   const remainingSecRef = useRef(remainingTestSec);
   const indexRef = useRef(currentIndex);
   const autoTimeoutTriggeredRef = useRef(false);
+  const submittingExamRef = useRef(false);
+  const isOnlineRef = useRef(isOnline);
+  const lastOfflineAtRef = useRef(0);
+  const lastNetworkEventAtRef = useRef(0);
+  const wifiSetupUntilRef = useRef(0);
+  const baselineScreenHeightRef = useRef(
+    typeof window !== 'undefined' ? window.innerHeight : 0
+  );
+  const pendingLeaveRef = useRef<{
+    kind: 'TAB_SWITCH' | 'WINDOW_BLUR';
+    startedAt: number;
+    wasOfflineOrRecent: boolean;
+    networkChanged: boolean;
+    quickSettingsCandidate: boolean;
+    wifiMode: boolean;
+    timerId: number | null;
+    finalized: boolean;
+  } | null>(null);
+  const returnCheckTimerRef = useRef<number | null>(null);
 
   attemptRef.current = attempt;
   answersRef.current = answers;
   remainingSecRef.current = remainingTestSec;
   indexRef.current = currentIndex;
+  isOnlineRef.current = isOnline;
 
   // Keep WebSocket connected for real-time online presence
   useRealtimeWebSocket(token, () => {});
@@ -187,7 +213,11 @@ export function StudentAssessmentPortal({
       setWindowBlurred(false);
       setWarningModal(null);
       setNavigationNotice('');
+      setNetworkSafeNotice('');
       setQuestionNavOpen(false);
+      wifiSetupUntilRef.current = 0;
+      setWifiSetupRemainingSec(0);
+      setWifiSetupUsesCount(0);
       autoTimeoutTriggeredRef.current = false;
 
       if (Array.isArray(res.completedGroups)) {
@@ -364,7 +394,15 @@ export function StudentAssessmentPortal({
       saveDraftLocally(att.id, payloadAnswers, payloadRemaining, payloadIndex);
 
       try {
-        await apiFetch('/api/exam/save-progress', token, {
+        const res = await apiFetch<{
+          ok?: boolean;
+          finalized?: boolean;
+          mode?: string;
+          attempt?: ExamAttempt;
+          allAttempts?: ExamAttempt[];
+          completedGroups?: CompletedSubjectGroup[];
+          questions?: StudentQuestionView[];
+        }>('/api/exam/save-progress', token, {
           method: 'POST',
           keepalive: useKeepalive,
           body: JSON.stringify({
@@ -376,39 +414,78 @@ export function StudentAssessmentPortal({
           }),
         });
         setHasUnsyncedDraft(false);
+        if (res.finalized && res.attempt) {
+          clearDraftLocally(att.id);
+          hydrateExamState({
+            mode: res.mode || 'result',
+            attempt: res.attempt,
+            allAttempts: res.allAttempts,
+            completedGroups: res.completedGroups,
+            questions: res.questions || questions,
+          });
+        }
       } catch {
         setHasUnsyncedDraft(true);
       }
     },
-    [token, deviceType, saveDraftLocally]
+    [token, deviceType, saveDraftLocally, clearDraftLocally, hydrateExamState, questions]
   );
 
-  // Sync queued answers automatically whenever internet reconnects or page unloads
+  // Sync queued answers automatically whenever internet reconnects, page unloads, or network switches
   useEffect(() => {
+    const markNetworkAdjustment = () => {
+      lastNetworkEventAtRef.current = Date.now();
+      if (pendingLeaveRef.current) {
+        pendingLeaveRef.current.networkChanged = true;
+        if (pendingLeaveRef.current.timerId !== null) {
+          window.clearTimeout(pendingLeaveRef.current.timerId);
+          pendingLeaveRef.current.timerId = null;
+        }
+      }
+    };
+
     const handleOnline = () => {
       setIsOnline(true);
+      isOnlineRef.current = true;
+      markNetworkAdjustment();
       syncProgressToServer();
     };
     const handleOffline = () => {
       setIsOnline(false);
+      isOnlineRef.current = false;
+      lastOfflineAtRef.current = Date.now();
+      markNetworkAdjustment();
+    };
+    const handleConnectionChange = () => {
+      markNetworkAdjustment();
     };
     const handlePageHide = () => {
       syncProgressToServer(undefined, undefined, true);
     };
+
+    type NetworkConnectionLike = {
+      addEventListener?: (type: string, cb: () => void) => void;
+      removeEventListener?: (type: string, cb: () => void) => void;
+    };
+    const navConn = (navigator as Navigator & { connection?: NetworkConnectionLike }).connection;
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('pagehide', handlePageHide);
+    navConn?.addEventListener?.('change', handleConnectionChange);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('pagehide', handlePageHide);
+      navConn?.removeEventListener?.('change', handleConnectionChange);
     };
   }, [syncProgressToServer]);
 
   const handleFinishExam = useCallback(
     async (reason = 'Tidak dikerjakan', autoTimeout = false) => {
       const att = attemptRef.current;
-      if (!att || submittingExam) return;
+      if (!att || submittingExamRef.current) return;
+      submittingExamRef.current = true;
       setSubmittingExam(true);
       setConfirmFinishOpen(false);
       setWindowBlurred(false);
@@ -424,7 +501,7 @@ export function StudentAssessmentPortal({
           body: JSON.stringify({
             attemptId: att.id,
             answers: answersRef.current,
-            remainingSeconds: Math.max(0, remainingSecRef.current),
+            remainingSeconds: autoTimeout ? 0 : Math.max(0, remainingSecRef.current),
             reason,
             autoTimeout,
           }),
@@ -436,10 +513,11 @@ export function StudentAssessmentPortal({
         const msg = err instanceof Error ? err.message : 'Gagal mengumpulkan jawaban.';
         setNavigationNotice(msg);
       } finally {
+        submittingExamRef.current = false;
         setSubmittingExam(false);
       }
     },
-    [token, submittingExam, hydrateExamState, clearDraftLocally]
+    [token, hydrateExamState, clearDraftLocally]
   );
 
   const reportCheatEvent = useCallback(
@@ -571,34 +649,245 @@ export function StudentAssessmentPortal({
     return () => window.clearInterval(interval);
   }, [phase, questions.length, handleFinishExam, syncProgressToServer]);
 
+  // Countdown for explicit Wi-Fi / Phone Settings grace window
+  useEffect(() => {
+    if (wifiSetupRemainingSec <= 0) return;
+    const id = window.setInterval(() => {
+      const rem = Math.max(0, Math.ceil((wifiSetupUntilRef.current - Date.now()) / 1000));
+      setWifiSetupRemainingSec(rem);
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [wifiSetupRemainingSec]);
+
+  const showSafeNetworkNotice = useCallback((msg: string) => {
+    setNetworkSafeNotice(msg);
+    window.setTimeout(() => {
+      setNetworkSafeNotice((cur) => (cur === msg ? '' : cur));
+    }, 4500);
+  }, []);
+
+  const activateWifiSetupMode = useCallback(() => {
+    if (!isOnlineRef.current) {
+      showSafeNetworkNotice(
+        'Koneksi sedang terputus — Anda aman membuka Pengaturan Cepat (Quick Settings) atau Pengaturan Ponsel untuk menyetel Wi-Fi/Data.'
+      );
+      return;
+    }
+    if (wifiSetupUsesCount >= 3) {
+      setNavigationNotice(
+        'Batas fitur Setel Wi-Fi manual (3x) saat terhubung sudah terpakai. Jika koneksi terputus, pengecualian tetap aktif otomatis.'
+      );
+      return;
+    }
+    wifiSetupUntilRef.current = Date.now() + 45000;
+    setWifiSetupRemainingSec(45);
+    setWifiSetupUsesCount((c) => c + 1);
+  }, [wifiSetupUsesCount, showSafeNetworkNotice]);
+
   // Strict Anti-Cheat Listeners (Tab Switch, Window Blur, Copy/Paste, PrintScreen, Context Menu)
+  // Exempts Wi-Fi/data disconnect, Quick Settings panel on mobile, and explicit short Phone Settings Wi-Fi adjustment
   useEffect(() => {
     if (phase !== 'exam') {
       setWindowBlurred(false);
+      if (pendingLeaveRef.current?.timerId !== null && pendingLeaveRef.current?.timerId !== undefined) {
+        window.clearTimeout(pendingLeaveRef.current.timerId);
+      }
+      pendingLeaveRef.current = null;
+      if (returnCheckTimerRef.current !== null) {
+        window.clearTimeout(returnCheckTimerRef.current);
+        returnCheckTimerRef.current = null;
+      }
       return;
     }
 
-    // Ensure exam starts cleanly focused whenever entering exam phase
     setWindowBlurred(false);
+    baselineScreenHeightRef.current = window.innerHeight;
+
+    const isMobileOrTablet =
+      deviceType.includes('HP') ||
+      deviceType.includes('Tablet') ||
+      (('ontouchstart' in window || navigator.maxTouchPoints > 0) && window.innerWidth <= 1024);
+
+    const isSplitScreenNow = () => {
+      if (!isMobileOrTablet) return false;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return false;
+      const baseH = baselineScreenHeightRef.current;
+      return baseH > 400 && window.innerHeight < baseH * 0.72;
+    };
+
+    const clearPendingLeave = () => {
+      if (pendingLeaveRef.current?.timerId !== null && pendingLeaveRef.current?.timerId !== undefined) {
+        window.clearTimeout(pendingLeaveRef.current.timerId);
+      }
+      pendingLeaveRef.current = null;
+    };
+
+    const startOrUpgradeLeave = (kind: 'TAB_SWITCH' | 'WINDOW_BLUR') => {
+      const now = Date.now();
+      const wasOfflineOrRecent =
+        !isOnlineRef.current ||
+        now - lastOfflineAtRef.current < 15000 ||
+        now - lastNetworkEventAtRef.current < 8000;
+      const wifiMode = now < wifiSetupUntilRef.current;
+      const quickSettingsCandidate =
+        kind === 'WINDOW_BLUR' &&
+        isMobileOrTablet &&
+        document.visibilityState === 'visible' &&
+        !isSplitScreenNow();
+
+      if (returnCheckTimerRef.current !== null) {
+        window.clearTimeout(returnCheckTimerRef.current);
+        returnCheckTimerRef.current = null;
+      }
+
+      if (pendingLeaveRef.current && !pendingLeaveRef.current.finalized) {
+        const cur = pendingLeaveRef.current;
+        if (kind === 'TAB_SWITCH') {
+          cur.kind = 'TAB_SWITCH';
+          cur.quickSettingsCandidate = false;
+        }
+        cur.wasOfflineOrRecent = cur.wasOfflineOrRecent || wasOfflineOrRecent;
+        cur.wifiMode = cur.wifiMode || wifiMode;
+        if ((cur.wasOfflineOrRecent || cur.networkChanged) && cur.timerId !== null) {
+          window.clearTimeout(cur.timerId);
+          cur.timerId = null;
+        }
+        return;
+      }
+
+      const pending = {
+        kind,
+        startedAt: now,
+        wasOfflineOrRecent,
+        networkChanged: false,
+        quickSettingsCandidate,
+        wifiMode,
+        timerId: null as number | null,
+        finalized: false,
+      };
+      pendingLeaveRef.current = pending;
+
+      if (!wasOfflineOrRecent) {
+        const delayMs = wifiMode
+          ? Math.max(1500, wifiSetupUntilRef.current - now + 500)
+          : quickSettingsCandidate
+            ? 15000
+            : 2200;
+
+        pending.timerId = window.setTimeout(() => {
+          if (pending.finalized || pendingLeaveRef.current !== pending) return;
+          const tNow = Date.now();
+          const networkAdjustedNow =
+            pending.wasOfflineOrRecent ||
+            pending.networkChanged ||
+            !isOnlineRef.current ||
+            tNow - lastNetworkEventAtRef.current < 10000;
+
+          if (networkAdjustedNow) {
+            pending.networkChanged = true;
+            pending.timerId = null;
+            return;
+          }
+
+          pending.finalized = true;
+          pending.timerId = null;
+          reportCheatEvent(
+            pending.kind,
+            pending.kind === 'TAB_SWITCH'
+              ? 'Siswa berpindah tab atau membuka aplikasi lain di luar pengaturan Wi-Fi'
+              : 'Siswa keluar dari jendela aplikasi asesmen di luar pengaturan Wi-Fi'
+          );
+        }, delayMs);
+      }
+    };
+
+    const evaluateReturnFromLeave = () => {
+      setWindowBlurred(false);
+      const pending = pendingLeaveRef.current;
+      if (!pending) return;
+
+      if (pending.timerId !== null) {
+        window.clearTimeout(pending.timerId);
+        pending.timerId = null;
+      }
+      if (pending.finalized) {
+        pendingLeaveRef.current = null;
+        return;
+      }
+
+      if (returnCheckTimerRef.current !== null) {
+        window.clearTimeout(returnCheckTimerRef.current);
+      }
+
+      returnCheckTimerRef.current = window.setTimeout(() => {
+        returnCheckTimerRef.current = null;
+        if (pendingLeaveRef.current !== pending || pending.finalized) return;
+
+        const now = Date.now();
+        const networkAdjusted =
+          pending.wasOfflineOrRecent ||
+          pending.networkChanged ||
+          !isOnlineRef.current ||
+          now - lastNetworkEventAtRef.current < 8000;
+        const quickSettingsSafe =
+          pending.quickSettingsCandidate && now - pending.startedAt <= 15000;
+        const wifiSetupSafe =
+          pending.wifiMode && now <= wifiSetupUntilRef.current + 1500;
+
+        pendingLeaveRef.current = null;
+
+        if (networkAdjusted) {
+          wifiSetupUntilRef.current = 0;
+          setWifiSetupRemainingSec(0);
+          showSafeNetworkNotice(
+            'Penyesuaian Wi-Fi / gangguan koneksi terdeteksi — tidak dihitung sebagai pelanggaran.'
+          );
+          return;
+        }
+        if (quickSettingsSafe) {
+          showSafeNetworkNotice(
+            'Panel Pengaturan Cepat (Quick Settings) terdeteksi — tidak dihitung sebagai pelanggaran.'
+          );
+          return;
+        }
+        if (wifiSetupSafe) {
+          wifiSetupUntilRef.current = 0;
+          setWifiSetupRemainingSec(0);
+          showSafeNetworkNotice(
+            'Pengaturan Wi-Fi selesai — tidak dihitung sebagai pelanggaran.'
+          );
+          return;
+        }
+
+        pending.finalized = true;
+        reportCheatEvent(
+          pending.kind,
+          pending.kind === 'TAB_SWITCH'
+            ? 'Siswa berpindah tab atau membuka aplikasi lain selain Pengaturan Cepat / Wi-Fi'
+            : 'Siswa keluar dari jendela asesmen selain Pengaturan Cepat / Wi-Fi'
+        );
+      }, 350);
+    };
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         setWindowBlurred(true);
         syncProgressToServer(undefined, undefined, true);
-        reportCheatEvent('TAB_SWITCH', 'Siswa berpindah tab atau meminimalkan browser');
+        startOrUpgradeLeave('TAB_SWITCH');
       } else {
-        setWindowBlurred(false);
         syncProgressToServer();
+        evaluateReturnFromLeave();
       }
     };
 
     const onWindowBlur = () => {
       setWindowBlurred(true);
-      reportCheatEvent('WINDOW_BLUR', 'Siswa keluar dari jendela aplikasi asesmen');
+      startOrUpgradeLeave('WINDOW_BLUR');
     };
 
     const onWindowFocus = () => {
-      setWindowBlurred(false);
+      evaluateReturnFromLeave();
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -646,6 +935,11 @@ export function StudentAssessmentPortal({
 
     return () => {
       setWindowBlurred(false);
+      clearPendingLeave();
+      if (returnCheckTimerRef.current !== null) {
+        window.clearTimeout(returnCheckTimerRef.current);
+        returnCheckTimerRef.current = null;
+      }
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
@@ -655,7 +949,7 @@ export function StudentAssessmentPortal({
       document.removeEventListener('paste', onCopyOrPaste, true);
       document.removeEventListener('contextmenu', onContextMenu, true);
     };
-  }, [phase, reportCheatEvent, syncProgressToServer]);
+  }, [phase, deviceType, reportCheatEvent, syncProgressToServer, showSafeNetworkNotice]);
 
   const currentQuestion = questions[currentIndex] || null;
   const currentAnswer = currentQuestion ? answers[currentQuestion.id] : undefined;
@@ -803,7 +1097,7 @@ export function StudentAssessmentPortal({
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
         <header className="bg-white border-b border-slate-200 px-6 py-4">
-          <div className="max-w-5xl mx-auto flex items-center justify-between gap-6">
+          <div className="max-w-6xl mx-auto flex items-center justify-between gap-6">
             <span className="font-display text-lg font-bold text-slate-900">
               SMAN 1 Batudaa Pantai
             </span>
@@ -840,112 +1134,168 @@ export function StudentAssessmentPortal({
           </div>
         </header>
 
-        <main className="flex-1 flex items-center justify-center p-6">
-          <div className="w-full max-w-xl bg-white border border-slate-200 rounded-2xl p-8 space-y-6">
-            <div>
-              <p className="text-xs font-semibold text-sky-700">Portal Peserta Didik · TKA</p>
-              <h1 className="font-display text-2xl font-bold text-slate-900 mt-1">
-                {remedialEntryNotice
-                  ? `Masuk Kembali dengan Token — Status Remedial ${remedialEntryNotice.nextRemedialNum}`
-                  : 'Pengisian Data & Token Mata Pelajaran'}
-              </h1>
-              <p className="text-sm text-slate-500 mt-1">
-                Masukkan token terbaru yang diberikan Guru (token diperbarui otomatis setiap 10 menit).
-              </p>
-            </div>
-
-            {remedialEntryNotice && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
-                <p className="font-bold">
-                  Rekap {remedialEntryNotice.attemptLabel} ({remedialEntryNotice.subject} · Skor:{' '}
-                  {remedialEntryNotice.score.toFixed(1)}) Sudah Tersimpan
-                </p>
-                <p>
-                  Masukkan Token Mata Pelajaran terbaru di bawah untuk langsung mengerjakan seluruh soal dengan status{' '}
-                  <strong>Remedial {remedialEntryNotice.nextRemedialNum}</strong>.
-                </p>
-              </div>
-            )}
-
-            {entryError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                {entryError}
-              </div>
-            )}
-
-            <form onSubmit={handleEnterExam} className="space-y-4">
+        <main className="flex-1 flex items-center justify-center p-6 md:p-10">
+          <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+            {/* Institutional Brief Card */}
+            <section className="lg:col-span-6 bg-slate-900 text-white rounded-2xl p-8 md:p-10 flex flex-col justify-between">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap</label>
-                <input
-                  type="text"
-                  required
-                  value={studentName}
-                  onChange={(e) => setStudentName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm"
-                />
+                <div className="flex items-center gap-4 mb-8">
+                  {!entryLogoFailed ? (
+                    <img
+                      src="/src/assets/images/school_emblem_batudaa_1796278720127.jpg"
+                      alt="Logo SMAN 1 Batudaa Pantai"
+                      referrerPolicy="no-referrer"
+                      onError={() => setEntryLogoFailed(true)}
+                      className="h-16 w-16 rounded-xl object-cover bg-white p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="h-16 w-16 rounded-xl bg-sky-600 flex items-center justify-center shrink-0">
+                      <ShieldCheck className="h-8 w-8 text-white" />
+                    </div>
+                  )}
+                  <div>
+                    <p className="text-xs font-medium tracking-wide text-sky-300">
+                      Kabupaten Gorontalo · Media Asesmen Digital
+                    </p>
+                    <h1 className="font-display text-2xl md:text-3xl font-bold tracking-tight text-white">
+                      Media Asesmen Interaktif TKA
+                    </h1>
+                  </div>
+                </div>
+
+                <p className="text-slate-300 text-base leading-relaxed max-w-xl mb-8">
+                  Platform evaluasi akademik terpadu SMAN 1 Batudaa Pantai dengan format soal Tes Kemampuan Akademik (TKA), pemantauan peserta secara langsung di seluruh perangkat dan papan interaktif digital, serta rekap nilai permanen.
+                </p>
+
+                <div className="border-t border-slate-800 pt-6">
+                  <div>
+                    <p className="text-sm font-semibold text-white">Peserta Didik</p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Soal &amp; opsi acak, lanjut otomatis saat terputus, remedial, &amp; kartu PDF.
+                    </p>
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Kelas</label>
-                  <select
-                    value={className}
-                    onChange={(e) => setClassName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
-                  >
-                    {classOptions.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+              <div className="mt-8 pt-5 border-t border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-400">
+                <span>6 Bentuk Soal TKA</span>
+                <span aria-hidden="true">·</span>
+                <span>Anti Copy-Paste &amp; Screenshot</span>
+                <span aria-hidden="true">·</span>
+                <span>Batas 3x Keluar Tab</span>
+                <span aria-hidden="true">·</span>
+                <span>Canva Sheet Export</span>
+              </div>
+            </section>
+
+            {/* Right Student Data & Token Entry Card */}
+            <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 flex flex-col justify-center">
+              <div>
+                <p className="text-xs font-semibold text-sky-700">Portal Peserta Didik · TKA</p>
+                <h2 className="font-display text-2xl font-bold text-slate-900 mt-1">
+                  {remedialEntryNotice
+                    ? `Masuk Kembali dengan Token — Status Remedial ${remedialEntryNotice.nextRemedialNum}`
+                    : 'Pengisian Data & Token Mata Pelajaran'}
+                </h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  Masukkan token terbaru yang diberikan Guru atau Admin mata pelajaran.
+                </p>
+              </div>
+
+              {remedialEntryNotice && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
+                  <p className="font-bold">
+                    Rekap {remedialEntryNotice.attemptLabel} ({remedialEntryNotice.subject} · Skor:{' '}
+                    {remedialEntryNotice.score.toFixed(1)}) Sudah Tersimpan
+                  </p>
+                  <p>
+                    Masukkan Token Mata Pelajaran terbaru di bawah untuk langsung mengerjakan seluruh soal dengan status{' '}
+                    <strong>Remedial {remedialEntryNotice.nextRemedialNum}</strong>.
+                  </p>
                 </div>
+              )}
+
+              {entryError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                  {entryError}
+                </div>
+              )}
+
+              <form onSubmit={handleEnterExam} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor Absen</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap</label>
                   <input
                     type="text"
                     required
-                    value={absentNumber}
-                    onChange={(e) => setAbsentNumber(e.target.value)}
-                    placeholder="Contoh: 07"
-                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm font-mono"
+                    value={studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Token Mata Pelajaran
-                </label>
-                <div className="relative">
-                  <KeyRound className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    value={tokenCode}
-                    onChange={(e) => setTokenCode(e.target.value.toUpperCase())}
-                    placeholder="Masukkan 6 digit token (berlaku 10 menit)"
-                    className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2.5 text-sm font-mono uppercase tracking-widest"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Kelas</label>
+                    <select
+                      value={className}
+                      onChange={(e) => setClassName(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
+                    >
+                      {classOptions.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor Absen</label>
+                    <input
+                      type="text"
+                      required
+                      value={absentNumber}
+                      onChange={(e) => setAbsentNumber(e.target.value)}
+                      placeholder="Contoh: 07"
+                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm font-mono"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 space-y-1">
-                <p className="font-semibold text-slate-800">Ketentuan Pelaksanaan Asesmen TKA:</p>
-                <p>• Soal dan pilihan jawaban diacak berbeda untuk setiap peserta didik.</p>
-                <p>• Durasi waktu tes berlaku untuk keseluruhan soal sesuai pengaturan Guru/Admin.</p>
-                <p>• Dilarang menyalin (copy-paste), screenshot, atau keluar tab (1x: -1 mnt, 2x: sisa 45 dtk, 3x: selesai otomatis).</p>
-                <p>• Progres jawaban dan sisa waktu tersimpan permanen jika terjadi gangguan jaringan.</p>
-              </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Token Mata Pelajaran
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      value={tokenCode}
+                      onChange={(e) => setTokenCode(e.target.value.toUpperCase())}
+                      placeholder="Masukkan 6 digit token dari Guru / Admin"
+                      className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2.5 text-sm font-mono uppercase tracking-widest"
+                    />
+                  </div>
+                </div>
 
-              <button
-                type="submit"
-                disabled={submittingEntry}
-                className="w-full rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-              >
-                {submittingEntry ? 'Memeriksa Token...' : 'Mulai Mengerjakan Soal TKA'}
-              </button>
-            </form>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 space-y-1">
+                  <p className="font-semibold text-slate-800">Ketentuan Pelaksanaan Asesmen TKA:</p>
+                  <p>• Soal dan pilihan jawaban diacak berbeda untuk setiap peserta didik.</p>
+                  <p>• Durasi waktu tes berlaku untuk keseluruhan soal sesuai pengaturan Guru/Admin.</p>
+                  <p>• Menyetel Wi-Fi / data yang terputus lewat Panel Pengaturan Cepat (Quick Settings) atau Pengaturan Ponsel (izin Setel Wi-Fi 45 detik) tidak dianggap pelanggaran.</p>
+                  <p>• Membuka tab/aplikasi lain, menyalin (copy-paste), screenshot, atau keluar layar di luar pengaturan Wi-Fi tetap tercatat sebagai pelanggaran (1x: -1 mnt, 2x: sisa 45 dtk, 3x: selesai otomatis).</p>
+                  <p>• Progres jawaban dan sisa waktu tersimpan permanen jika terjadi gangguan jaringan.</p>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submittingEntry}
+                  className="w-full rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {submittingEntry ? 'Memeriksa Token...' : 'Mulai Mengerjakan Soal TKA'}
+                </button>
+              </form>
+            </section>
           </div>
         </main>
       </div>
@@ -963,7 +1313,8 @@ export function StudentAssessmentPortal({
     const latestAttempt = sortedAttempts[sortedAttempts.length - 1] || attempt;
 
     const isPassed = latestAttempt.score >= 70;
-    const canRemedial = !isPassed && latestAttempt.attemptNumber < 4;
+    const isTerminatedCheat = latestAttempt.status === 'terminated_cheat';
+    const canRemedial = isTerminatedCheat && latestAttempt.attemptNumber < 4;
     const predicate = computeGradePredicate(latestAttempt.score);
     const latestCompletion = describeAttemptCompletion(latestAttempt);
     const certNumber = `SERT-TKA/${new Date().getFullYear()}/${latestAttempt.id.slice(-6).toUpperCase()}`;
@@ -998,26 +1349,30 @@ export function StudentAssessmentPortal({
         <header className="bg-white border-b border-slate-200 px-6 py-4 sticky top-0 z-20">
           <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">
             <span className="font-display text-lg font-bold text-slate-900">
-              SMAN 1 Batudaa Pantai — Sertifikat &amp; Transkrip TKA
+              {isTerminatedCheat
+                ? 'SMAN 1 Batudaa Pantai — Status Remedial TKA'
+                : 'SMAN 1 Batudaa Pantai — Sertifikat & Transkrip TKA'}
             </span>
             <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() =>
-                  downloadStudentResultPdf(
-                    latestAttempt.studentName,
-                    latestAttempt.studentUsername,
-                    latestAttempt.className,
-                    latestAttempt.absentNumber,
-                    latestAttempt.subject,
-                    sortedAttempts,
-                    transcriptGroups
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
-              >
-                <FileText className="h-3.5 w-3.5" /> Unduh Sertifikat &amp; Transkrip (PDF)
-              </button>
+              {!isTerminatedCheat && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadStudentResultPdf(
+                      latestAttempt.studentName,
+                      latestAttempt.studentUsername,
+                      latestAttempt.className,
+                      latestAttempt.absentNumber,
+                      latestAttempt.subject,
+                      sortedAttempts,
+                      transcriptGroups
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <FileText className="h-3.5 w-3.5" /> Unduh Sertifikat &amp; Transkrip (PDF)
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1037,7 +1392,7 @@ export function StudentAssessmentPortal({
                 onClick={onLogout}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
-                <LogOut className="h-3.5 w-3.5" /> Keluar Portal
+                <LogOut className="h-3.5 w-3.5" /> Kembali ke Halaman Login
               </button>
             </div>
           </div>
@@ -1082,7 +1437,83 @@ export function StudentAssessmentPortal({
             </div>
           )}
 
-          {/* COMBINED CERTIFICATE & ACADEMIC TRANSCRIPT DOCUMENT */}
+          {/* TERMINATED CHEAT / REMEDIAL LOCK SCREEN (NO CERTIFICATE DISPLAYED PER RULE #12) */}
+          {isTerminatedCheat ? (
+            <section className="bg-white border-2 border-red-300 rounded-2xl p-6 sm:p-8 space-y-6">
+              <div className="flex flex-col items-center text-center space-y-2 border-b border-red-100 pb-6">
+                <div className="h-14 w-14 rounded-2xl bg-red-100 text-red-700 flex items-center justify-center">
+                  <ShieldAlert className="h-7 w-7" />
+                </div>
+                <p className="text-xs font-bold tracking-wider text-red-700 uppercase">
+                  Asesmen Dihentikan Paksa · Sertifikat Tidak Diterbitkan
+                </p>
+                <h1 className="font-display text-2xl font-bold text-slate-900">
+                  {latestCompletion.label}
+                </h1>
+                <p className="text-sm text-slate-600 max-w-2xl">
+                  {latestCompletion.detail} Sesuai aturan sekolah, peserta didik yang dihentikan karena kecurangan tidak menerima sertifikat dan wajib mengikuti ujian ulang (Remedial).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="text-slate-500">Peserta &amp; Kelas</p>
+                  <p className="font-bold text-slate-900 mt-1">
+                    {latestAttempt.studentName} ({latestAttempt.className})
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <p className="text-slate-500">Mata Pelajaran &amp; Tahap</p>
+                  <p className="font-bold text-slate-900 mt-1">
+                    {latestAttempt.subject} · {latestAttempt.attemptLabel}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+                  <p className="text-red-700">Pelanggaran Tercatat</p>
+                  <p className="font-mono font-bold text-red-900 mt-1">
+                    {latestAttempt.cheatCount}/3 · Terjawab {countAttemptAnswered(latestAttempt)}/{latestAttempt.questionOrder.length}
+                  </p>
+                </div>
+              </div>
+
+              {canRemedial ? (
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleStartRemedial(latestAttempt.subject, latestAttempt.className)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-6 py-3 text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" /> Kerjakan Remedial Sekarang (Tahap {latestAttempt.attemptNumber})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAbsentNumber(latestAttempt.absentNumber || '');
+                      setClassName(latestAttempt.className);
+                      setTokenCode('');
+                      setWindowBlurred(false);
+                      setRemedialEntryNotice({
+                        subject: latestAttempt.subject,
+                        className: latestAttempt.className,
+                        attemptLabel: latestAttempt.attemptLabel,
+                        score: latestAttempt.score,
+                        nextRemedialNum: latestAttempt.attemptNumber,
+                      });
+                      setPhase('entry');
+                    }}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <KeyRound className="h-4 w-4" /> Atau Masuk dengan Token Baru
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-center text-xs font-semibold text-red-900">
+                  Batas maksimal Remedial 1, 2, dan 3 telah tercapai. Hubungi Guru mata pelajaran atau Admin sekolah.
+                </div>
+              )}
+            </section>
+          ) : (
+          /* COMBINED CERTIFICATE & ACADEMIC TRANSCRIPT DOCUMENT (SHOWN FOR ALL COMPLETED NORMAL / TIMEOUT / TEACHER-FINISHED EXAMS) */
           <article className="bg-white border-2 border-slate-900 rounded-2xl p-2 shadow-xs">
             <div className="border border-slate-300 rounded-xl overflow-hidden">
               {/* Institutional Certificate Masthead */}
@@ -1190,18 +1621,12 @@ export function StudentAssessmentPortal({
                       >
                         {isPassed
                           ? 'Dinyatakan TUNTAS / LULUS (KKM >= 70)'
-                          : 'Belum Tuntas (< 70) · Wajib Remedial'}
+                          : 'Selesai Dikerjakan (< 70)'}
                       </p>
                     </div>
                   </div>
 
-                  {latestAttempt.status === 'terminated_cheat' && (
-                    <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900">
-                      Sesi ini diselesaikan otomatis oleh sistem karena mencapai batas 3x keluar dari halaman/tab asesmen. Nilai tetap tercatat pada transkrip; untuk mengulang Anda perlu memasukkan Token kembali dengan status Remedial.
-                    </div>
-                  )}
-
-                  {/* Quick Remedial / PDF Action Bar */}
+                  {/* PDF & Navigation Action Bar */}
                   <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                     <button
                       type="button"
@@ -1220,43 +1645,13 @@ export function StudentAssessmentPortal({
                     >
                       <FileText className="h-4 w-4" /> Unduh Sertifikat &amp; Transkrip Nilai (PDF)
                     </button>
-
-                    {latestAttempt.status === 'terminated_cheat' && latestAttempt.attemptNumber < 4 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAbsentNumber(latestAttempt.absentNumber || '');
-                          setClassName(latestAttempt.className);
-                          setTokenCode('');
-                          setWindowBlurred(false);
-                          setRemedialEntryNotice({
-                            subject: latestAttempt.subject,
-                            className: latestAttempt.className,
-                            attemptLabel: latestAttempt.attemptLabel,
-                            score: latestAttempt.score,
-                            nextRemedialNum: latestAttempt.attemptNumber,
-                          });
-                          setPhase('entry');
-                        }}
-                        className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
-                      >
-                        <KeyRound className="h-4 w-4" /> Kembali Isi Token (Status Remedial{' '}
-                        {latestAttempt.attemptNumber})
-                      </button>
-                    ) : (
-                      canRemedial && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleStartRemedial(latestAttempt.subject, latestAttempt.className)
-                          }
-                          className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
-                        >
-                          <RotateCcw className="h-4 w-4" /> Kerjakan Remedial (Tahap{' '}
-                          {latestAttempt.attemptNumber})
-                        </button>
-                      )
-                    )}
+                    <button
+                      type="button"
+                      onClick={onLogout}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <LogOut className="h-4 w-4" /> Kembali ke Halaman Login
+                    </button>
                   </div>
                 </div>
 
@@ -1331,7 +1726,7 @@ export function StudentAssessmentPortal({
                                     gScore >= 70 ? 'text-emerald-700' : 'text-amber-700'
                                   }`}
                                 >
-                                  {gScore >= 70 ? 'Tuntas (>=70)' : 'Remedial (<70)'}
+                                  {gScore >= 70 ? 'Tuntas (>=70)' : 'Selesai (<70)'}
                                 </p>
                                 {gComp && (
                                   <p className="text-[11px] text-slate-500">{gComp.shortLabel}</p>
@@ -1474,6 +1869,17 @@ export function StudentAssessmentPortal({
               </div>
             </div>
           </article>
+          )}
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1 pb-4">
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" /> Kembali ke Halaman Login
+            </button>
+          </div>
         </main>
       </div>
     );
@@ -1545,6 +1951,20 @@ export function StudentAssessmentPortal({
 
             <button
               type="button"
+              onClick={activateWifiSetupMode}
+              title="Aktifkan izin sementara untuk menyetel Wi-Fi / Data melalui Pengaturan Cepat atau Pengaturan Ponsel"
+              className={`rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border cursor-pointer ${
+                wifiSetupRemainingSec > 0
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                  : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <Wifi className="h-3.5 w-3.5" />
+              {wifiSetupRemainingSec > 0 ? `Setel Wi-Fi (${wifiSetupRemainingSec}d)` : 'Setel Wi-Fi'}
+            </button>
+
+            <button
+              type="button"
               disabled={isFinishLockedByWaitTimer}
               onClick={attemptFinishFlow}
               className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
@@ -1587,7 +2007,33 @@ export function StudentAssessmentPortal({
 
       {(!isOnline || hasUnsyncedDraft) && (
         <div className="bg-amber-600 text-white text-xs font-semibold text-center py-2 px-4">
-          Gangguan koneksi terdeteksi — jawaban &amp; sisa waktu tes Anda tersimpan aman di perangkat dan otomatis tersinkron ke server saat koneksi pulih.
+          Gangguan koneksi terdeteksi — Anda bebas menyetel Wi-Fi / Data melalui Pengaturan Cepat atau Pengaturan Ponsel tanpa dianggap pelanggaran. Jawaban &amp; sisa waktu tetap tersimpan aman di perangkat.
+        </div>
+      )}
+
+      {wifiSetupRemainingSec > 0 && (
+        <div className="bg-sky-700 text-white text-xs font-medium py-2 px-4">
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>Mode Setel Wi-Fi Aktif ({wifiSetupRemainingSec} detik):</strong> Silakan buka Panel Pengaturan Cepat (Quick Settings) atau Pengaturan Ponsel untuk menyetel Wi-Fi/Data. Membuka aplikasi lain tetap dianggap pelanggaran.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                wifiSetupUntilRef.current = 0;
+                setWifiSetupRemainingSec(0);
+              }}
+              className="underline text-[11px] font-semibold shrink-0 cursor-pointer"
+            >
+              Selesai
+            </button>
+          </div>
+        </div>
+      )}
+
+      {networkSafeNotice && (
+        <div className="bg-emerald-700 text-white text-xs font-semibold text-center py-2 px-4">
+          {networkSafeNotice}
         </div>
       )}
 

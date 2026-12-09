@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRightLeft,
   BookOpen,
   CheckCircle2,
-  Clock,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Database,
   Download,
@@ -19,6 +21,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -128,14 +131,13 @@ export function StaffDashboard({
   const [customClassInput, setCustomClassInput] = useState('');
   const [formSubmitting, setFormSubmitting] = useState(false);
 
-  // Token Form State (Per-test durationMinutes + continuous 10-minute pure duration countdown)
+  // Token Form State (Manual refresh — no expiry timer)
   const [tokenSubject, setTokenSubject] = useState(currentUser.subjects[0] || DEFAULT_SUBJECTS[0]);
-  const [tokenClass, setTokenClass] = useState(currentUser.classes[0] || DEFAULT_CLASSES[0]);
+  const [tokenClass, setTokenClass] = useState(currentUser.classes[0] || DEFAULT_CLASSES[0] || 'XA');
   const [tokenDurationMinutes, setTokenDurationMinutes] = useState<number>(60);
-  const [tokenCountdowns, setTokenCountdowns] = useState<Record<string, number>>({});
   const [editingTokenDurId, setEditingTokenDurId] = useState<string | null>(null);
   const [editingTokenDurValue, setEditingTokenDurValue] = useState<number>(60);
-  const tokenRotationSyncRef = useRef<number>(0);
+  const [regeneratingAllTokens, setRegeneratingAllTokens] = useState(false);
 
   // Question & Bulk Student Modals
   const [qModalOpen, setQModalOpen] = useState(false);
@@ -143,6 +145,52 @@ export function StaffDashboard({
   const [wordModalOpen, setWordModalOpen] = useState(false);
   const [bulkStudentModalOpen, setBulkStudentModalOpen] = useState(false);
   const [studentClassFilter, setStudentClassFilter] = useState('');
+
+  // Search, Filter, Sort & Bulk Selection Controls (All Data)
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [teacherSubjectFilter, setTeacherSubjectFilter] = useState('');
+  const [teacherClassFilter, setTeacherClassFilter] = useState('');
+  const [teacherStatusFilter, setTeacherStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [teacherSortBy, setTeacherSortBy] = useState<'name_asc' | 'name_desc' | 'status'>('name_asc');
+  const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
+
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentStatusFilter, setStudentStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [studentSortBy, setStudentSortBy] = useState<'name_asc' | 'name_desc' | 'class' | 'username'>('class');
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+
+  const [tokenSearch, setTokenSearch] = useState('');
+  const [tokenSubjectFilter, setTokenSubjectFilter] = useState('');
+  const [tokenClassFilter, setTokenClassFilter] = useState('');
+  const [tokenStatusFilter, setTokenStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [tokenSortBy, setTokenSortBy] = useState<'subject_asc' | 'class_asc' | 'questions_desc' | 'status'>('subject_asc');
+  const [selectedTokenIds, setSelectedTokenIds] = useState<string[]>([]);
+
+  const [questionSearch, setQuestionSearch] = useState('');
+  const [questionTypeFilter, setQuestionTypeFilter] = useState('');
+  const [questionSortBy, setQuestionSortBy] = useState<'newest' | 'oldest' | 'class' | 'type'>('class');
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
+  const [expandedSubjects, setExpandedSubjects] = useState<Record<string, boolean>>({});
+
+  // Bulk Action Modals & Monitoring Action Busy States
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkDeleteModal, setBulkDeleteModal] = useState<{
+    kind: 'teachers' | 'students' | 'tokens' | 'questions';
+    ids: string[];
+    label: string;
+  } | null>(null);
+  const [moveStudentsModal, setMoveStudentsModal] = useState<{
+    ids: string[];
+    targetClass: string;
+    singleName?: string;
+  } | null>(null);
+  const [moveQuestionsModal, setMoveQuestionsModal] = useState<{
+    ids: string[];
+    targetSubject: string;
+    targetClassName: string;
+    sourceLabel?: string;
+  } | null>(null);
+  const [busyAttemptIds, setBusyAttemptIds] = useState<Record<string, boolean>>({});
 
   // Dynamic Class & Subject Management (Admin & Guru)
   const [classList, setClassList] = useState<string[]>(DEFAULT_CLASSES);
@@ -272,15 +320,6 @@ export function StaffDashboard({
       setUsers(boot.users);
       setQuestions(boot.questions);
       setTokens(boot.tokens);
-      setTokenCountdowns(() => {
-        const next: Record<string, number> = {};
-        for (const tk of boot.tokens) {
-          next[tk.id] = tk.isActive
-            ? Math.max(0, Math.min(600, tk.remainingSeconds ?? 600))
-            : 0;
-        }
-        return next;
-      });
       setMonitorStudents(boot.monitor.students);
       setCheatLogs(boot.monitor.cheatLogs);
       setRekapData(boot.rekap);
@@ -399,79 +438,40 @@ export function StaffDashboard({
     }
   });
 
+  // Refresh immediately when switching to live monitor or rekap tabs
+  useEffect(() => {
+    if (activeTab === 'monitor' || activeTab === 'rekap') {
+      scheduleLoadAllData();
+    }
+  }, [activeTab, scheduleLoadAllData]);
+
   // Fallback live polling when running on Serverless (e.g. Vercel) where WebSockets are not supported
   useEffect(() => {
     if (!serverMeta?.isServerless) return;
     const pollId = window.setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
       try {
-        const [monRes, tokRes] = await Promise.all([
+        const [monRes, tokRes, rekapRes] = await Promise.all([
           apiFetch<{ students: LiveMonitorStudent[]; cheatLogs: CheatLogEntry[] }>('/api/monitor', token),
           apiFetch<{ tokens: SubjectToken[] }>('/api/tokens', token),
+          apiFetch<{
+            summaries: RekapSummaryRow[];
+            attempts: ExamAttempt[];
+            questionAnalysis: QuestionAnalysisItem[];
+            questions: Question[];
+            cheatLogs: CheatLogEntry[];
+          }>('/api/rekap', token),
         ]);
         setMonitorStudents(monRes.students);
         setCheatLogs(monRes.cheatLogs);
         setTokens(tokRes.tokens);
+        setRekapData(rekapRes);
       } catch {
         // Ignore transient polling failures
       }
-    }, 10000);
+    }, 8000);
     return () => window.clearInterval(pollId);
   }, [serverMeta?.isServerless, token]);
-
-  const refreshTokensOnly = useCallback(async () => {
-    try {
-      const tokRes = await apiFetch<{ tokens: SubjectToken[] }>('/api/tokens', token);
-      setTokens(tokRes.tokens);
-      setTokenCountdowns(() => {
-        const next: Record<string, number> = {};
-        for (const tk of tokRes.tokens) {
-          next[tk.id] = tk.isActive
-            ? Math.max(0, Math.min(600, tk.remainingSeconds ?? 600))
-            : 0;
-        }
-        return next;
-      });
-    } catch {
-      // ignore transient error
-    }
-  }, [token]);
-
-  // Continuous 1-second token duration countdown running as soon as Admin/Guru logs in (all tabs)
-  useEffect(() => {
-    if (tokens.length === 0) return;
-
-    const id = window.setInterval(() => {
-      let hitZero = false;
-      setTokenCountdowns((prev) => {
-        const next: Record<string, number> = {};
-        for (const tk of tokens) {
-          if (!tk.isActive) {
-            next[tk.id] = 0;
-            continue;
-          }
-          const cur =
-            typeof prev[tk.id] === 'number'
-              ? prev[tk.id]
-              : Math.max(0, Math.min(600, tk.remainingSeconds ?? 600));
-          const updated = Math.max(0, cur - 1);
-          next[tk.id] = updated;
-          if (updated === 0) hitZero = true;
-        }
-        return next;
-      });
-
-      if (hitZero) {
-        const now = Date.now();
-        if (now - tokenRotationSyncRef.current > 2000) {
-          tokenRotationSyncRef.current = now;
-          refreshTokensOnly();
-        }
-      }
-    }, 1000);
-
-    return () => window.clearInterval(id);
-  }, [tokens, refreshTokensOnly]);
 
   const teachers = useMemo(() => users.filter((u) => u.role === 'teacher'), [users]);
   const students = useMemo(() => users.filter((u) => u.role === 'student'), [users]);
@@ -502,14 +502,130 @@ export function StaffDashboard({
     }
   }, [availableSubjects, availableClasses, tokenSubject, tokenClass]);
 
+  const filteredSortedTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    const list = teachers.filter((t) => {
+      if (teacherSubjectFilter && !t.subjects.includes(teacherSubjectFilter)) return false;
+      if (teacherClassFilter && !t.classes.includes(teacherClassFilter)) return false;
+      if (teacherStatusFilter === 'active' && !t.isActive) return false;
+      if (teacherStatusFilter === 'inactive' && t.isActive) return false;
+      if (q) {
+        const hay = `${t.fullName} ${t.username} ${t.subjects.join(' ')} ${t.classes.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      if (teacherSortBy === 'name_desc') return b.fullName.localeCompare(a.fullName);
+      if (teacherSortBy === 'status') {
+        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+        return a.fullName.localeCompare(b.fullName);
+      }
+      return a.fullName.localeCompare(b.fullName);
+    });
+  }, [teachers, teacherSearch, teacherSubjectFilter, teacherClassFilter, teacherStatusFilter, teacherSortBy]);
+
+  const filteredSortedStudents = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    const list = students.filter((s) => {
+      if (studentClassFilter && !s.classes.includes(studentClassFilter)) return false;
+      if (studentStatusFilter === 'active' && !s.isActive) return false;
+      if (studentStatusFilter === 'inactive' && s.isActive) return false;
+      if (q) {
+        const hay = `${s.fullName} ${s.username} ${s.classes.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      if (studentSortBy === 'name_desc') return b.fullName.localeCompare(a.fullName);
+      if (studentSortBy === 'username') return a.username.localeCompare(b.username);
+      if (studentSortBy === 'class') {
+        const ca = a.classes[0] || '';
+        const cb = b.classes[0] || '';
+        if (ca !== cb) return ca.localeCompare(cb);
+        return a.fullName.localeCompare(b.fullName);
+      }
+      return a.fullName.localeCompare(b.fullName);
+    });
+  }, [students, studentClassFilter, studentSearch, studentStatusFilter, studentSortBy]);
+
+  const filteredSortedTokens = useMemo(() => {
+    const q = tokenSearch.trim().toLowerCase();
+    const list = tokens.filter((tk) => {
+      if (tokenSubjectFilter && tk.subject !== tokenSubjectFilter) return false;
+      if (tokenClassFilter && tk.className !== tokenClassFilter) return false;
+      if (tokenStatusFilter === 'active' && !tk.isActive) return false;
+      if (tokenStatusFilter === 'inactive' && tk.isActive) return false;
+      if (q) {
+        const hay = `${tk.token} ${tk.subject} ${tk.className} ${tk.teacherName || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      if (tokenSortBy === 'class_asc') {
+        if (a.className !== b.className) return a.className.localeCompare(b.className);
+        return a.subject.localeCompare(b.subject);
+      }
+      if (tokenSortBy === 'questions_desc') {
+        return (b.questionCount ?? 0) - (a.questionCount ?? 0);
+      }
+      if (tokenSortBy === 'status') {
+        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+        return a.subject.localeCompare(b.subject);
+      }
+      if (a.subject !== b.subject) return a.subject.localeCompare(b.subject);
+      return a.className.localeCompare(b.className);
+    });
+  }, [tokens, tokenSearch, tokenSubjectFilter, tokenClassFilter, tokenStatusFilter, tokenSortBy]);
+
   const filteredQuestions = useMemo(() => {
-    return questions.filter((q) => {
+    const qText = questionSearch.trim().toLowerCase();
+    const list = questions.filter((q) => {
       if (filterTeacherId && q.teacherId !== filterTeacherId) return false;
       if (filterSubject && q.subject !== filterSubject) return false;
       if (filterClass && q.className !== filterClass) return false;
+      if (questionTypeFilter && q.type !== questionTypeFilter) return false;
+      if (qText) {
+        const plainPrompt = q.promptHtml.replace(/<[^>]+>/g, ' ').toLowerCase();
+        const hay = `${plainPrompt} ${q.subject} ${q.className} ${q.teacherName || ''} ${QUESTION_TYPE_LABELS[q.type]}`.toLowerCase();
+        if (!hay.includes(qText)) return false;
+      }
       return true;
     });
-  }, [questions, filterTeacherId, filterSubject, filterClass]);
+    return [...list].sort((a, b) => {
+      if (questionSortBy === 'newest') return b.updatedAt.localeCompare(a.updatedAt);
+      if (questionSortBy === 'oldest') return a.createdAt.localeCompare(b.createdAt);
+      if (questionSortBy === 'type') {
+        if (a.type !== b.type) return a.type.localeCompare(b.type);
+        return a.className.localeCompare(b.className);
+      }
+      if (a.className !== b.className) return a.className.localeCompare(b.className);
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  }, [questions, filterTeacherId, filterSubject, filterClass, questionTypeFilter, questionSearch, questionSortBy]);
+
+  const questionsBySubject = useMemo(() => {
+    const map = new Map<string, Question[]>();
+    for (const q of filteredQuestions) {
+      const list = map.get(q.subject) || [];
+      list.push(q);
+      map.set(q.subject, list);
+    }
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([subject, items]) => {
+        const classCounts = new Map<string, number>();
+        for (const item of items) {
+          classCounts.set(item.className, (classCounts.get(item.className) || 0) + 1);
+        }
+        const classBreakdown = Array.from(classCounts.entries())
+          .sort(([ca], [cb]) => ca.localeCompare(cb))
+          .map(([className, count]) => ({ className, count }));
+        return { subject, items, classBreakdown };
+      });
+  }, [filteredQuestions]);
 
   const filteredMonitorStudents = useMemo(() => {
     return monitorStudents.filter((s) => {
@@ -528,14 +644,16 @@ export function StaffDashboard({
   }, [rekapData.summaries, filterSubject, filterClass]);
 
   const openNewUserModal = async (role: 'teacher' | 'student') => {
+    const defaultSubject = availableSubjects[0] || DEFAULT_SUBJECTS[0];
+    const defaultClass = availableClasses[0] || DEFAULT_CLASSES[0] || 'XA';
     setEditingUser(null);
     setUserModalRole(role);
     setFormFullName('');
-    setFormSubjects(role === 'teacher' ? ['Ekonomi'] : []);
+    setFormSubjects(role === 'teacher' ? [defaultSubject] : []);
     setFormClasses(
       role === 'teacher'
-        ? ['XI-IPS-1']
-        : [currentUser.classes[0] || DEFAULT_CLASSES[3] || 'XI-IPS-1']
+        ? [defaultClass]
+        : [studentClassFilter || currentUser.classes[0] || defaultClass]
     );
     if (role === 'student') {
       try {
@@ -665,11 +783,27 @@ export function StaffDashboard({
       });
       showToast(
         'ok',
-        `Token otomatis ${res.token.token} siap untuk ${tokenSubject} (${tokenClass}) · Durasi tes ${safeMinutes} menit · Berlaku 10 menit.`
+        `Token ${res.token.token} siap untuk ${tokenSubject} (${tokenClass}) · Durasi tes ${safeMinutes} menit. Token aktif sampai Anda klik Refresh.`
       );
       await loadAllData();
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Gagal membuat token.');
+    }
+  };
+
+  const handleRegenerateAllTokens = async () => {
+    if (regeneratingAllTokens) return;
+    setRegeneratingAllTokens(true);
+    try {
+      const res = await apiFetch<{ count: number }>('/api/tokens/regenerate-all', token, {
+        method: 'POST',
+      });
+      showToast('ok', `${res.count} token aktif berhasil diperbarui secara manual.`);
+      await loadAllData();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Gagal menyegarkan semua token.');
+    } finally {
+      setRegeneratingAllTokens(false);
     }
   };
 
@@ -706,6 +840,7 @@ export function StaffDashboard({
       await apiFetch(`/api/questions/${id}`, token, { method: 'DELETE' });
       deletedIdsSessionRef.current.add(id);
       setQuestions((prev) => prev.filter((item) => item.id !== id));
+      setSelectedQuestionIds((prev) => prev.filter((item) => item !== id));
       showToast('ok', 'Soal berhasil dihapus permanen.');
       await loadAllData();
     } catch (err) {
@@ -714,6 +849,121 @@ export function StaffDashboard({
       setDeletingIds((prev) => {
         const next = { ...prev };
         delete next[id];
+        return next;
+      });
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (!bulkDeleteModal || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const { kind, ids } = bulkDeleteModal;
+      const endpoint =
+        kind === 'questions'
+          ? '/api/questions/bulk-delete'
+          : kind === 'tokens'
+            ? '/api/tokens/bulk-delete'
+            : '/api/users/bulk-delete';
+      const res = await apiFetch<{ deletedCount: number; deletedIds: string[] }>(endpoint, token, {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      });
+      for (const id of res.deletedIds || ids) {
+        deletedIdsSessionRef.current.add(id);
+      }
+      if (kind === 'teachers') setSelectedTeacherIds([]);
+      if (kind === 'students') setSelectedStudentIds([]);
+      if (kind === 'tokens') setSelectedTokenIds([]);
+      if (kind === 'questions') setSelectedQuestionIds([]);
+      setBulkDeleteModal(null);
+      showToast('ok', `${res.deletedCount} data berhasil dihapus secara massal dan permanen.`);
+      await loadAllData();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Gagal menghapus data terpilih.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleConfirmMoveStudents = async () => {
+    if (!moveStudentsModal || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const res = await apiFetch<{ movedCount: number; targetClassName: string }>(
+        '/api/users/bulk-move-class',
+        token,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ids: moveStudentsModal.ids,
+            targetClassName: moveStudentsModal.targetClass,
+          }),
+        }
+      );
+      setSelectedStudentIds((prev) => prev.filter((id) => !moveStudentsModal.ids.includes(id)));
+      setMoveStudentsModal(null);
+      showToast('ok', `${res.movedCount} murid berhasil dipindahkan ke kelas ${res.targetClassName}.`);
+      await loadAllData();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Gagal memindahkan kelas murid.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleConfirmMoveQuestions = async () => {
+    if (!moveQuestionsModal || bulkBusy) return;
+    if (!moveQuestionsModal.targetSubject && !moveQuestionsModal.targetClassName) {
+      showToast('err', 'Pilih minimal mata pelajaran tujuan atau kelas tujuan.');
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const res = await apiFetch<{ updatedCount: number }>('/api/questions/bulk-move', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          ids: moveQuestionsModal.ids,
+          targetSubject: moveQuestionsModal.targetSubject || undefined,
+          targetClassName: moveQuestionsModal.targetClassName || undefined,
+        }),
+      });
+      setSelectedQuestionIds((prev) => prev.filter((id) => !moveQuestionsModal.ids.includes(id)));
+      setMoveQuestionsModal(null);
+      showToast('ok', `${res.updatedCount} soal berhasil dipindahkan ke tujuan baru.`);
+      await loadAllData();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Gagal memindahkan soal.');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleForceFinishAttempt = async (
+    attemptId: string,
+    mode: 'finish' | 'kick_cheat',
+    studentName: string
+  ) => {
+    if (busyAttemptIds[attemptId]) return;
+    setBusyAttemptIds((prev) => ({ ...prev, [attemptId]: true }));
+    try {
+      await apiFetch('/api/monitor/force-finish', token, {
+        method: 'POST',
+        body: JSON.stringify({ attemptId, mode }),
+      });
+      showToast(
+        'ok',
+        mode === 'kick_cheat'
+          ? `${studentName} dikeluarkan karena kecurangan dan masuk daftar Remedial.`
+          : `Jawaban ${studentName} langsung diselesaikan, disimpan ke Rekap, dan sertifikat diterbitkan.`
+      );
+      await loadAllData();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Gagal memproses sesi pengerjaan siswa.');
+    } finally {
+      setBusyAttemptIds((prev) => {
+        const next = { ...prev };
+        delete next[attemptId];
         return next;
       });
     }
@@ -963,53 +1213,45 @@ export function StaffDashboard({
         </div>
       )}
 
-      {/* Continuous Live Token & 10-Minute Countdown Bar (Always Active Across Tabs When Admin/Guru Logs In) */}
+      {/* Active Token Quick Bar (Manual Refresh — No Auto-Expiry Timer) */}
       {tokens.some((tk) => tk.isActive) && (
         <div className="max-w-7xl mx-auto w-full px-6 pt-4">
           <div className="bg-slate-900 text-white rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-sky-300 shrink-0">
-              <Clock className="h-3.5 w-3.5" />
-              <span>Token Aktif (Durasi Mundur 10 Menit · Otomatis Berganti):</span>
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Token Aktif (Segarkan manual oleh Admin/Guru):</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {tokens
                 .filter((tk) => tk.isActive)
-                .map((tk) => {
-                  const remSec =
-                    typeof tokenCountdowns[tk.id] === 'number'
-                      ? tokenCountdowns[tk.id]
-                      : Math.max(0, Math.min(600, tk.remainingSeconds ?? 600));
-                  const remMM = String(Math.floor(remSec / 60)).padStart(2, '0');
-                  const remSS = String(remSec % 60).padStart(2, '0');
-                  return (
-                    <button
-                      key={tk.id}
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(tk.token);
-                        showToast('ok', `Token ${tk.token} (${tk.subject} · ${tk.className}) disalin.`);
-                      }}
-                      title="Klik untuk menyalin token"
-                      className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-sky-500 px-2.5 py-1 text-xs cursor-pointer transition-colors"
-                    >
-                      <span className="text-slate-300">
-                        {tk.subject} ({tk.className})
-                      </span>
-                      <span className="font-mono font-bold tracking-wider text-white">
-                        {tk.token}
-                      </span>
-                      <span
-                        className={`font-mono font-bold tabular-nums px-1.5 py-0.5 rounded text-[11px] ${
-                          remSec <= 60
-                            ? 'bg-red-500/20 text-red-300'
-                            : 'bg-sky-500/20 text-sky-300'
-                        }`}
-                      >
-                        {remMM}:{remSS}
-                      </span>
-                    </button>
-                  );
-                })}
+                .map((tk) => (
+                  <button
+                    key={tk.id}
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(tk.token);
+                      showToast('ok', `Token ${tk.token} (${tk.subject} · ${tk.className}) disalin.`);
+                    }}
+                    title="Klik untuk menyalin token"
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-sky-500 px-2.5 py-1 text-xs cursor-pointer transition-colors"
+                  >
+                    <span className="text-slate-300">
+                      {tk.subject} ({tk.className})
+                    </span>
+                    <span className="font-mono font-bold tracking-wider text-white">
+                      {tk.token}
+                    </span>
+                  </button>
+                ))}
+              <button
+                type="button"
+                disabled={regeneratingAllTokens}
+                onClick={handleRegenerateAllTokens}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3 w-3 ${regeneratingAllTokens ? 'animate-spin' : ''}`} />
+                Refresh Token
+              </button>
             </div>
           </div>
         </div>
@@ -1047,526 +1289,900 @@ export function StaffDashboard({
 
       <main className="flex-1 max-w-7xl mx-auto w-full p-6 space-y-6">
         {/* 1. DATA GURU (ADMIN ONLY) */}
-        {activeTab === 'teachers' && isAdmin && (
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h1 className="font-display text-2xl font-bold text-slate-900">Manajemen Data Guru</h1>
-                <p className="text-sm text-slate-500">
-                  Tetapkan lebih dari 1 mata pelajaran dan lebih dari 1 kelas per guru, aktif/nonaktif akun, atau reset password ke Guru123.
-                </p>
+        {activeTab === 'teachers' && isAdmin && (() => {
+          const visibleIds = filteredSortedTeachers.map((t) => t.id);
+          const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedTeacherIds.includes(id));
+          return (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h1 className="font-display text-2xl font-bold text-slate-900">Manajemen Data Guru</h1>
+                  <p className="text-sm text-slate-500">
+                    Tetapkan lebih dari 1 mata pelajaran dan lebih dari 1 kelas per guru, aktif/nonaktif akun, atau reset password ke Guru123.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openManageModal('classes')}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas ({classList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openManageModal('subjects')}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <BookOpen className="h-4 w-4 text-sky-700" /> Kelola Mata Pelajaran ({subjectList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNewUserModal('teacher')}
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-4 w-4" /> Tambah Guru
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => openManageModal('classes')}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas ({classList.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openManageModal('subjects')}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <BookOpen className="h-4 w-4 text-sky-700" /> Kelola Mata Pelajaran ({subjectList.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openNewUserModal('teacher')}
-                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="h-4 w-4" /> Tambah Guru
-                </button>
-              </div>
-            </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
-                    <tr>
-                      <th className="px-4 py-3 text-left">Nama Lengkap</th>
-                      <th className="px-4 py-3 text-left">Username</th>
-                      <th className="px-4 py-3 text-left">Mata Pelajaran Diampu</th>
-                      <th className="px-4 py-3 text-left">Kelas Diampu</th>
-                      <th className="px-4 py-3 text-left">Status</th>
-                      <th className="px-4 py-3 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {teachers.map((t) => (
-                      <tr key={t.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-semibold text-slate-900">{t.fullName}</td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-700">{t.username}</td>
-                        <td className="px-4 py-3 text-xs text-slate-700">
-                          {t.subjects.join(' · ') || '-'}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-700">
-                          {t.classes.join(' · ') || '-'}
-                        </td>
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleActive(t)}
-                            className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                              t.isActive ? 'text-emerald-700' : 'text-red-700'
-                            }`}
-                          >
-                            {t.isActive ? (
-                              <>
-                                <UserCheck className="h-3.5 w-3.5" /> Aktif
-                              </>
-                            ) : (
-                              <>
-                                <UserX className="h-3.5 w-3.5" /> Nonaktif
-                              </>
-                            )}
-                          </button>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openEditUserModal(t)}
-                              className="px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleResetPassword(t)}
-                              title="Reset Password ke Guru123"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              <RotateCcw className="h-3 w-3" /> Guru123
-                            </button>
-                            <button
-                              type="button"
-                              disabled={Boolean(deletingIds[t.id])}
-                              onClick={() => handleDeleteUser(t)}
-                              className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
-                              title="Hapus Guru"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+              {/* Filter, Search, Sort & Bulk Delete Bar */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={teacherSearch}
+                      onChange={(e) => setTeacherSearch(e.target.value)}
+                      placeholder="Cari nama guru atau username..."
+                      className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2 text-xs sm:text-sm"
+                    />
+                  </div>
+                  <select
+                    value={teacherSubjectFilter}
+                    onChange={(e) => setTeacherSubjectFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="">Semua Mapel</option>
+                    {availableSubjects.map((s) => (
+                      <option key={s} value={s}>{s}</option>
                     ))}
-                    {teachers.length === 0 && (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
-                          Belum ada data guru terdaftar.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* 2. DATA MURID (ADMIN & GURU) */}
-        {activeTab === 'students' && (
-          <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h1 className="font-display text-2xl font-bold text-slate-900">Data Murid Per Kelas &amp; Username Acak</h1>
-                <p className="text-sm text-slate-500">
-                  Tempel daftar nama murid langsung dari Excel per kelas untuk membuat akun &amp; username acak sekaligus.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => openManageModal('classes')}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas &amp; Mapel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openNewUserModal('student')}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="h-4 w-4" /> Tambah 1 Murid
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBulkStudentModalOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  <FileUp className="h-4 w-4" /> Tambah Per Kelas (Copy-Paste Excel)
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <select
-                  value={studentClassFilter}
-                  onChange={(e) => setStudentClassFilter(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  <option value="">Semua Kelas ({students.length} Murid)</option>
-                  {availableClasses.map((c) => (
-                    <option key={c} value={c}>
-                      Kelas {c} ({students.filter((st) => st.classes.includes(c)).length})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const list = studentClassFilter
-                    ? students.filter((st) => st.classes.includes(studentClassFilter))
-                    : students;
-                  const tsv = [
-                    'Nama Lengkap\tKelas\tUsername\tPassword Default',
-                    ...list.map((u) => `${u.fullName}\t${u.classes.join(', ')}\t${u.username}\tMurid123`),
-                  ].join('\n');
-                  navigator.clipboard?.writeText(tsv);
-                  showToast('ok', `${list.length} akun murid disalin ke clipboard (siap tempel ke Excel).`);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Copy className="h-3.5 w-3.5" /> Salin Daftar Akun ke Excel
-              </button>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
-                    <tr>
-                      <th className="px-4 py-3 text-left">Nama Lengkap</th>
-                      <th className="px-4 py-3 text-left">Kelas</th>
-                      <th className="px-4 py-3 text-left">Username Murid</th>
-                      <th className="px-4 py-3 text-left">Password Default</th>
-                      <th className="px-4 py-3 text-left">Status</th>
-                      <th className="px-4 py-3 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {(studentClassFilter
-                      ? students.filter((st) => st.classes.includes(studentClassFilter))
-                      : students
-                    ).map((s) => (
-                      <tr key={s.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-semibold text-slate-900">{s.fullName}</td>
-                        <td className="px-4 py-3 text-slate-700">{s.classes.join(', ') || '-'}</td>
-                        <td className="px-4 py-3">
-                          <div className="inline-flex items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-slate-900">{s.username}</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(s.username);
-                                showToast('ok', `Username ${s.username} disalin.`);
-                              }}
-                              className="text-slate-400 hover:text-slate-700"
-                              title="Salin Username"
-                            >
-                              <Copy className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-500">Murid123</td>
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleActive(s)}
-                            className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                              s.isActive ? 'text-emerald-700' : 'text-red-700'
-                            }`}
-                          >
-                            {s.isActive ? (
-                              <>
-                                <UserCheck className="h-3.5 w-3.5" /> Aktif
-                              </>
-                            ) : (
-                              <>
-                                <UserX className="h-3.5 w-3.5" /> Nonaktif
-                              </>
-                            )}
-                          </button>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openEditUserModal(s)}
-                              className="px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleResetPassword(s)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                            >
-                              <RotateCcw className="h-3 w-3" /> Murid123
-                            </button>
-                            <button
-                              type="button"
-                              disabled={Boolean(deletingIds[s.id])}
-                              onClick={() => handleDeleteUser(s)}
-                              className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
-                              title="Hapus Murid"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                  </select>
+                  <select
+                    value={teacherClassFilter}
+                    onChange={(e) => setTeacherClassFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="">Semua Kelas</option>
+                    {availableClasses.map((c) => (
+                      <option key={c} value={c}>{c}</option>
                     ))}
-                    {students.length === 0 && (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
-                          Belum ada data murid. Klik Tambah Murid untuk membuat username acak otomatis.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </section>
-        )}
+                  </select>
+                  <select
+                    value={teacherStatusFilter}
+                    onChange={(e) => setTeacherStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="all">Semua Status</option>
+                    <option value="active">Aktif</option>
+                    <option value="inactive">Nonaktif</option>
+                  </select>
+                  <select
+                    value={teacherSortBy}
+                    onChange={(e) => setTeacherSortBy(e.target.value as 'name_asc' | 'name_desc' | 'status')}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="name_asc">Urut: Nama A–Z</option>
+                    <option value="name_desc">Urut: Nama Z–A</option>
+                    <option value="status">Urut: Status Aktif</option>
+                  </select>
+                </div>
 
-        {/* 3. DATA TOKEN OTOMATIS & TIMER PER TES */}
-        {activeTab === 'tokens' && (
-          <section className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h1 className="font-display text-2xl font-bold text-slate-900">
-                  Token Akses &amp; Durasi Tes Mata Pelajaran
-                </h1>
-                <p className="text-sm text-slate-500">
-                  Timer token berjalan mundur <strong>10 menit</strong> terus-menerus sejak Admin/Guru login tanpa batas jam ke jam dan berganti otomatis setiap 10 menit. Durasi tes berlaku per tes.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => openManageModal('subjects')}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas &amp; Mapel
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleGenerateToken}
-              className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-end gap-4"
-            >
-              <div className="flex-1 min-w-[180px]">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Mata Pelajaran</label>
-                <select
-                  value={tokenSubject}
-                  onChange={(e) => setTokenSubject(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  {availableSubjects.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex-1 min-w-[160px]">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Kelas</label>
-                <select
-                  value={tokenClass}
-                  onChange={(e) => setTokenClass(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  {availableClasses.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="w-40">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Durasi Tes (Menit)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={300}
-                  required
-                  value={tokenDurationMinutes}
-                  onChange={(e) => setTokenDurationMinutes(Number(e.target.value) || 60)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums bg-white"
-                />
-              </div>
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                <KeyRound className="h-4 w-4" /> Buat / Perbarui Token
-              </button>
-            </form>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {tokens.map((tk) => {
-                const remSec = !tk.isActive
-                  ? 0
-                  : typeof tokenCountdowns[tk.id] === 'number'
-                    ? tokenCountdowns[tk.id]
-                    : Math.max(0, Math.min(600, tk.remainingSeconds ?? 600));
-                const remMM = String(Math.floor(remSec / 60)).padStart(2, '0');
-                const remSS = String(remSec % 60).padStart(2, '0');
-                const isEditingDur = editingTokenDurId === tk.id;
-
-                return (
-                  <div key={tk.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-medium text-slate-500">
-                          {tk.subject} · {tk.className}
-                        </p>
-                        <p className="font-mono text-3xl font-bold tracking-wider text-slate-900 mt-1">
-                          {tk.token}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(tk.token);
-                          showToast('ok', `Token ${tk.token} disalin.`);
-                        }}
-                        className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
-                        title="Salin Token"
-                      >
-                        <Copy className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-600">Masa Berlaku Token</span>
-                        <span
-                          className={`font-mono font-bold tabular-nums ${
-                            !tk.isActive
-                              ? 'text-slate-400'
-                              : remSec <= 60
-                                ? 'text-red-600'
-                                : 'text-sky-700'
-                          }`}
-                        >
-                          {tk.isActive ? `${remMM}:${remSS} / 10:00` : 'Nonaktif'}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
-                        <span className="text-slate-600">Durasi Tes (Per Tes)</span>
-                        {isEditingDur ? (
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              min={1}
-                              max={300}
-                              value={editingTokenDurValue}
-                              onChange={(e) => setEditingTokenDurValue(Number(e.target.value) || 60)}
-                              className="w-16 rounded border border-sky-400 px-1.5 py-0.5 text-xs font-mono bg-white"
-                            />
-                            <span className="text-[11px] text-slate-500">mnt</span>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const safeDur = Math.min(300, Math.max(1, Math.round(editingTokenDurValue || 60)));
-                                try {
-                                  await apiFetch(`/api/tokens/${tk.id}/duration`, token, {
-                                    method: 'PUT',
-                                    body: JSON.stringify({ durationMinutes: safeDur }),
-                                  });
-                                  setEditingTokenDurId(null);
-                                  showToast('ok', `Durasi tes ${tk.subject} (${tk.className}) diatur menjadi ${safeDur} menit.`);
-                                  await loadAllData();
-                                } catch (err) {
-                                  showToast('err', err instanceof Error ? err.message : 'Gagal mengubah durasi tes.');
-                                }
-                              }}
-                              className="rounded bg-sky-700 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-800"
-                            >
-                              Simpan
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingTokenDurId(tk.id);
-                              setEditingTokenDurValue(tk.durationMinutes || 60);
-                            }}
-                            className="inline-flex items-center gap-1 font-mono font-bold text-slate-900 hover:text-sky-700"
-                            title="Klik untuk ubah durasi tes"
-                          >
-                            {tk.durationMinutes || 60} Menit <Edit3 className="h-3 w-3 text-slate-400" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs border-t border-slate-100 pt-2.5">
-                      <span className="text-slate-600">
-                        Bank Soal: <strong className="font-mono">{tk.questionCount ?? 0}</strong> butir
-                      </span>
-                      <span className={tk.isActive ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
-                        {tk.isActive ? 'Aktif · Auto-acak 10 mnt' : 'Nonaktif'}
-                      </span>
-                    </div>
-
+                {selectedTeacherIds.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2">
+                    <span className="text-xs font-semibold text-red-900">
+                      {selectedTeacherIds.length} guru dipilih
+                    </span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={async () => {
-                          await apiFetch(`/api/tokens/${tk.id}/toggle`, token, { method: 'PUT' });
-                          loadAllData();
-                        }}
-                        className="flex-1 rounded-lg border border-slate-300 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        onClick={() => setSelectedTeacherIds([])}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
-                        {tk.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                        Batal Pilih
                       </button>
                       <button
                         type="button"
-                        onClick={async () => {
-                          await apiFetch(`/api/tokens/${tk.id}/regenerate`, token, { method: 'POST' });
-                          showToast('ok', `Token ${tk.subject} (${tk.className}) diacak ulang dan berlaku 10 menit.`);
-                          loadAllData();
-                        }}
-                        className="flex-1 rounded-lg border border-slate-300 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        onClick={() =>
+                          setBulkDeleteModal({
+                            kind: 'teachers',
+                            ids: selectedTeacherIds,
+                            label: `${selectedTeacherIds.length} akun guru beserta soal & tokennya`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
                       >
-                        Acak Ulang (10 mnt)
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus Terpilih ({selectedTeacherIds.length})
                       </button>
                     </div>
                   </div>
-                );
-              })}
-              {tokens.length === 0 && (
-                <div className="col-span-full bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
-                  Belum ada token dibuat. Pilih mata pelajaran dan kelas di atas untuk membuat token otomatis.
-                </div>
-              )}
-            </div>
-          </section>
-        )}
+                )}
+              </div>
 
-        {/* 4. BANK SOAL (ADMIN & GURU) */}
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                      <tr>
+                        <th className="px-3 py-3 w-10 text-center">
+                          <input
+                            type="checkbox"
+                            checked={allSelected}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedTeacherIds(Array.from(new Set([...selectedTeacherIds, ...visibleIds])));
+                              } else {
+                                setSelectedTeacherIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+                              }
+                            }}
+                            aria-label="Pilih semua guru"
+                            className="rounded border-slate-300"
+                          />
+                        </th>
+                        <th className="px-4 py-3 text-left">Nama Lengkap</th>
+                        <th className="px-4 py-3 text-left">Username</th>
+                        <th className="px-4 py-3 text-left">Mata Pelajaran Diampu</th>
+                        <th className="px-4 py-3 text-left">Kelas Diampu</th>
+                        <th className="px-4 py-3 text-left">Status</th>
+                        <th className="px-4 py-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredSortedTeachers.map((t) => {
+                        const isChecked = selectedTeacherIds.includes(t.id);
+                        return (
+                          <tr key={t.id} className={`hover:bg-slate-50 ${isChecked ? 'bg-sky-50/60' : ''}`}>
+                            <td className="px-3 py-3 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  setSelectedTeacherIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, t.id]
+                                      : prev.filter((id) => id !== t.id)
+                                  );
+                                }}
+                                aria-label={`Pilih ${t.fullName}`}
+                                className="rounded border-slate-300"
+                              />
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-900">{t.fullName}</td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-700">{t.username}</td>
+                            <td className="px-4 py-3 text-xs text-slate-700">
+                              {t.subjects.join(' · ') || '-'}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-slate-700">
+                              {t.classes.join(' · ') || '-'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleActive(t)}
+                                className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                                  t.isActive ? 'text-emerald-700' : 'text-red-700'
+                                }`}
+                              >
+                                {t.isActive ? (
+                                  <>
+                                    <UserCheck className="h-3.5 w-3.5" /> Aktif
+                                  </>
+                                ) : (
+                                  <>
+                                    <UserX className="h-3.5 w-3.5" /> Nonaktif
+                                  </>
+                                )}
+                              </button>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditUserModal(t)}
+                                  className="px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleResetPassword(t)}
+                                  title="Reset Password ke Guru123"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                >
+                                  <RotateCcw className="h-3 w-3" /> Guru123
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(deletingIds[t.id])}
+                                  onClick={() => handleDeleteUser(t)}
+                                  className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                                  title="Hapus Guru"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredSortedTeachers.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
+                            Tidak ada data guru sesuai filter atau pencarian.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* 2. DATA MURID (ADMIN & GURU) */}
+        {activeTab === 'students' && (() => {
+          const visibleIds = filteredSortedStudents.map((s) => s.id);
+          const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedStudentIds.includes(id));
+          return (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h1 className="font-display text-2xl font-bold text-slate-900">Data Murid Per Kelas &amp; Pindah Kelas</h1>
+                  <p className="text-sm text-slate-500">
+                    Kelola akun murid SMAN 1 Batudaa Pantai ({students.length} murid), pindahkan kelas siswa, atau hapus massal.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openManageModal('classes')}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas &amp; Mapel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNewUserModal('student')}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-4 w-4" /> Tambah 1 Murid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBulkStudentModalOpen(true)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    <FileUp className="h-4 w-4" /> Tambah Per Kelas (Copy-Paste Excel)
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={studentSearch}
+                      onChange={(e) => setStudentSearch(e.target.value)}
+                      placeholder="Cari nama murid, kelas, atau username..."
+                      className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2 text-xs sm:text-sm"
+                    />
+                  </div>
+                  <select
+                    value={studentClassFilter}
+                    onChange={(e) => setStudentClassFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="">Semua Kelas ({students.length} Murid)</option>
+                    {availableClasses.map((c) => (
+                      <option key={c} value={c}>
+                        Kelas {c} ({students.filter((st) => st.classes.includes(c)).length})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={studentStatusFilter}
+                    onChange={(e) => setStudentStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="all">Semua Status</option>
+                    <option value="active">Aktif</option>
+                    <option value="inactive">Nonaktif</option>
+                  </select>
+                  <select
+                    value={studentSortBy}
+                    onChange={(e) =>
+                      setStudentSortBy(e.target.value as 'name_asc' | 'name_desc' | 'class' | 'username')
+                    }
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="class">Urut: Kelas lalu Nama</option>
+                    <option value="name_asc">Urut: Nama A–Z</option>
+                    <option value="name_desc">Urut: Nama Z–A</option>
+                    <option value="username">Urut: Username</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const list = filteredSortedStudents;
+                      const tsv = [
+                        'Nama Lengkap\tKelas\tUsername\tPassword Default',
+                        ...list.map((u) => `${u.fullName}\t${u.classes.join(', ')}\t${u.username}\tMurid123`),
+                      ].join('\n');
+                      navigator.clipboard?.writeText(tsv);
+                      showToast('ok', `${list.length} akun murid disalin ke clipboard (siap tempel ke Excel).`);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 ml-auto"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> Salin ke Excel ({filteredSortedStudents.length})
+                  </button>
+                </div>
+
+                {selectedStudentIds.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2">
+                    <span className="text-xs font-semibold text-sky-950">
+                      {selectedStudentIds.length} murid dipilih
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStudentIds([])}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Batal Pilih
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMoveStudentsModal({
+                            ids: selectedStudentIds,
+                            targetClass: availableClasses[0] || DEFAULT_CLASSES[0] || 'XA',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah Kelas ({selectedStudentIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBulkDeleteModal({
+                            kind: 'students',
+                            ids: selectedStudentIds,
+                            label: `${selectedStudentIds.length} data murid`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus Terpilih ({selectedStudentIds.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                      <tr>
+                        <th className="px-3 py-3 w-10 text-center">
+                          <input
+                            type="checkbox"
+                            checked={allSelected}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedStudentIds(Array.from(new Set([...selectedStudentIds, ...visibleIds])));
+                              } else {
+                                setSelectedStudentIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+                              }
+                            }}
+                            aria-label="Pilih semua murid yang tampil"
+                            className="rounded border-slate-300"
+                          />
+                        </th>
+                        <th className="px-4 py-3 text-left">Nama Lengkap</th>
+                        <th className="px-4 py-3 text-left">Kelas</th>
+                        <th className="px-4 py-3 text-left">Username Murid</th>
+                        <th className="px-4 py-3 text-left">Password Default</th>
+                        <th className="px-4 py-3 text-left">Status</th>
+                        <th className="px-4 py-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredSortedStudents.map((s) => {
+                        const isChecked = selectedStudentIds.includes(s.id);
+                        return (
+                          <tr key={s.id} className={`hover:bg-slate-50 ${isChecked ? 'bg-sky-50/60' : ''}`}>
+                            <td className="px-3 py-3 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  setSelectedStudentIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, s.id]
+                                      : prev.filter((id) => id !== s.id)
+                                  );
+                                }}
+                                aria-label={`Pilih ${s.fullName}`}
+                                className="rounded border-slate-300"
+                              />
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-900">{s.fullName}</td>
+                            <td className="px-4 py-3">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-xs font-semibold text-slate-800">
+                                {s.classes.join(', ') || '-'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="inline-flex items-center gap-2">
+                                <span className="font-mono text-xs font-bold text-slate-900">{s.username}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(s.username);
+                                    showToast('ok', `Username ${s.username} disalin.`);
+                                  }}
+                                  className="text-slate-400 hover:text-slate-700"
+                                  title="Salin Username"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-500">Murid123</td>
+                            <td className="px-4 py-3">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleActive(s)}
+                                className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                                  s.isActive ? 'text-emerald-700' : 'text-red-700'
+                                }`}
+                              >
+                                {s.isActive ? (
+                                  <>
+                                    <UserCheck className="h-3.5 w-3.5" /> Aktif
+                                  </>
+                                ) : (
+                                  <>
+                                    <UserX className="h-3.5 w-3.5" /> Nonaktif
+                                  </>
+                                )}
+                              </button>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setMoveStudentsModal({
+                                      ids: [s.id],
+                                      targetClass:
+                                        availableClasses.find((c) => !s.classes.includes(c)) ||
+                                        s.classes[0] ||
+                                        DEFAULT_CLASSES[0] ||
+                                        'XA',
+                                      singleName: s.fullName,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-sky-200 bg-sky-50 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                                  title="Pindah Kelas Murid"
+                                >
+                                  <ArrowRightLeft className="h-3 w-3" /> Pindah Kelas
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditUserModal(s)}
+                                  className="px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleResetPassword(s)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                >
+                                  <RotateCcw className="h-3 w-3" /> Murid123
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(deletingIds[s.id])}
+                                  onClick={() => handleDeleteUser(s)}
+                                  className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                                  title="Hapus Murid"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredSortedStudents.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
+                            Tidak ada data murid sesuai filter atau pencarian.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* 3. DATA TOKEN MANUAL REFRESH & DURASI PER TES */}
+        {activeTab === 'tokens' && (() => {
+          const visibleIds = filteredSortedTokens.map((tk) => tk.id);
+          const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedTokenIds.includes(id));
+          return (
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h1 className="font-display text-2xl font-bold text-slate-900">
+                    Token Akses &amp; Durasi Tes Mata Pelajaran
+                  </h1>
+                  <p className="text-sm text-slate-500">
+                    Token <strong>tidak kedaluwarsa otomatis</strong> dan tetap aktif sampai Anda klik tombol <strong>Refresh Token</strong> secara manual. Durasi tes berlaku untuk timer pengerjaan siswa.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={regeneratingAllTokens || tokens.length === 0}
+                    onClick={handleRegenerateAllTokens}
+                    className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${regeneratingAllTokens ? 'animate-spin' : ''}`} /> Refresh Semua Token
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openManageModal('subjects')}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas &amp; Mapel
+                  </button>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleGenerateToken}
+                className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-end gap-4"
+              >
+                <div className="flex-1 min-w-[180px]">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Mata Pelajaran</label>
+                  <select
+                    value={tokenSubject}
+                    onChange={(e) => setTokenSubject(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    {availableSubjects.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex-1 min-w-[160px]">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Kelas</label>
+                  <select
+                    value={tokenClass}
+                    onChange={(e) => setTokenClass(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    {availableClasses.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="w-40">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Durasi Tes (Menit)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={300}
+                    required
+                    value={tokenDurationMinutes}
+                    onChange={(e) => setTokenDurationMinutes(Number(e.target.value) || 60)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums bg-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                >
+                  <KeyRound className="h-4 w-4" /> Buat / Perbarui Token
+                </button>
+              </form>
+
+              {/* Filter, Search, Sort & Bulk Delete Tokens */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={tokenSearch}
+                      onChange={(e) => setTokenSearch(e.target.value)}
+                      placeholder="Cari kode token, mapel, atau kelas..."
+                      className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2 text-xs sm:text-sm"
+                    />
+                  </div>
+                  <select
+                    value={tokenSubjectFilter}
+                    onChange={(e) => setTokenSubjectFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="">Semua Mapel</option>
+                    {availableSubjects.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={tokenClassFilter}
+                    onChange={(e) => setTokenClassFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="">Semua Kelas</option>
+                    {availableClasses.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={tokenStatusFilter}
+                    onChange={(e) => setTokenStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="all">Semua Status</option>
+                    <option value="active">Aktif</option>
+                    <option value="inactive">Nonaktif</option>
+                  </select>
+                  <select
+                    value={tokenSortBy}
+                    onChange={(e) =>
+                      setTokenSortBy(
+                        e.target.value as 'subject_asc' | 'class_asc' | 'questions_desc' | 'status'
+                      )
+                    }
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="subject_asc">Urut: Mapel A–Z</option>
+                    <option value="class_asc">Urut: Kelas</option>
+                    <option value="questions_desc">Urut: Jumlah Soal Terbanyak</option>
+                    <option value="status">Urut: Status Aktif</option>
+                  </select>
+                  {visibleIds.length > 0 && (
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-2">
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedTokenIds(Array.from(new Set([...selectedTokenIds, ...visibleIds])));
+                          } else {
+                            setSelectedTokenIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+                          }
+                        }}
+                        className="rounded border-slate-300"
+                      />
+                      Pilih Semua ({visibleIds.length})
+                    </label>
+                  )}
+                </div>
+
+                {selectedTokenIds.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2">
+                    <span className="text-xs font-semibold text-red-900">
+                      {selectedTokenIds.length} token dipilih
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTokenIds([])}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Batal Pilih
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBulkDeleteModal({
+                            kind: 'tokens',
+                            ids: selectedTokenIds,
+                            label: `${selectedTokenIds.length} token ujian`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus Terpilih ({selectedTokenIds.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredSortedTokens.map((tk) => {
+                  const isEditingDur = editingTokenDurId === tk.id;
+                  const isChecked = selectedTokenIds.includes(tk.id);
+
+                  return (
+                    <div
+                      key={tk.id}
+                      className={`bg-white border rounded-xl p-5 space-y-3.5 ${
+                        isChecked ? 'border-sky-400 ring-1 ring-sky-200' : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              setSelectedTokenIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, tk.id]
+                                  : prev.filter((id) => id !== tk.id)
+                              );
+                            }}
+                            aria-label={`Pilih token ${tk.token}`}
+                            className="mt-1 rounded border-slate-300"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-slate-500 truncate">
+                              {tk.subject} · {tk.className}
+                            </p>
+                            <p className="font-mono text-3xl font-bold tracking-wider text-slate-900 mt-1">
+                              {tk.token}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(tk.token);
+                            showToast('ok', `Token ${tk.token} disalin.`);
+                          }}
+                          className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 shrink-0"
+                          title="Salin Token"
+                        >
+                          <Copy className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-600">Mode Token</span>
+                          <span className={tk.isActive ? 'font-semibold text-emerald-700' : 'font-semibold text-slate-500'}>
+                            {tk.isActive ? 'Aktif · Tanpa Timer' : 'Nonaktif'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
+                          <span className="text-slate-600">Durasi Pengerjaan Siswa</span>
+                          {isEditingDur ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={1}
+                                max={300}
+                                value={editingTokenDurValue}
+                                onChange={(e) => setEditingTokenDurValue(Number(e.target.value) || 60)}
+                                className="w-16 rounded border border-sky-400 px-1.5 py-0.5 text-xs font-mono bg-white"
+                              />
+                              <span className="text-[11px] text-slate-500">mnt</span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const safeDur = Math.min(300, Math.max(1, Math.round(editingTokenDurValue || 60)));
+                                  try {
+                                    await apiFetch(`/api/tokens/${tk.id}/duration`, token, {
+                                      method: 'PUT',
+                                      body: JSON.stringify({ durationMinutes: safeDur }),
+                                    });
+                                    setEditingTokenDurId(null);
+                                    showToast('ok', `Durasi tes ${tk.subject} (${tk.className}) diatur menjadi ${safeDur} menit.`);
+                                    await loadAllData();
+                                  } catch (err) {
+                                    showToast('err', err instanceof Error ? err.message : 'Gagal mengubah durasi tes.');
+                                  }
+                                }}
+                                className="rounded bg-sky-700 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-800"
+                              >
+                                Simpan
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTokenDurId(tk.id);
+                                setEditingTokenDurValue(tk.durationMinutes || 60);
+                              }}
+                              className="inline-flex items-center gap-1 font-mono font-bold text-slate-900 hover:text-sky-700"
+                              title="Klik untuk ubah durasi tes"
+                            >
+                              {tk.durationMinutes || 60} Menit <Edit3 className="h-3 w-3 text-slate-400" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs border-t border-slate-100 pt-2.5">
+                        <span className="text-slate-600">
+                          Bank Soal: <strong className="font-mono">{tk.questionCount ?? 0}</strong> butir
+                        </span>
+                        <span className={tk.isActive ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
+                          {tk.isActive ? 'Siap Digunakan' : 'Nonaktif'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/api/tokens/${tk.id}/toggle`, token, { method: 'PUT' });
+                            loadAllData();
+                          }}
+                          className="flex-1 rounded-lg border border-slate-300 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          {tk.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/api/tokens/${tk.id}/regenerate`, token, { method: 'POST' });
+                            showToast('ok', `Token ${tk.subject} (${tk.className}) berhasil di-refresh.`);
+                            loadAllData();
+                          }}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                        >
+                          <RefreshCw className="h-3 w-3" /> Refresh Token
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {filteredSortedTokens.length === 0 && (
+                  <div className="col-span-full bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
+                    Tidak ada token sesuai filter atau pencarian.
+                  </div>
+                )}
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* 4. BANK SOAL DIKELOMPOKKAN PER MATA PELAJARAN (ADMIN & GURU) */}
         {activeTab === 'questions' && (
           <section className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
-                  {isAdmin ? 'Data Soal Seluruh Guru' : 'Bank Soal Mata Pelajaran'}
+                  {isAdmin ? 'Data Soal Guru Per Mata Pelajaran' : 'Bank Soal Per Mata Pelajaran'}
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Soal tertata rapi kiri-kanan dengan gambar, grafik, tabel, dan rumus matematika — sinkron persis dengan layar ujian siswa.
+                  Soal dikelompokkan berdasarkan mata pelajaran. Klik mata pelajaran untuk melihat, mengedit, menghapus massal, atau memindahkan soal ke mata pelajaran dan kelas lain.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -1590,193 +2206,417 @@ export function StaffDashboard({
               </div>
             </div>
 
-            {/* Filter Bar */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center gap-3">
-              {isAdmin && (
+            {/* Filter, Search, Sort & Bulk Action Bar */}
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={questionSearch}
+                    onChange={(e) => setQuestionSearch(e.target.value)}
+                    placeholder="Cari isi soal, mapel, atau kelas..."
+                    className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2 text-xs sm:text-sm"
+                  />
+                </div>
+                {isAdmin && (
+                  <select
+                    value={filterTeacherId}
+                    onChange={(e) => setFilterTeacherId(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  >
+                    <option value="">Semua Guru</option>
+                    {teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.fullName}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <select
-                  value={filterTeacherId}
-                  onChange={(e) => setFilterTeacherId(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  value={filterSubject}
+                  onChange={(e) => setFilterSubject(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
                 >
-                  <option value="">Semua Guru</option>
-                  {teachers.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.fullName}
+                  <option value="">Semua Mata Pelajaran</option>
+                  {availableSubjects.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
                     </option>
                   ))}
                 </select>
+                <select
+                  value={filterClass}
+                  onChange={(e) => setFilterClass(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                >
+                  <option value="">Semua Kelas</option>
+                  {availableClasses.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={questionTypeFilter}
+                  onChange={(e) => setQuestionTypeFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                >
+                  <option value="">Semua Tipe</option>
+                  {Object.entries(QUESTION_TYPE_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={questionSortBy}
+                  onChange={(e) =>
+                    setQuestionSortBy(e.target.value as 'newest' | 'oldest' | 'class' | 'type')
+                  }
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                >
+                  <option value="class">Urut: Kelas</option>
+                  <option value="newest">Urut: Terbaru</option>
+                  <option value="oldest">Urut: Terlama</option>
+                  <option value="type">Urut: Tipe Soal</option>
+                </select>
+                <span className="text-xs text-slate-500 ml-auto">
+                  Total: <strong className="font-mono text-slate-900">{filteredQuestions.length}</strong> soal ·{' '}
+                  <strong className="font-mono text-slate-900">{questionsBySubject.length}</strong> mapel
+                </span>
+              </div>
+
+              {selectedQuestionIds.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2">
+                  <span className="text-xs font-semibold text-sky-950">
+                    {selectedQuestionIds.length} soal dipilih
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedQuestionIds([])}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      Batal Pilih
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMoveQuestionsModal({
+                          ids: selectedQuestionIds,
+                          targetSubject: availableSubjects[0] || DEFAULT_SUBJECTS[0],
+                          targetClassName: '',
+                          sourceLabel: `${selectedQuestionIds.length} soal terpilih`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah Mapel / Kelas ({selectedQuestionIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBulkDeleteModal({
+                          kind: 'questions',
+                          ids: selectedQuestionIds,
+                          label: `${selectedQuestionIds.length} butir soal`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus Terpilih ({selectedQuestionIds.length})
+                    </button>
+                  </div>
+                </div>
               )}
-              <select
-                value={filterSubject}
-                onChange={(e) => setFilterSubject(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Semua Mata Pelajaran</option>
-                {availableSubjects.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={filterClass}
-                onChange={(e) => setFilterClass(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Semua Kelas</option>
-                {availableClasses.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <span className="text-xs text-slate-500 ml-auto">
-                Total: <strong className="font-mono text-slate-900">{filteredQuestions.length}</strong> soal
-              </span>
             </div>
 
-            {/* Question List */}
+            {/* Subject Folder Cards (Grouped By Subject) */}
             <div className="space-y-4">
-              {filteredQuestions.map((q, idx) => (
-                <article key={q.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                      <span className="font-mono font-bold text-slate-900">Soal #{idx + 1}</span>
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={`font-semibold ${
-                          q.type === 'PGK' ? 'text-indigo-700' : 'text-sky-800'
-                        }`}
-                      >
-                        {QUESTION_TYPE_LABELS[q.type]}
-                        {q.type === 'PGK' ? ' (3 Jawaban)' : q.type === 'PG' ? ' (1 Jawaban)' : ''}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {q.subject} / {q.className}
-                      </span>
-                      {q.source === 'word' && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-slate-500">Impor Word</span>
-                        </>
-                      )}
-                      {isAdmin && q.teacherName && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>Oleh: {q.teacherName}</span>
-                        </>
-                      )}
-                    </div>
+              {questionsBySubject.map((group) => {
+                const isExpanded = Boolean(expandedSubjects[group.subject]);
+                const subjectItemIds = group.items.map((item) => item.id);
+                const selectedInSubject = subjectItemIds.filter((id) => selectedQuestionIds.includes(id));
+                const allSubjectSelected =
+                  subjectItemIds.length > 0 && selectedInSubject.length === subjectItemIds.length;
 
-                    <div className="flex items-center gap-2">
+                return (
+                  <div key={group.subject} className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="p-4 sm:p-5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                       <button
                         type="button"
-                        onClick={() => {
-                          setEditingQuestion(q);
-                          setQModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        onClick={() =>
+                          setExpandedSubjects((prev) => ({
+                            ...prev,
+                            [group.subject]: !isExpanded,
+                          }))
+                        }
+                        className="flex items-start sm:items-center gap-3 text-left min-w-0 flex-1 cursor-pointer"
                       >
-                        <Edit3 className="h-3.5 w-3.5" /> Edit
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(deletingIds[q.id])}
-                        onClick={() => handleDeleteQuestion(q.id)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" /> {deletingIds[q.id] ? 'Menghapus...' : 'Hapus'}
-                      </button>
-                    </div>
-                  </div>
-
-                  <RichQuestionRenderer
-                    html={q.promptHtml}
-                    chartConfig={q.chartConfig}
-                    className="text-sm"
-                  />
-
-                  {(q.type === 'PG' || q.type === 'PGK') && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
-                      {q.options.map((o) => {
-                        const isKey = q.correctKeys.includes(o.id);
-                        return (
-                          <div
-                            key={o.id}
-                            className={`rounded-lg border px-3 py-2 text-xs flex items-start gap-2 ${
-                              isKey
-                                ? 'border-emerald-300 bg-emerald-50 text-emerald-950 font-medium'
-                                : 'border-slate-200 bg-slate-50 text-slate-700'
-                            }`}
-                          >
-                            <span className="font-mono font-bold">{o.id}.</span>
-                            <RichQuestionRenderer html={o.textHtml} className="text-xs" />
+                        <span className="h-9 w-9 rounded-xl bg-slate-900 text-white inline-flex items-center justify-center shrink-0">
+                          {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-base sm:text-lg font-bold text-slate-900">
+                              {group.subject}
+                            </h3>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-xs font-mono font-bold">
+                              {group.items.length} Soal
+                            </span>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {q.type === 'BS' && (
-                    <div className="rounded-lg border border-slate-200 overflow-hidden text-xs">
-                      {q.bsStatements.map((s, si) => (
-                        <div
-                          key={s.id}
-                          className="px-3 py-2 border-b last:border-b-0 border-slate-100 flex items-center justify-between gap-2"
-                        >
-                          <div className="flex items-start gap-1.5">
-                            <span className="font-mono font-semibold text-slate-500 shrink-0">P{si + 1}.</span>
-                            <RichQuestionRenderer html={s.textHtml} className="text-xs" />
+                          <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-600">
+                            {group.classBreakdown.map((cb) => (
+                              <span
+                                key={cb.className}
+                                className="inline-flex items-center gap-1 rounded bg-white border border-slate-200 px-2 py-0.5 font-medium"
+                              >
+                                Kelas <strong>{cb.className}</strong>: <span className="font-mono">{cb.count}</span>
+                              </span>
+                            ))}
                           </div>
-                          <span className="font-semibold text-emerald-700 shrink-0">
-                            Kunci: {s.correct ? 'Benar' : 'Salah'}
-                          </span>
                         </div>
-                      ))}
+                      </button>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allSubjectSelected}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedQuestionIds(
+                                  Array.from(new Set([...selectedQuestionIds, ...subjectItemIds]))
+                                );
+                              } else {
+                                setSelectedQuestionIds((prev) =>
+                                  prev.filter((id) => !subjectItemIds.includes(id))
+                                );
+                              }
+                            }}
+                            className="rounded border-slate-300"
+                          />
+                          Pilih Semua ({group.items.length})
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMoveQuestionsModal({
+                              ids: selectedInSubject.length > 0 ? selectedInSubject : subjectItemIds,
+                              targetSubject:
+                                availableSubjects.find((s) => s !== group.subject) || group.subject,
+                              targetClassName: '',
+                              sourceLabel:
+                                selectedInSubject.length > 0
+                                  ? `${selectedInSubject.length} soal terpilih di ${group.subject}`
+                                  : `Seluruh ${group.items.length} soal di mapel ${group.subject}`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+                        >
+                          <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah Mapel / Kelas
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedSubjects((prev) => ({
+                              ...prev,
+                              [group.subject]: !isExpanded,
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                        >
+                          {isExpanded ? 'Tutup Soal' : `Lihat Soal (${group.items.length})`}
+                        </button>
+                      </div>
                     </div>
-                  )}
 
-                  {q.type === 'MENJODOHKAN' && (
-                    <div className="rounded-lg border border-slate-200 p-3 text-xs space-y-1.5 bg-slate-50">
-                      {q.matchingStatements.map((ms, mi) => {
-                        const opt = q.options.find((o) => o.id === ms.correctOptionId);
-                        return (
-                          <div key={ms.id} className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="font-medium flex items-start gap-1.5">
-                              <span className="font-mono text-slate-500">P{mi + 1}.</span>
-                              <RichQuestionRenderer html={ms.textHtml} className="text-xs" />
-                            </div>
-                            <div className="text-sky-800 font-semibold flex items-center gap-1">
-                              <span>→</span>
-                              <RichQuestionRenderer html={opt ? opt.textHtml : ms.correctOptionId} className="text-xs" />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                    {isExpanded && (
+                      <div className="p-4 space-y-4 bg-slate-50/30">
+                        {group.items.map((q, idx) => {
+                          const isChecked = selectedQuestionIds.includes(q.id);
+                          return (
+                            <article
+                              key={q.id}
+                              className={`bg-white border rounded-xl p-5 space-y-4 ${
+                                isChecked ? 'border-sky-400 ring-1 ring-sky-200' : 'border-slate-200'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={(e) => {
+                                      setSelectedQuestionIds((prev) =>
+                                        e.target.checked
+                                          ? [...prev, q.id]
+                                          : prev.filter((id) => id !== q.id)
+                                      );
+                                    }}
+                                    aria-label={`Pilih soal ${idx + 1}`}
+                                    className="rounded border-slate-300"
+                                  />
+                                  <span className="font-mono font-bold text-slate-900">Soal #{idx + 1}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span
+                                    className={`font-semibold ${
+                                      q.type === 'PGK' ? 'text-indigo-700' : 'text-sky-800'
+                                    }`}
+                                  >
+                                    {QUESTION_TYPE_LABELS[q.type]}
+                                    {q.type === 'PGK' ? ' (3 Jawaban)' : q.type === 'PG' ? ' (1 Jawaban)' : ''}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-semibold text-slate-800">
+                                    {q.subject} / {q.className}
+                                  </span>
+                                  {q.source === 'word' && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="text-slate-500">Impor Word</span>
+                                    </>
+                                  )}
+                                  {isAdmin && q.teacherName && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span>Oleh: {q.teacherName}</span>
+                                    </>
+                                  )}
+                                </div>
 
-                  {q.type === 'ISIAN' && (
-                    <p className="text-xs text-slate-600">
-                      Kunci Isian Singkat:{' '}
-                      <span className="font-mono font-semibold text-slate-900">{q.shortAnswerKey}</span>
-                    </p>
-                  )}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setMoveQuestionsModal({
+                                        ids: [q.id],
+                                        targetSubject:
+                                          availableSubjects.find((s) => s !== q.subject) || q.subject,
+                                        targetClassName: q.className,
+                                        sourceLabel: `Soal #${idx + 1} (${q.subject} · ${q.className})`,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                                  >
+                                    <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingQuestion(q);
+                                      setQModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" /> Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(deletingIds[q.id])}
+                                    onClick={() => handleDeleteQuestion(q.id)}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" /> {deletingIds[q.id] ? 'Menghapus...' : 'Hapus'}
+                                  </button>
+                                </div>
+                              </div>
 
-                  {q.type === 'URAIAN' && (
-                    <p className="text-xs text-slate-600">
-                      Kata Kunci Rubrik:{' '}
-                      <span className="font-mono text-slate-900">{q.essayKeywords || '(Penilaian manual guru)'}</span>
-                    </p>
-                  )}
-                </article>
-              ))}
+                              <RichQuestionRenderer
+                                html={q.promptHtml}
+                                chartConfig={q.chartConfig}
+                                className="text-sm"
+                              />
 
-              {filteredQuestions.length === 0 && (
+                              {(q.type === 'PG' || q.type === 'PGK') && (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
+                                  {q.options.map((o) => {
+                                    const isKey = q.correctKeys.includes(o.id);
+                                    return (
+                                      <div
+                                        key={o.id}
+                                        className={`rounded-lg border px-3 py-2 text-xs flex items-start gap-2 ${
+                                          isKey
+                                            ? 'border-emerald-300 bg-emerald-50 text-emerald-950 font-medium'
+                                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                                        }`}
+                                      >
+                                        <span className="font-mono font-bold">{o.id}.</span>
+                                        <RichQuestionRenderer html={o.textHtml} className="text-xs" />
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {q.type === 'BS' && (
+                                <div className="rounded-lg border border-slate-200 overflow-hidden text-xs">
+                                  {q.bsStatements.map((s, si) => (
+                                    <div
+                                      key={s.id}
+                                      className="px-3 py-2 border-b last:border-b-0 border-slate-100 flex items-center justify-between gap-2"
+                                    >
+                                      <div className="flex items-start gap-1.5">
+                                        <span className="font-mono font-semibold text-slate-500 shrink-0">P{si + 1}.</span>
+                                        <RichQuestionRenderer html={s.textHtml} className="text-xs" />
+                                      </div>
+                                      <span className="font-semibold text-emerald-700 shrink-0">
+                                        Kunci: {s.correct ? 'Benar' : 'Salah'}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {q.type === 'MENJODOHKAN' && (
+                                <div className="rounded-lg border border-slate-200 p-3 text-xs space-y-1.5 bg-slate-50">
+                                  {q.matchingStatements.map((ms, mi) => {
+                                    const opt = q.options.find((o) => o.id === ms.correctOptionId);
+                                    return (
+                                      <div key={ms.id} className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="font-medium flex items-start gap-1.5">
+                                          <span className="font-mono text-slate-500">P{mi + 1}.</span>
+                                          <RichQuestionRenderer html={ms.textHtml} className="text-xs" />
+                                        </div>
+                                        <div className="text-sky-800 font-semibold flex items-center gap-1">
+                                          <span>→</span>
+                                          <RichQuestionRenderer html={opt ? opt.textHtml : ms.correctOptionId} className="text-xs" />
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {q.type === 'ISIAN' && (
+                                <p className="text-xs text-slate-600">
+                                  Kunci Isian Singkat:{' '}
+                                  <span className="font-mono font-semibold text-slate-900">{q.shortAnswerKey}</span>
+                                </p>
+                              )}
+
+                              {q.type === 'URAIAN' && (
+                                <p className="text-xs text-slate-600">
+                                  Kata Kunci Rubrik:{' '}
+                                  <span className="font-mono text-slate-900">{q.essayKeywords || '(Penilaian manual guru)'}</span>
+                                </p>
+                              )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {questionsBySubject.length === 0 && (
                 <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
                   <p className="text-sm font-medium text-slate-700">
-                    Belum ada soal untuk filter ini.
+                    Belum ada soal untuk filter atau pencarian ini.
                   </p>
                   <p className="text-xs text-slate-500 mt-1">
                     Tambahkan soal manual atau impor langsung dari dokumen Word (.docx).
@@ -1798,6 +2638,8 @@ export function StaffDashboard({
             filterClass={filterClass}
             onFilterSubjectChange={setFilterSubject}
             onFilterClassChange={setFilterClass}
+            onForceFinishAttempt={handleForceFinishAttempt}
+            busyAttemptIds={busyAttemptIds}
           />
         )}
 
@@ -2773,6 +3615,174 @@ export function StaffDashboard({
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* BULK DELETE CONFIRMATION MODAL */}
+      {bulkDeleteModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4">
+            <h3 className="font-display text-lg font-bold text-slate-900">
+              Konfirmasi Hapus Massal
+            </h3>
+            <p className="text-sm text-slate-600">
+              Anda akan menghapus <strong>{bulkDeleteModal.label}</strong> secara permanen. Tindakan ini tidak dapat dibatalkan.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setBulkDeleteModal(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={handleConfirmBulkDelete}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+              >
+                <Trash2 className="h-4 w-4" />
+                {bulkBusy ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MOVE STUDENTS CLASS MODAL */}
+      {moveStudentsModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4">
+            <h3 className="font-display text-lg font-bold text-slate-900">
+              Pindah Kelas Murid
+            </h3>
+            <p className="text-sm text-slate-600">
+              {moveStudentsModal.singleName
+                ? `Pindahkan murid ${moveStudentsModal.singleName} ke kelas tujuan:`
+                : `Pindahkan ${moveStudentsModal.ids.length} murid terpilih ke kelas tujuan:`}
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Kelas Tujuan
+              </label>
+              <select
+                value={moveStudentsModal.targetClass}
+                onChange={(e) =>
+                  setMoveStudentsModal((prev) =>
+                    prev ? { ...prev, targetClass: e.target.value } : null
+                  )
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                {availableClasses.map((c) => (
+                  <option key={c} value={c}>
+                    Kelas {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setMoveStudentsModal(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy || !moveStudentsModal.targetClass}
+                onClick={handleConfirmMoveStudents}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
+              >
+                <ArrowRightLeft className="h-4 w-4" />
+                {bulkBusy ? 'Memindahkan...' : 'Pindahkan Sekarang'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MOVE QUESTIONS SUBJECT / CLASS MODAL */}
+      {moveQuestionsModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4">
+            <h3 className="font-display text-lg font-bold text-slate-900">
+              Pindah Mata Pelajaran &amp; Kelas Soal
+            </h3>
+            <p className="text-sm text-slate-600">
+              Target yang dipindahkan:{' '}
+              <strong>{moveQuestionsModal.sourceLabel || `${moveQuestionsModal.ids.length} soal`}</strong>.
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Mata Pelajaran Tujuan
+                </label>
+                <select
+                  value={moveQuestionsModal.targetSubject}
+                  onChange={(e) =>
+                    setMoveQuestionsModal((prev) =>
+                      prev ? { ...prev, targetSubject: e.target.value } : null
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">(Pertahankan Mata Pelajaran Saat Ini)</option>
+                  {availableSubjects.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kelas Tujuan
+                </label>
+                <select
+                  value={moveQuestionsModal.targetClassName}
+                  onChange={(e) =>
+                    setMoveQuestionsModal((prev) =>
+                      prev ? { ...prev, targetClassName: e.target.value } : null
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">(Pertahankan Kelas Saat Ini)</option>
+                  {availableClasses.map((c) => (
+                    <option key={c} value={c}>
+                      Kelas {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setMoveQuestionsModal(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  bulkBusy ||
+                  (!moveQuestionsModal.targetSubject && !moveQuestionsModal.targetClassName)
+                }
+                onClick={handleConfirmMoveQuestions}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
+              >
+                <ArrowRightLeft className="h-4 w-4" />
+                {bulkBusy ? 'Memindahkan...' : 'Pindahkan Soal'}
+              </button>
+            </div>
           </div>
         </div>
       )}

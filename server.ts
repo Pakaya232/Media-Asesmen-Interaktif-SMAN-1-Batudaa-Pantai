@@ -34,7 +34,6 @@ import {
   recalculateAttemptScore,
   renameClassGlobally,
   renameSubjectGlobally,
-  rotateExpiredTokensIfNeeded,
   rowToAttempt,
   rowToQuestion,
   rowToToken,
@@ -51,13 +50,6 @@ import { DEFAULT_QUESTION_DURATION } from './src/types.js';
 
 seedDatabaseIfNeeded();
 
-function checkAndBroadcastTokenRotation() {
-  if (rotateExpiredTokensIfNeeded()) {
-    syncDevSnapshotIfApplicable({ incrementMutation: false });
-    broadcastSyncToAll('tokens');
-  }
-}
-
 const isServerless = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
 );
@@ -71,15 +63,6 @@ app.use('/api', async (_req, res, next) => {
     await ensureRemoteStateSynced();
   } catch {
     // ignore transient sync failure
-  }
-  if (isServerless) {
-    try {
-      if (rotateExpiredTokensIfNeeded()) {
-        markRemoteStateDirty();
-      }
-    } catch {
-      // ignore transient errors
-    }
   }
   if (hasRemotePersistentStore()) {
     const origJson = res.json.bind(res);
@@ -324,24 +307,6 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   if (!user.isActive) {
     res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh Admin/Guru. Hubungi operator sekolah.' });
     return;
-  }
-
-  if (user.role === 'admin' || user.role === 'teacher') {
-    try {
-      const hasStaffOnline = Array.from(wsClients).some(
-        (c) =>
-          c.ws.readyState === WebSocket.OPEN &&
-          (c.user.role === 'admin' || c.user.role === 'teacher')
-      );
-      if (!hasStaffOnline) {
-        rotateExpiredTokensIfNeeded();
-        db.prepare('UPDATE tokens SET expires_at = ? WHERE is_active = 1').run(computeTokenExpiresAt());
-      } else {
-        checkAndBroadcastTokenRotation();
-      }
-    } catch {
-      // ignore transient rotation errors on login
-    }
   }
 
   const expiresAtMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
@@ -644,11 +609,126 @@ app.delete('/api/users/:id', requireAuth, requireRole('admin', 'teacher'), (req:
   for (const r of attRows) cascadedIds.push(r.id);
 
   db.prepare('DELETE FROM cheat_logs WHERE student_id = ?').run(target.id);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
   db.prepare('DELETE FROM users WHERE id = ?').run(target.id);
   syncDevSnapshotIfApplicable({ deletedIds: cascadedIds });
   broadcastSyncToAll('users');
+  broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
   res.json({ ok: true, deletedId: target.id });
 });
+
+app.post(
+  '/api/users/bulk-delete',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawIds: string[] = Array.isArray(req.body?.ids)
+      ? req.body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [];
+    if (rawIds.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu pengguna untuk dihapus.' });
+      return;
+    }
+
+    const cascadedIds: string[] = [];
+    const deletedUserIds: string[] = [];
+
+    db.exec('BEGIN');
+    try {
+      for (const id of rawIds) {
+        const targetRow = db.prepare('SELECT * FROM users WHERE id = ?').get(id) as
+          | Record<string, unknown>
+          | undefined;
+        if (!targetRow) continue;
+        const target = rowToUser(targetRow);
+        if (target.role === 'admin') continue;
+        if (req.user!.role === 'teacher' && target.role !== 'student') continue;
+
+        cascadedIds.push(target.id);
+        deletedUserIds.push(target.id);
+
+        const tokRows = db.prepare('SELECT id FROM tokens WHERE teacher_id = ?').all(target.id) as Array<{ id: string }>;
+        for (const r of tokRows) cascadedIds.push(r.id);
+        const qRows = db.prepare('SELECT id FROM questions WHERE teacher_id = ?').all(target.id) as Array<{ id: string }>;
+        for (const r of qRows) cascadedIds.push(r.id);
+        const attRows = db
+          .prepare('SELECT id FROM exam_attempts WHERE student_id = ?')
+          .all(target.id) as Array<{ id: string }>;
+        for (const r of attRows) cascadedIds.push(r.id);
+
+        db.prepare('DELETE FROM cheat_logs WHERE student_id = ?').run(target.id);
+        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
+        db.prepare('DELETE FROM users WHERE id = ?').run(target.id);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menghapus data terpilih.' });
+      return;
+    }
+
+    if (deletedUserIds.length === 0) {
+      res.status(400).json({ error: 'Tidak ada data yang memenuhi izin untuk dihapus.' });
+      return;
+    }
+
+    syncDevSnapshotIfApplicable({ deletedIds: cascadedIds });
+    broadcastSyncToAll('users');
+    broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+    res.json({ ok: true, deletedCount: deletedUserIds.length, deletedIds: deletedUserIds });
+  }
+);
+
+app.post(
+  '/api/users/bulk-move-class',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawIds: string[] = Array.isArray(req.body?.ids)
+      ? req.body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [];
+    const targetClassName = String(req.body?.targetClassName || '').trim();
+
+    if (rawIds.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu murid yang akan dipindahkan kelasnya.' });
+      return;
+    }
+    if (!targetClassName) {
+      res.status(400).json({ error: 'Kelas tujuan wajib dipilih.' });
+      return;
+    }
+
+    if (!getClassList().includes(targetClassName)) {
+      addClassGlobally(targetClassName, req.user);
+    }
+
+    let movedCount = 0;
+    const classesJson = JSON.stringify([targetClassName]);
+    db.exec('BEGIN');
+    try {
+      const updateStmt = db.prepare("UPDATE users SET classes_json = ? WHERE id = ? AND role = 'student'");
+      for (const id of rawIds) {
+        const result = updateStmt.run(classesJson, id);
+        if (Number(result.changes || 0) > 0) movedCount++;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memindahkan kelas murid.' });
+      return;
+    }
+
+    if (movedCount === 0) {
+      res.status(404).json({ error: 'Tidak ada data murid yang ditemukan untuk dipindahkan.' });
+      return;
+    }
+
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('users');
+    broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+    res.json({ ok: true, movedCount, targetClassName });
+  }
+);
 
 app.get('/api/users/generate-username', requireAuth, requireRole('admin', 'teacher'), (_req, res: Response) => {
   res.json({ username: generateRandomStudentUsername() });
@@ -1039,15 +1119,136 @@ app.delete(
     db.prepare('DELETE FROM questions WHERE id = ?').run(existing.id);
     syncDevSnapshotIfApplicable({ deletedId: existing.id });
     broadcastSyncToAll('questions');
+    broadcastSyncToAll('tokens');
     res.json({ ok: true });
+  }
+);
+
+app.post(
+  '/api/questions/bulk-delete',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawIds: string[] = Array.isArray(req.body?.ids)
+      ? req.body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [];
+    if (rawIds.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu soal untuk dihapus.' });
+      return;
+    }
+
+    const deletedIds: string[] = [];
+    db.exec('BEGIN');
+    try {
+      for (const id of rawIds) {
+        const existingRow = db.prepare('SELECT * FROM questions WHERE id = ?').get(id) as
+          | Record<string, unknown>
+          | undefined;
+        if (!existingRow) continue;
+        const existing = rowToQuestion(existingRow);
+        if (
+          req.user!.role === 'teacher' &&
+          (!req.user!.subjects.includes(existing.subject) || !req.user!.classes.includes(existing.className))
+        ) {
+          continue;
+        }
+        db.prepare('DELETE FROM questions WHERE id = ?').run(existing.id);
+        deletedIds.push(existing.id);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menghapus soal terpilih.' });
+      return;
+    }
+
+    if (deletedIds.length === 0) {
+      res.status(400).json({ error: 'Tidak ada soal yang dapat dihapus.' });
+      return;
+    }
+
+    syncDevSnapshotIfApplicable({ deletedIds });
+    broadcastSyncToAll('questions');
+    broadcastSyncToAll('tokens');
+    res.json({ ok: true, deletedCount: deletedIds.length, deletedIds });
+  }
+);
+
+app.post(
+  '/api/questions/bulk-move',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawIds: string[] = Array.isArray(req.body?.ids)
+      ? req.body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [];
+    const targetSubject = req.body?.targetSubject ? String(req.body.targetSubject).trim() : '';
+    const targetClassName = req.body?.targetClassName ? String(req.body.targetClassName).trim() : '';
+
+    if (rawIds.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu soal untuk dipindahkan.' });
+      return;
+    }
+    if (!targetSubject && !targetClassName) {
+      res.status(400).json({ error: 'Pilih mata pelajaran tujuan dan/atau kelas tujuan.' });
+      return;
+    }
+
+    if (targetSubject && !getSubjectList().includes(targetSubject)) {
+      addSubjectGlobally(targetSubject, req.user);
+    }
+    if (targetClassName && !getClassList().includes(targetClassName)) {
+      addClassGlobally(targetClassName, req.user);
+    }
+
+    let updatedCount = 0;
+    const ts = nowIso();
+    db.exec('BEGIN');
+    try {
+      for (const id of rawIds) {
+        const existingRow = db.prepare('SELECT * FROM questions WHERE id = ?').get(id) as
+          | Record<string, unknown>
+          | undefined;
+        if (!existingRow) continue;
+        const existing = rowToQuestion(existingRow);
+        if (
+          req.user!.role === 'teacher' &&
+          (!req.user!.subjects.includes(existing.subject) || !req.user!.classes.includes(existing.className))
+        ) {
+          continue;
+        }
+        const nextSubject = targetSubject || existing.subject;
+        const nextClassName = targetClassName || existing.className;
+        db.prepare('UPDATE questions SET subject = ?, class_name = ?, updated_at = ? WHERE id = ?').run(
+          nextSubject,
+          nextClassName,
+          ts,
+          existing.id
+        );
+        updatedCount++;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memindahkan soal.' });
+      return;
+    }
+
+    if (updatedCount === 0) {
+      res.status(400).json({ error: 'Tidak ada soal yang memenuhi akses untuk dipindahkan.' });
+      return;
+    }
+
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('questions');
+    broadcastSyncToAll('tokens');
+    res.json({ ok: true, updatedCount });
   }
 );
 
 // ---------- TOKEN MANAGEMENT ROUTES ----------
 
 app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
-  checkAndBroadcastTokenRotation();
-
   const rows = db
     .prepare(
       `SELECT t.*, u.full_name as teacher_name,
@@ -1213,6 +1414,90 @@ app.delete(
   }
 );
 
+app.post(
+  '/api/tokens/bulk-delete',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawIds: string[] = Array.isArray(req.body?.ids)
+      ? req.body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [];
+    if (rawIds.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu token untuk dihapus.' });
+      return;
+    }
+
+    const deletedIds: string[] = [];
+    db.exec('BEGIN');
+    try {
+      for (const id of rawIds) {
+        const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(id) as
+          | Record<string, unknown>
+          | undefined;
+        if (!row) continue;
+        if (
+          req.user!.role === 'teacher' &&
+          (!req.user!.subjects.includes(String(row.subject)) || !req.user!.classes.includes(String(row.class_name)))
+        ) {
+          continue;
+        }
+        db.prepare('DELETE FROM tokens WHERE id = ?').run(id);
+        deletedIds.push(id);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menghapus token terpilih.' });
+      return;
+    }
+
+    if (deletedIds.length === 0) {
+      res.status(400).json({ error: 'Tidak ada token yang dapat dihapus.' });
+      return;
+    }
+
+    syncDevSnapshotIfApplicable({ deletedIds });
+    broadcastSyncToAll('tokens');
+    res.json({ ok: true, deletedCount: deletedIds.length, deletedIds });
+  }
+);
+
+app.post(
+  '/api/tokens/regenerate-all',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rows = db.prepare('SELECT * FROM tokens').all() as Array<Record<string, unknown>>;
+    const isTeacher = req.user!.role === 'teacher';
+    const expiresAt = computeTokenExpiresAt();
+    let count = 0;
+
+    db.exec('BEGIN');
+    try {
+      const stmt = db.prepare('UPDATE tokens SET token = ?, is_active = 1, expires_at = ? WHERE id = ?');
+      for (const row of rows) {
+        if (
+          isTeacher &&
+          (!req.user!.subjects.includes(String(row.subject)) || !req.user!.classes.includes(String(row.class_name)))
+        ) {
+          continue;
+        }
+        stmt.run(generateTokenCode(), expiresAt, String(row.id));
+        count++;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menyegarkan token.' });
+      return;
+    }
+
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('tokens');
+    res.json({ ok: true, count });
+  }
+);
+
 // ---------- STUDENT EXAM ENGINE ROUTES ----------
 
 function buildOrderedQuestionsForAttempt(attempt: ExamAttempt): ReturnType<typeof sanitizeQuestionForStudent>[] {
@@ -1236,7 +1521,12 @@ function buildOrderedQuestionsForAttempt(attempt: ExamAttempt): ReturnType<typeo
   return ordered;
 }
 
-function finalizeAttempt(attempt: ExamAttempt, status: 'completed' | 'terminated_cheat', reasonForEmpty: string): ExamAttempt {
+function finalizeAttempt(
+  attempt: ExamAttempt,
+  status: 'completed' | 'terminated_cheat',
+  reasonForEmpty: string,
+  completionReason: NonNullable<ExamAttempt['completionReason']> = status === 'terminated_cheat' ? 'cheat' : 'normal'
+): ExamAttempt {
   const qRows = db
     .prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ?')
     .all(attempt.subject, attempt.className) as Array<Record<string, unknown>>;
@@ -1279,16 +1569,33 @@ function finalizeAttempt(attempt: ExamAttempt, status: 'completed' | 'terminated
     answers: updatedAnswers,
     finishedAt: ts,
     lastHeartbeatAt: ts,
+    completionReason,
   };
   draftAttempt.score = recalculateAttemptScore(draftAttempt, qMap);
 
   db.prepare(
     `UPDATE exam_attempts
-     SET status = ?, answers_json = ?, score = ?, finished_at = ?, last_heartbeat_at = ?
+     SET status = ?, answers_json = ?, score = ?, finished_at = ?, last_heartbeat_at = ?, completion_reason = ?
      WHERE id = ?`
-  ).run(status, JSON.stringify(updatedAnswers), draftAttempt.score, ts, ts, attempt.id);
+  ).run(status, JSON.stringify(updatedAnswers), draftAttempt.score, ts, ts, completionReason, attempt.id);
 
   return draftAttempt;
+}
+
+function finalizeExpiredAttempts(): number {
+  const rows = db
+    .prepare("SELECT * FROM exam_attempts WHERE status = 'in_progress' AND remaining_seconds <= 0")
+    .all() as Array<Record<string, unknown>>;
+  if (rows.length === 0) return 0;
+
+  for (const r of rows) {
+    const att = rowToAttempt(r);
+    finalizeAttempt(att, 'completed', 'Tidak dikerjakan (Habis Waktu)', 'timeout');
+  }
+  syncDevSnapshotIfApplicable();
+  broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+  broadcastSyncToAll('rekap');
+  return rows.length;
 }
 
 function sanitizeIncomingAnswersForQuestion(
@@ -1342,9 +1649,10 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
 
   if (activeAttempt) {
     if (activeAttempt.remainingSeconds <= 0) {
-      const finalized = finalizeAttempt(activeAttempt, 'completed', 'Tidak dikerjakan (Habis Waktu)');
+      const finalized = finalizeAttempt(activeAttempt, 'completed', 'Tidak dikerjakan (Habis Waktu)', 'timeout');
       syncDevSnapshotIfApplicable();
       broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+      broadcastSyncToAll('rekap');
       attempts = attempts.map((a) => (a.id === finalized.id ? finalized : a));
     } else {
       const sameScopeAttempts = attempts.filter(
@@ -1379,9 +1687,6 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
 });
 
 app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
-  // Rotate any expired 10-minute tokens BEFORE validating the submitted code
-  checkAndBroadcastTokenRotation();
-
   const student = req.user!;
   const studentName = String(req.body?.studentName || student.fullName).trim();
   const className = String(req.body?.className || student.classes[0] || '').trim();
@@ -1400,7 +1705,7 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
 
   if (!tokenRow) {
     res.status(404).json({
-      error: `Token "${tokenCode}" tidak ditemukan atau telah kadaluarsa (batas waktu token 10 menit dan telah diacak ulang). Minta token terbaru kepada Guru.`,
+      error: `Token "${tokenCode}" tidak ditemukan. Pastikan kode token sesuai dengan yang dibagikan oleh Guru atau Admin.`,
     });
     return;
   }
@@ -1457,8 +1762,10 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
 
     if (latest.status === 'in_progress') {
       if (latest.remainingSeconds <= 0) {
-        const finalized = finalizeAttempt(latest, 'completed', 'Tidak dikerjakan (Habis Waktu)');
+        const finalized = finalizeAttempt(latest, 'completed', 'Tidak dikerjakan (Habis Waktu)', 'timeout');
+        syncDevSnapshotIfApplicable();
         broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+        broadcastSyncToAll('rekap');
         res.json({
           mode: 'result',
           attempt: finalized,
@@ -1486,11 +1793,8 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
       return;
     }
 
-    // After 3x cheat termination (or remedial token entry when < 70), go straight into Remedial on all questions
-    if (
-      (latest.status === 'terminated_cheat' || latest.score < 70) &&
-      latest.attemptNumber < 4
-    ) {
+    // Remedial ONLY permitted for students force-terminated for cheating or kicked by teacher
+    if (latest.status === 'terminated_cheat' && latest.attemptNumber < 4) {
       priorAttempts = allAttempts;
       nextAttemptNumber = latest.attemptNumber + 1;
     } else {
@@ -1643,8 +1947,10 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     return;
   }
 
-  if (latest.score >= 70) {
-    res.status(400).json({ error: 'Nilai Anda sudah tuntas (>= 70), tidak perlu mengikuti remedial.' });
+  if (latest.status !== 'terminated_cheat') {
+    res.status(400).json({
+      error: 'Remedial hanya diperuntukkan bagi murid yang dihentikan karena kecurangan atau dikeluarkan oleh Guru.',
+    });
     return;
   }
 
@@ -1783,7 +2089,19 @@ app.post(
 
     const attempt = rowToAttempt(row);
     if (attempt.status !== 'in_progress') {
-      res.json({ attempt, finalized: true });
+      const allStudentRows = (
+        db.prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC').all(req.user!.id) as Array<
+          Record<string, unknown>
+        >
+      ).map(rowToAttempt);
+      res.json({
+        mode: 'result',
+        attempt,
+        finalized: true,
+        allAttempts: allStudentRows.filter((a) => a.subject === attempt.subject && a.className === attempt.className),
+        completedGroups: buildCompletedGroups(allStudentRows),
+        questions: buildOrderedQuestionsForAttempt(attempt),
+      });
       return;
     }
 
@@ -1848,6 +2166,28 @@ app.post(
       ts,
       attempt.id
     );
+
+    if (nextRemaining <= 0) {
+      const finalized = finalizeAttempt(draftAttempt, 'completed', 'Tidak dikerjakan (Habis Waktu)', 'timeout');
+      syncDevSnapshotIfApplicable();
+      broadcastToStaff({ type: 'monitor:update', timestamp: ts });
+      broadcastSyncToAll('rekap');
+      const allStudentRows = (
+        db.prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC').all(req.user!.id) as Array<
+          Record<string, unknown>
+        >
+      ).map(rowToAttempt);
+      res.json({
+        ok: true,
+        mode: 'result',
+        finalized: true,
+        attempt: finalized,
+        allAttempts: allStudentRows.filter((a) => a.subject === finalized.subject && a.className === finalized.className),
+        completedGroups: buildCompletedGroups(allStudentRows),
+        questions: buildOrderedQuestionsForAttempt(finalized),
+      });
+      return;
+    }
 
     broadcastToStaff({ type: 'monitor:update', timestamp: ts });
     res.json({ ok: true, score: draftAttempt.score, remainingSeconds: nextRemaining });
@@ -1966,10 +2306,12 @@ app.post('/api/exam/cheat', requireAuth, requireRole('student'), (req: Authentic
     attempt = finalizeAttempt(
       attempt,
       'terminated_cheat',
-      'Tidak dikerjakan (Terlalu banyak keluar masuk tab/aplikasi)'
+      'Tidak dikerjakan (Terlalu banyak keluar masuk tab/aplikasi)',
+      'cheat'
     );
     terminated = true;
     syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('rekap');
   }
 
   broadcastToStaff({
@@ -2098,13 +2440,15 @@ app.post('/api/exam/submit', requireAuth, requireRole('student'), (req: Authenti
       attempt.remainingSeconds = 0;
     }
 
+    const reasonCode = autoTimeout || attempt.remainingSeconds <= 0 ? 'timeout' : 'normal';
     db.prepare('UPDATE exam_attempts SET remaining_seconds = ? WHERE id = ?').run(
       attempt.remainingSeconds,
       attempt.id
     );
-    attempt = finalizeAttempt(attempt, 'completed', reason);
+    attempt = finalizeAttempt(attempt, 'completed', reason, reasonCode);
     syncDevSnapshotIfApplicable();
     broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+    broadcastSyncToAll('rekap');
   }
 
   const allStudentRows = (
@@ -2129,6 +2473,7 @@ app.post('/api/exam/submit', requireAuth, requireRole('student'), (req: Authenti
 // ---------- MONITORING, REKAP, GRADING & DIAGNOSTICS ----------
 
 app.get('/api/monitor', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  finalizeExpiredAttempts();
   const subject = req.query.subject ? String(req.query.subject) : undefined;
   const className = req.query.className ? String(req.query.className) : undefined;
   const isTeacher = req.user!.role === 'teacher';
@@ -2142,6 +2487,105 @@ app.get('/api/monitor', requireAuth, requireRole('admin', 'teacher'), (req: Auth
   );
   res.json(data);
 });
+
+app.post(
+  '/api/monitor/force-finish',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const attemptId = String(req.body?.attemptId || '').trim();
+    const mode = req.body?.mode === 'kick_cheat' ? 'kick_cheat' : 'finish';
+
+    if (!attemptId) {
+      res.status(400).json({ error: 'ID sesi pengerjaan siswa wajib diisi.' });
+      return;
+    }
+
+    const row = db.prepare('SELECT * FROM exam_attempts WHERE id = ?').get(attemptId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Sesi pengerjaan siswa tidak ditemukan.' });
+      return;
+    }
+
+    const attempt = rowToAttempt(row);
+    if (
+      req.user!.role === 'teacher' &&
+      (!req.user!.subjects.includes(attempt.subject) || !req.user!.classes.includes(attempt.className))
+    ) {
+      res.status(403).json({ error: 'Anda tidak memiliki akses ke sesi kelas/mapel ini.' });
+      return;
+    }
+
+    if (attempt.status !== 'in_progress') {
+      res.json({ ok: true, attempt, alreadyFinalized: true });
+      return;
+    }
+
+    const ts = nowIso();
+    let finalized: ExamAttempt;
+
+    if (mode === 'kick_cheat') {
+      const logId = genId('log');
+      const nextCheatCount = attempt.cheatCount + 1;
+      const detail = `Dikeluarkan oleh ${req.user!.role === 'admin' ? 'Admin' : 'Guru'} karena terindikasi curang saat mengerjakan soal`;
+      db.prepare(
+        `INSERT INTO cheat_logs (id, attempt_id, student_id, student_name, class_name, subject, event_type, detail, question_number, device_type, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'TEACHER_KICK', ?, ?, ?, ?)`
+      ).run(
+        logId,
+        attempt.id,
+        attempt.studentId,
+        attempt.studentName,
+        attempt.className,
+        attempt.subject,
+        detail,
+        attempt.currentQuestionIndex + 1,
+        attempt.deviceType,
+        ts
+      );
+      attempt.cheatCount = nextCheatCount;
+      db.prepare('UPDATE exam_attempts SET cheat_count = ? WHERE id = ?').run(nextCheatCount, attempt.id);
+      finalized = finalizeAttempt(
+        attempt,
+        'terminated_cheat',
+        'Dikeluarkan oleh Guru/Admin karena kecurangan',
+        'teacher_kick'
+      );
+      broadcastToStaff({
+        type: 'cheat:alert',
+        log: {
+          id: logId,
+          attemptId: attempt.id,
+          studentId: attempt.studentId,
+          studentName: attempt.studentName,
+          className: attempt.className,
+          subject: attempt.subject,
+          eventType: 'TEACHER_KICK',
+          detail,
+          questionNumber: attempt.currentQuestionIndex + 1,
+          deviceType: attempt.deviceType,
+          createdAt: ts,
+        },
+        cheatCount: nextCheatCount,
+        terminated: true,
+      });
+    } else {
+      finalized = finalizeAttempt(
+        attempt,
+        'completed',
+        'Diselesaikan & disimpan oleh Guru/Admin',
+        'teacher_finish'
+      );
+    }
+
+    syncDevSnapshotIfApplicable();
+    broadcastToStaff({ type: 'monitor:update', timestamp: ts });
+    broadcastSyncToAll('rekap');
+    res.json({ ok: true, attempt: finalized, mode });
+  }
+);
 
 function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?: string) {
   const isTeacher = actor.role === 'teacher';
@@ -2243,6 +2687,7 @@ function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?
 }
 
 app.get('/api/rekap', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  finalizeExpiredAttempts();
   const subject = req.query.subject ? String(req.query.subject) : undefined;
   const className = req.query.className ? String(req.query.className) : undefined;
   res.json(buildStaffRekapPayload(req.user!, subject, className));
@@ -2253,7 +2698,7 @@ app.get(
   requireAuth,
   requireRole('admin', 'teacher'),
   (req: AuthenticatedRequest, res: Response) => {
-    checkAndBroadcastTokenRotation();
+    finalizeExpiredAttempts();
     const actor = req.user!;
     const isTeacher = actor.role === 'teacher';
 
@@ -2536,15 +2981,6 @@ async function startServer() {
       }
     });
   }
-
-  // Rotate expired 10-minute tokens promptly every 1 second (pure 10-min countdown cycle)
-  setInterval(() => {
-    try {
-      checkAndBroadcastTokenRotation();
-    } catch {
-      // ignore transient errors
-    }
-  }, 1000);
 
   const PORT = Number(process.env.PORT || 3000);
   server.listen(PORT, '0.0.0.0', () => {

@@ -142,6 +142,7 @@ db.exec(`
     started_at TEXT NOT NULL,
     finished_at TEXT,
     last_heartbeat_at TEXT NOT NULL,
+    completion_reason TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE
   );
 
@@ -184,17 +185,8 @@ function ensureColumnMigrations() {
   if (!attemptCols.includes('remaining_seconds')) {
     db.exec('ALTER TABLE exam_attempts ADD COLUMN remaining_seconds INTEGER NOT NULL DEFAULT 3600');
   }
-
-  // Ensure existing tokens have valid 10-minute expiry if missing
-  const missingExpRows = db
-    .prepare("SELECT id FROM tokens WHERE expires_at IS NULL OR expires_at = ''")
-    .all() as Array<{ id: string }>;
-  if (missingExpRows.length > 0) {
-    const exp = computeTokenExpiresAt();
-    const stmt = db.prepare('UPDATE tokens SET expires_at = ? WHERE id = ?');
-    for (const r of missingExpRows) {
-      stmt.run(exp, r.id);
-    }
+  if (!attemptCols.includes('completion_reason')) {
+    db.exec("ALTER TABLE exam_attempts ADD COLUMN completion_reason TEXT NOT NULL DEFAULT ''");
   }
 }
 
@@ -282,16 +274,8 @@ export function rowToQuestion(row: Record<string, unknown>): Question {
 }
 
 export function rowToToken(row: Record<string, unknown>): SubjectToken {
-  const expiresRaw = String(row.expires_at || '').trim();
   const isActive = Number(row.is_active) === 1;
-  const expiresAt = expiresRaw || computeTokenExpiresAt();
-  const expMs = new Date(expiresAt).getTime();
-  const maxLifetimeSec = Math.floor(TOKEN_LIFETIME_MS / 1000);
-  const remainingSeconds = !isActive
-    ? 0
-    : expMs && !Number.isNaN(expMs)
-      ? Math.max(0, Math.min(maxLifetimeSec, Math.ceil((expMs - Date.now()) / 1000)))
-      : maxLifetimeSec;
+  const expiresAt = String(row.expires_at || '').trim() || computeTokenExpiresAt();
 
   return {
     id: String(row.id),
@@ -303,31 +287,15 @@ export function rowToToken(row: Record<string, unknown>): SubjectToken {
     isActive,
     durationMinutes: Math.max(1, Number(row.duration_minutes || 60)),
     expiresAt,
-    remainingSeconds,
+    remainingSeconds: 0,
     createdAt: String(row.created_at),
     questionCount: row.question_count !== undefined ? Number(row.question_count || 0) : undefined,
   };
 }
 
 export function rotateExpiredTokensIfNeeded(): boolean {
-  const rows = db
-    .prepare('SELECT id, expires_at, is_active FROM tokens WHERE is_active = 1')
-    .all() as Array<{ id: string; expires_at: string; is_active: number }>;
-
-  const nowMs = Date.now();
-  let rotatedAny = false;
-
-  for (const r of rows) {
-    const expMs = r.expires_at ? new Date(r.expires_at).getTime() : 0;
-    if (!expMs || Number.isNaN(expMs) || expMs <= nowMs) {
-      const nextCode = generateTokenCode();
-      const nextExp = computeTokenExpiresAt(nowMs);
-      db.prepare('UPDATE tokens SET token = ?, expires_at = ? WHERE id = ?').run(nextCode, nextExp, r.id);
-      rotatedAny = true;
-    }
-  }
-
-  return rotatedAny;
+  // Token tidak lagi memakai timer otomatis; token hanya diperbarui secara manual oleh Admin/Guru.
+  return false;
 }
 
 export function rowToAttempt(row: Record<string, unknown>): ExamAttempt {
@@ -344,6 +312,11 @@ export function rowToAttempt(row: Record<string, unknown>): ExamAttempt {
     : legacySum > 0
       ? legacySum
       : testDurationSeconds;
+  const rawReason = String(row.completion_reason || '').trim();
+  const validReasons = new Set(['normal', 'timeout', 'teacher_finish', 'cheat', 'teacher_kick']);
+  const completionReason = validReasons.has(rawReason)
+    ? (rawReason as ExamAttempt['completionReason'])
+    : undefined;
 
   return {
     id: String(row.id),
@@ -372,6 +345,7 @@ export function rowToAttempt(row: Record<string, unknown>): ExamAttempt {
     startedAt: String(row.started_at),
     finishedAt: row.finished_at ? String(row.finished_at) : null,
     lastHeartbeatAt: String(row.last_heartbeat_at),
+    completionReason,
   };
 }
 
@@ -568,28 +542,16 @@ export function seedDatabaseIfNeeded() {
       'guru_ekonomi',
       hashPassword('Guru123'),
       'Guru Ekonomi SMAN 1 Batudaa Pantai',
-      JSON.stringify(['Ekonomi', 'Akuntansi']),
-      JSON.stringify(['XI-IPS-1', 'XII-IPS-1']),
+      JSON.stringify(['Ekonomi']),
+      JSON.stringify(['XA', 'XB', 'XI', 'XII']),
       ts
     );
 
-    const sampleStudents = [
-      { id: 'usr_murid_1', username: 'SBP-1042', name: 'Aulia Rahmawati', cls: 'XI-IPS-1' },
-      { id: 'usr_murid_2', username: 'SBP-2085', name: 'Mohamad Rizky Pakaya', cls: 'XI-IPS-1' },
-      { id: 'usr_murid_3', username: 'SBP-3197', name: 'Siti Nurhaliza Daud', cls: 'XI-IPS-1' },
-    ];
-    for (const s of sampleStudents) {
-      db.prepare(
-        `INSERT INTO users (id, username, password_hash, full_name, role, subjects_json, classes_json, is_active, created_at)
-         VALUES (?, ?, ?, ?, 'student', '[]', ?, 1, ?)`
-      ).run(s.id, s.username, hashPassword('Murid123'), s.name, JSON.stringify([s.cls]), ts);
-    }
-
-    // Seed 1 active token for Ekonomi XI-IPS-1
+    // Seed 1 active token for Ekonomi XI
     db.prepare(
       `INSERT INTO tokens (id, token, teacher_id, subject, class_name, is_active, created_at)
        VALUES (?, ?, ?, ?, ?, 1, ?)`
-    ).run('tok_eko_1', 'EKO101', teacherId, 'Ekonomi', 'XI-IPS-1', ts);
+    ).run('tok_eko_1', 'EKO101', teacherId, 'Ekonomi', 'XI', ts);
 
     // Seed 6 TKA-style Ekonomi questions covering all 6 question types
     const sampleQuestions: Array<Omit<Question, 'createdAt' | 'updatedAt'>> = [
@@ -597,7 +559,7 @@ export function seedDatabaseIfNeeded() {
         id: 'q_eko_pg_1',
         teacherId,
         subject: 'Ekonomi',
-        className: 'XI-IPS-1',
+        className: 'XI',
         type: 'PG',
         promptHtml:
           '<p style="text-align: justify;">Perhatikan grafik keseimbangan pasar komoditas beras di Gorontalo berikut ini. Diketahui fungsi permintaan $Q_d = 120 - 2P$ dan fungsi penawaran $Q_s = -30 + 3P$. Jika pemerintah menetapkan harga dasar sebesar Rp35.000/kg, maka dampak yang paling tepat terjadi pada pasar adalah...</p>',
@@ -635,7 +597,7 @@ export function seedDatabaseIfNeeded() {
         id: 'q_eko_pgk_2',
         teacherId,
         subject: 'Ekonomi',
-        className: 'XI-IPS-1',
+        className: 'XI',
         type: 'PGK',
         promptHtml:
           '<p style="text-align: justify;">Bank Indonesia menjalankan kebijakan moneter kontraktif untuk mengendalikan laju inflasi yang melebihi target tahunan. Manakah <strong>3 (tiga) instrumen</strong> kebijakan moneter kontraktif yang tepat untuk mengurangi jumlah uang beredar ($M_s$) di masyarakat?</p>',
@@ -659,7 +621,7 @@ export function seedDatabaseIfNeeded() {
         id: 'q_eko_bs_3',
         teacherId,
         subject: 'Ekonomi',
-        className: 'XI-IPS-1',
+        className: 'XI',
         type: 'BS',
         promptHtml:
           '<p style="text-align: justify;">Cermati tabel data Pendapatan Nasional Negara X (dalam miliar rupiah) berikut:</p><table><thead><tr><th>Komponen Ekonomi</th><th>Nilai (Miliar Rp)</th></tr></thead><tbody><tr><td>Produk Domestik Bruto (PDB)</td><td>4.500</td></tr><tr><td>Pendapatan Faktor Neto Luar Negeri</td><td>-250</td></tr><tr><td>Penyusutan Barang Modal</td><td>150</td></tr><tr><td>Pajak Tidak Langsung</td><td>200</td></tr></tbody></table><p style="text-align: justify;">Tentukan kebenaran setiap pernyataan berikut berdasarkan tabel di atas!</p>',
@@ -681,7 +643,7 @@ export function seedDatabaseIfNeeded() {
         id: 'q_eko_match_4',
         teacherId,
         subject: 'Ekonomi',
-        className: 'XI-IPS-1',
+        className: 'XI',
         type: 'MENJODOHKAN',
         promptHtml:
           '<p style="text-align: justify;">Pasangkan setiap konsep elastisitas permintaan di sebelah kiri dengan koefisien atau karakteristik yang sesuai di sebelah kanan!</p>',
@@ -709,7 +671,7 @@ export function seedDatabaseIfNeeded() {
         id: 'q_eko_isian_5',
         teacherId,
         subject: 'Ekonomi',
-        className: 'XI-IPS-1',
+        className: 'XI',
         type: 'ISIAN',
         promptHtml:
           '<p style="text-align: justify;">Harga jeruk naik dari Rp10.000/kg menjadi Rp12.000/kg, sehingga jumlah permintaan turun dari 50 kg menjadi 40 kg. Hitunglah besarnya koefisien elastisitas harga permintaan ($|E_d|$) secara absolut!</p><p><em>Rumus:</em> $|E_d| = \\left|\\frac{\\Delta Q}{\\Delta P} \\times \\frac{P_1}{Q_1}\\right|$</p>',
@@ -727,7 +689,7 @@ export function seedDatabaseIfNeeded() {
         id: 'q_eko_uraian_6',
         teacherId,
         subject: 'Ekonomi',
-        className: 'XI-IPS-1',
+        className: 'XI',
         type: 'URAIAN',
         promptHtml:
           '<p style="text-align: justify;">Wilayah pesisir Kecamatan Batudaa Pantai memiliki potensi besar pada sektor perikanan tangkap dan pariwisata bahari. Analisislah <strong>dua masalah pokok ekonomi modern</strong> (<em>What</em> dan <em>For Whom</em>) yang perlu dipecahkan oleh pelaku UMKM nelayan setempat agar usaha mereka berdaya saing!</p>',
@@ -778,8 +740,233 @@ export function seedDatabaseIfNeeded() {
     db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('initial_seed_done', '1')").run();
   }
 
+  applySchoolRosterAndCatalogMigrationV2();
+
   getClassList();
   getSubjectList();
+}
+
+const SCHOOL_ROSTER_V2: Record<'XA' | 'XB' | 'XI' | 'XII', string[]> = {
+  XA: [
+    'Abdul Fadil Keku',
+    'Adelia Y. Yunus',
+    'Ain R. Dami',
+    'Allvaro Anugrah F. Rahim',
+    'Aprilia J. Igirisa',
+    'Chairul Royyan Irwan B. Tiro',
+    'Kevin Pratama Akuba',
+    'Nabil Adam',
+    'Meyke Siswati G. Mohamad',
+    'Moh. Fauzan M. Halid',
+    'Moh. Rifky Adytia Napu',
+    'Nurlela H. Umar',
+    'Nurmawati G. Mohamad',
+    'Rifki S. Salam',
+    'Shaparil R. Dami',
+    'Shelan M. Alinti',
+    'Siti Nur Alisa H. Berahim',
+    'Siti Sabrina J. Ahmad',
+    'Tesya L. Aliasa',
+    'Tiyo Prasetyo Hantuli',
+  ],
+  XB: [
+    'Aca S. Napi',
+    'Alya Usman',
+    'Aryandi R. Yunus',
+    'Asraf Jailani P. Hasan',
+    'Ayusetyaningsih R. Ismail',
+    'Fadil Rahman Pateda',
+    'Mohamad Atfal A. Ismail',
+    'Mohamad Farhan Pontoh',
+    'Nada N. Aminu',
+    'Najwa Y. Yunus',
+    'Nurvita D. Husain',
+    'Revan R. Tantu',
+    'Taufik Y. Rahman',
+    'Shelin M. Alinti',
+    'Sri Susanti U. Napu',
+    'Suci Ibrahim',
+    "Yusni Ma'ruf",
+  ],
+  XI: [
+    'Abel Pratama Katili',
+    'Adelia Agu',
+    'Anastasya Talib',
+    'Andika P. Latoini',
+    'Cindra H. Mohamad',
+    'Dea Ananda Nusi',
+    'Dea Ananda Sadapu',
+    'Dimas Saputra R. Antu',
+    'Dwi Rangga B. Yahya',
+    'Elsawati M. Alinti',
+    'Farel Mahmud',
+    'Fatma Igirisa',
+    'Fauzan R. Rahman',
+    'Greis R. Sapiun',
+    'Hamsah Ibrahim',
+    'Ismail Mantali',
+    'Ismail Usman',
+    'M. Chaidar Ali',
+    'Moh. Aslam R. Hemeto',
+    'Moh. Azwar Ahmad',
+    'Moh. Rifaldo Arbie',
+    'Moh. Riski Ahmad',
+    'Moh. Syahrul Thalib',
+    'Muhammad Husin',
+    'Nikita Umar',
+    'Nuraini A. Yusuf',
+    'Parel Pasilia',
+    'Rofiq Adrianto Katili',
+    'Silva Talib',
+    'Sulistiya Kaharu',
+    'Syahlan Zulkifli Mamu',
+    'Syahril Naha',
+    'Ummi Salam Toka',
+    'Valentino E. Karim',
+    'Nabila Hemuto',
+  ],
+  XII: [
+    'Afdan Dami',
+    'Amelia Nasim',
+    'Aprilia Dwi Putri Arbie',
+    'Arjun Ishak',
+    'Dimas Prasetya Hasim',
+    'Elsa S. Gani',
+    'Falen A. Djuko',
+    'Gabriela S. Rahman',
+    'Imel Sunge',
+    'Irma Hamsia',
+    'Moh. Rafki R. Nani',
+    'Mohammad Riskiaditya Abdullah',
+    'Muhamad Andika A. Gani',
+    'Nelva Anindhita H. Adam',
+    'Nurhiya J. katili',
+    'Putri Anggun Maruf',
+    'Refli Yunus',
+    'Rehan A. Salilama',
+    'Rendi Husain',
+    'Salwa Januriska Dunggio',
+    'Syahril Aimanullah A. Singgu',
+    'Tias Yolanda Isima',
+  ],
+};
+
+export function applySchoolRosterAndCatalogMigrationV2(force = false) {
+  const alreadyRow = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'roster_migration_v2'")
+    .get() as { value: string } | undefined;
+  if (!force && alreadyRow?.value === '1') {
+    return;
+  }
+
+  const ts = nowIso();
+  const studentDefaultHash = hashPassword('Murid123');
+  const targetClasses: Array<'XA' | 'XB' | 'XI' | 'XII'> = ['XA', 'XB', 'XI', 'XII'];
+  const targetSubjects = ['Pendidikan Agama Islam', 'Ekonomi'];
+
+  db.exec('BEGIN');
+  try {
+    // 1. Preserve ALL existing questions while remapping subjects & classes
+    db.prepare("UPDATE questions SET subject = 'Pendidikan Agama Islam' WHERE subject = 'Agama Islam'").run();
+    db.prepare("UPDATE questions SET class_name = 'XA' WHERE class_name = 'X'").run();
+    db.prepare("UPDATE questions SET class_name = 'XI' WHERE class_name = 'XI-IPS-1'").run();
+
+    // 2. Remap tokens subject & class while avoiding UNIQUE(subject, class_name) issues
+    db.prepare("UPDATE tokens SET subject = 'Pendidikan Agama Islam' WHERE subject = 'Agama Islam'").run();
+    db.prepare("UPDATE tokens SET class_name = 'XA' WHERE class_name = 'X'").run();
+    db.prepare("UPDATE tokens SET class_name = 'XI' WHERE class_name = 'XI-IPS-1'").run();
+
+    // 3. Remap teacher assignments
+    const teacherRows = db.prepare("SELECT id, username, subjects_json, classes_json FROM users WHERE role = 'teacher'").all() as Array<{
+      id: string;
+      username: string;
+      subjects_json: string;
+      classes_json: string;
+    }>;
+    for (const tr of teacherRows) {
+      const uLower = String(tr.username || '').toLowerCase();
+      let nextSubj: string[];
+      let nextCls: string[];
+      if (uLower === 'guru_pai') {
+        nextSubj = ['Pendidikan Agama Islam'];
+        nextCls = [...targetClasses];
+      } else if (uLower === 'guru_ekonomi') {
+        nextSubj = ['Ekonomi'];
+        nextCls = [...targetClasses];
+      } else {
+        const rawSubj: string[] = JSON.parse(tr.subjects_json || '[]');
+        nextSubj = Array.from(
+          new Set(
+            rawSubj
+              .map((s) => (s === 'Agama Islam' ? 'Pendidikan Agama Islam' : s))
+              .filter((s) => targetSubjects.includes(s))
+          )
+        );
+        if (nextSubj.length === 0) nextSubj = ['Pendidikan Agama Islam'];
+        nextCls = [...targetClasses];
+      }
+      db.prepare('UPDATE users SET subjects_json = ?, classes_json = ? WHERE id = ?').run(
+        JSON.stringify(nextSubj),
+        JSON.stringify(nextCls),
+        tr.id
+      );
+    }
+
+    // 4. Replace old sample students completely with the official 94 students
+    db.exec('DELETE FROM cheat_logs');
+    db.exec('DELETE FROM exam_attempts');
+    db.exec("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role = 'student')");
+    db.exec("DELETE FROM users WHERE role = 'student'");
+
+    const usedUsernames = new Set(
+      (db.prepare('SELECT username FROM users').all() as Array<{ username: string }>).map((r) =>
+        String(r.username).toLowerCase()
+      )
+    );
+    const insertStu = db.prepare(
+      `INSERT INTO users (id, username, password_hash, full_name, role, subjects_json, classes_json, is_active, created_at)
+       VALUES (?, ?, ?, ?, 'student', '[]', ?, 1, ?)`
+    );
+
+    for (const cls of targetClasses) {
+      const names = SCHOOL_ROSTER_V2[cls];
+      names.forEach((fullName, idx) => {
+        let uname = '';
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const candidate = `SBP-${crypto.randomInt(1000, 9999)}`;
+          if (!usedUsernames.has(candidate.toLowerCase())) {
+            uname = candidate;
+            break;
+          }
+        }
+        if (!uname) {
+          uname = `SBP-${cls}${String(idx + 1).padStart(2, '0')}`;
+        }
+        usedUsernames.add(uname.toLowerCase());
+        const stuId = `usr_murid_${cls.toLowerCase()}_${String(idx + 1).padStart(2, '0')}`;
+        insertStu.run(stuId, uname, studentDefaultHash, fullName.trim(), JSON.stringify([cls]), ts);
+      });
+    }
+
+    // 5. Enforce exact class & subject lists and clear stale tombstones
+    saveClassList(targetClasses);
+    saveSubjectList(targetSubjects);
+    saveDeletedNamesMeta('deleted_classes', new Set());
+    saveDeletedNamesMeta('deleted_subjects', new Set());
+    const cleanedDeleted = getDeletedSeedIds();
+    for (const oldStuId of ['usr_murid_1', 'usr_murid_2', 'usr_murid_3', 'att_sample_1', 'att_sample_2']) {
+      cleanedDeleted.delete(oldStuId);
+    }
+    saveDeletedSeedIds(cleanedDeleted);
+
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('roster_migration_v2', '1')").run();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  syncDevSnapshotIfApplicable({ incrementMutation: true });
 }
 
 export function getClassList(): string[] {
@@ -1595,8 +1782,8 @@ export function mergeSnapshotIntoDb(
             token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
             status, question_order_json, option_orders_json, current_question_index,
             question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
-            started_at, finished_at, last_heartbeat_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            started_at, finished_at, last_heartbeat_at, completion_reason
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           String(a.id),
           String(a.studentId),
@@ -1623,7 +1810,8 @@ export function mergeSnapshotIntoDb(
           String(a.deviceType || 'Desktop'),
           String(a.startedAt || nowIso()),
           a.finishedAt ? String(a.finishedAt) : null,
-          String(a.lastHeartbeatAt || nowIso())
+          String(a.lastHeartbeatAt || nowIso()),
+          String(a.completionReason || '')
         );
         attemptsAdded++;
       }
@@ -1775,6 +1963,7 @@ export function buildInternalRemoteState(rev: number): RemotePersistentStatePayl
     deletedSubjects: Array.from(getDeletedNamesMeta('deleted_subjects')),
     passwordHashes,
     sessionSecret: getSessionSigningSecret(),
+    rosterVersion: 2,
     sessions: activeSessionRows.map((s) => ({
       token: String(s.token),
       userId: String(s.user_id),
@@ -1901,8 +2090,8 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
         token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
         status, question_order_json, option_orders_json, current_question_index,
         question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
-        started_at, finished_at, last_heartbeat_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        started_at, finished_at, last_heartbeat_at, completion_reason
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const a of Array.isArray(snap.examAttempts) ? snap.examAttempts : []) {
       if (!a || !a.id || !a.studentId) continue;
@@ -1936,7 +2125,8 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
         String(a.deviceType || 'Desktop'),
         String(a.startedAt || nowIso()),
         a.finishedAt ? String(a.finishedAt) : null,
-        String(a.lastHeartbeatAt || nowIso())
+        String(a.lastHeartbeatAt || nowIso()),
+        String(a.completionReason || '')
       );
     }
 
@@ -2012,6 +2202,13 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
+  }
+
+  if (!payload.rosterVersion || payload.rosterVersion < 2) {
+    applySchoolRosterAndCatalogMigrationV2(true);
+    markRemoteStateDirty();
+  } else {
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('roster_migration_v2', '1')").run();
   }
 }
 

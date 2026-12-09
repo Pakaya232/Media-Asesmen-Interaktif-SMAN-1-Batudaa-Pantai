@@ -127,6 +127,7 @@ export interface ExamAttempt {
   startedAt: string;
   finishedAt: string | null;
   lastHeartbeatAt: string;
+  completionReason?: 'normal' | 'timeout' | 'teacher_finish' | 'cheat' | 'teacher_kick';
 }
 
 export interface CheatLogEntry {
@@ -136,7 +137,14 @@ export interface CheatLogEntry {
   studentName: string;
   className: string;
   subject: string;
-  eventType: 'TAB_SWITCH' | 'WINDOW_BLUR' | 'SCREENSHOT_ATTEMPT' | 'COPY_PASTE_ATTEMPT' | 'CONTEXT_MENU' | 'DEVTOOLS_ATTEMPT';
+  eventType:
+    | 'TAB_SWITCH'
+    | 'WINDOW_BLUR'
+    | 'SCREENSHOT_ATTEMPT'
+    | 'COPY_PASTE_ATTEMPT'
+    | 'CONTEXT_MENU'
+    | 'DEVTOOLS_ATTEMPT'
+    | 'TEACHER_KICK';
   detail: string;
   questionNumber: number;
   deviceType: string;
@@ -230,28 +238,13 @@ export const DEFAULT_QUESTION_DURATION: Record<QuestionType, number> = {
 };
 
 export const DEFAULT_SUBJECTS = [
-  'Agama Islam',
+  'Pendidikan Agama Islam',
   'Ekonomi',
-  'Akuntansi',
-  'Matematika',
-  'Bahasa Indonesia',
-  'Bahasa Inggris',
-  'Sosiologi',
-  'Geografi',
-  'Sejarah',
-  'Informatika',
-  'PPKn',
 ];
 
 export const DEFAULT_CLASSES = [
-  'X-1',
-  'X-2',
-  'X-3',
-  'XI-IPS-1',
-  'XI-IPS-2',
-  'XI-IPA-1',
+  'XA',
+  'XB',
+  'XI',
   'XII',
-  'XII-IPS-1',
-  'XII-IPS-2',
-  'XII-IPA-1',
 ];

@@ -9,6 +9,7 @@ import {
   FileText,
   History,
   Save,
+  Search,
   TableProperties,
   X,
 } from 'lucide-react';
@@ -71,19 +72,59 @@ export function RekapAndAnalysisView({
 }: RekapAndAnalysisViewProps) {
   const [subTab, setSubTab] = useState<'scores' | 'history' | 'items' | 'cheats' | 'sheet'>('scores');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'normal' | 'forced' | 'in_progress'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<
+    'name_asc' | 'name_desc' | 'score_desc' | 'score_asc' | 'class' | 'recent'
+  >('name_asc');
   const [selectedStudentSummary, setSelectedStudentSummary] = useState<RekapSummaryRow | null>(null);
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>('');
   const [gradingSaving, setGradingSaving] = useState<string | null>(null);
 
   const questionMap = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
+  const filteredSummaries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = summaries.filter((s) => {
+      if (!q) return true;
+      return `${s.studentName} ${s.studentUsername} ${s.className} ${s.subject}`
+        .toLowerCase()
+        .includes(q);
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name_desc') return b.studentName.localeCompare(a.studentName, 'id');
+      if (sortBy === 'score_desc') return b.finalScore - a.finalScore || a.studentName.localeCompare(b.studentName, 'id');
+      if (sortBy === 'score_asc') return a.finalScore - b.finalScore || a.studentName.localeCompare(b.studentName, 'id');
+      if (sortBy === 'class') {
+        const cmp = a.className.localeCompare(b.className, 'id');
+        return cmp !== 0 ? cmp : a.studentName.localeCompare(b.studentName, 'id');
+      }
+      return a.studentName.localeCompare(b.studentName, 'id');
+    });
+  }, [summaries, searchQuery, sortBy]);
+
   const sortedHistoryAttempts = useMemo(() => {
-    return [...attempts].sort((a, b) => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = attempts.filter((att) => {
+      if (filterSubject && att.subject !== filterSubject) return false;
+      if (filterClass && att.className !== filterClass) return false;
+      if (q) {
+        const hay = `${att.studentName} ${att.studentUsername} ${att.className} ${att.subject} ${att.attemptLabel}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name_asc') return a.studentName.localeCompare(b.studentName, 'id');
+      if (sortBy === 'name_desc') return b.studentName.localeCompare(a.studentName, 'id');
+      if (sortBy === 'score_desc') return b.score - a.score;
+      if (sortBy === 'score_asc') return a.score - b.score;
+      if (sortBy === 'class') return a.className.localeCompare(b.className, 'id');
       const tA = new Date(a.finishedAt || a.startedAt).getTime();
       const tB = new Date(b.finishedAt || b.startedAt).getTime();
       return tB - tA;
     });
-  }, [attempts]);
+  }, [attempts, filterSubject, filterClass, searchQuery, sortBy]);
 
   const historyStats = useMemo(() => {
     let normal = 0;
@@ -91,7 +132,7 @@ export function RekapAndAnalysisView({
     let inProgress = 0;
     for (const att of sortedHistoryAttempts) {
       const code = describeAttemptCompletion(att).code;
-      if (code === 'normal') normal += 1;
+      if (code === 'normal' || code === 'teacher_finish') normal += 1;
       else if (code === 'in_progress') inProgress += 1;
       else forced += 1;
     }
@@ -102,15 +143,85 @@ export function RekapAndAnalysisView({
     if (historyFilter === 'all') return sortedHistoryAttempts;
     return sortedHistoryAttempts.filter((att) => {
       const code = describeAttemptCompletion(att).code;
-      if (historyFilter === 'normal') return code === 'normal';
+      if (historyFilter === 'normal') return code === 'normal' || code === 'teacher_finish';
       if (historyFilter === 'in_progress') return code === 'in_progress';
-      return code === 'timeout' || code === 'cheat';
+      return code === 'timeout' || code === 'cheat' || code === 'teacher_kick';
     });
   }, [sortedHistoryAttempts, historyFilter]);
 
+  const filteredQuestionAnalysis = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = questionAnalysis.filter((qa) => {
+      if (filterSubject && qa.subject !== filterSubject) return false;
+      if (filterClass && qa.className !== filterClass) return false;
+      if (q) {
+        const hay = `${qa.subject} ${qa.className} ${qa.type} ${qa.promptSnippet} ${qa.difficulty}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'score_desc') return b.correctPercentage - a.correctPercentage;
+      if (sortBy === 'score_asc') return a.correctPercentage - b.correctPercentage;
+      if (sortBy === 'class') return a.className.localeCompare(b.className, 'id') || a.number - b.number;
+      return a.number - b.number;
+    });
+  }, [questionAnalysis, filterSubject, filterClass, searchQuery, sortBy]);
+
+  // Group cheat logs PER STUDENT (Requirement #15)
+  const studentCheatGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const map = new Map<
+      string,
+      {
+        studentId: string;
+        studentName: string;
+        className: string;
+        subjects: Set<string>;
+        logs: CheatLogEntry[];
+        latestAt: string;
+      }
+    >();
+
+    for (const cl of cheatLogs) {
+      if (filterSubject && cl.subject !== filterSubject) continue;
+      if (filterClass && cl.className !== filterClass) continue;
+      if (q) {
+        const hay = `${cl.studentName} ${cl.className} ${cl.subject} ${cl.eventType} ${cl.detail}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      const key = cl.studentId || `${cl.studentName}::${cl.className}`;
+      const cur = map.get(key) || {
+        studentId: key,
+        studentName: cl.studentName,
+        className: cl.className,
+        subjects: new Set<string>(),
+        logs: [],
+        latestAt: cl.createdAt,
+      };
+      cur.subjects.add(cl.subject);
+      cur.logs.push(cl);
+      if (cl.createdAt > cur.latestAt) cur.latestAt = cl.createdAt;
+      map.set(key, cur);
+    }
+
+    const groups = Array.from(map.values()).map((grp) => ({
+      ...grp,
+      logs: [...grp.logs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    }));
+
+    return groups.sort((a, b) => {
+      if (sortBy === 'name_desc') return b.studentName.localeCompare(a.studentName, 'id');
+      if (sortBy === 'name_asc') return a.studentName.localeCompare(b.studentName, 'id');
+      if (sortBy === 'class') return a.className.localeCompare(b.className, 'id');
+      if (sortBy === 'score_desc') return b.logs.length - a.logs.length;
+      return b.latestAt.localeCompare(a.latestAt);
+    });
+  }, [cheatLogs, filterSubject, filterClass, searchQuery, sortBy]);
+
   const classAverages = useMemo(() => {
     const map = new Map<string, { subject: string; className: string; count: number; sum: number; passed: number }>();
-    for (const s of summaries) {
+    for (const s of filteredSummaries) {
       const key = `${s.subject}::${s.className}`;
       const cur = map.get(key) || { subject: s.subject, className: s.className, count: 0, sum: 0, passed: 0 };
       cur.count += 1;
@@ -119,7 +230,7 @@ export function RekapAndAnalysisView({
       map.set(key, cur);
     }
     return Array.from(map.values());
-  }, [summaries]);
+  }, [filteredSummaries]);
 
   const activeInspectionAttempt = useMemo(() => {
     if (!selectedStudentSummary) return null;
@@ -149,9 +260,20 @@ export function RekapAndAnalysisView({
 
   return (
     <div className="space-y-6">
-      {/* Top Filter & Export Bar */}
+      {/* Top Search, Filter, Sort & Export Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1">
+          <div className="relative min-w-[200px] flex-1 max-w-xs">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari siswa, kelas, mapel..."
+              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm bg-white"
+            />
+          </div>
+
           <select
             value={filterSubject}
             onChange={(e) => onFilterSubjectChange(e.target.value)}
@@ -176,6 +298,19 @@ export function RekapAndAnalysisView({
                 {c}
               </option>
             ))}
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+          >
+            <option value="name_asc">Urut: Nama A–Z</option>
+            <option value="name_desc">Urut: Nama Z–A</option>
+            <option value="score_desc">Urut: Skor Tertinggi</option>
+            <option value="score_asc">Urut: Skor Terendah</option>
+            <option value="class">Urut: Kelas</option>
+            <option value="recent">Urut: Terbaru</option>
           </select>
         </div>
 
@@ -305,7 +440,7 @@ export function RekapAndAnalysisView({
                   Nilai Murni (1x pengerjaan, tuntas &ge; 70) serta nilai Remedial 1, 2, dan 3 (&lt; 70).
                 </p>
               </div>
-              <span className="text-xs text-slate-500">{summaries.length} data siswa</span>
+              <span className="text-xs text-slate-500">{filteredSummaries.length} data siswa</span>
             </div>
 
             <div className="overflow-x-auto">
@@ -325,9 +460,10 @@ export function RekapAndAnalysisView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {summaries.map((s) => {
+                  {filteredSummaries.map((s) => {
                     const latestAtt = s.attempts[s.attempts.length - 1];
                     const completionInfo = latestAtt ? describeAttemptCompletion(latestAtt) : null;
+                    const isTerminatedCheat = latestAtt?.status === 'terminated_cheat';
                     const studentGroups = summaries
                       .filter((row) => row.studentId === s.studentId)
                       .map((row) => ({
@@ -362,13 +498,17 @@ export function RekapAndAnalysisView({
                         </td>
                         <td className="px-4 py-3 space-y-0.5">
                           <div>
-                            {s.isPassed ? (
+                            {isTerminatedCheat ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
+                                <AlertTriangle className="h-3.5 w-3.5" /> Wajib Remedial (Curang)
+                              </span>
+                            ) : s.isPassed ? (
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
                                 <CheckCircle2 className="h-3.5 w-3.5" /> Tuntas
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
-                                <AlertTriangle className="h-3.5 w-3.5" /> Remedial
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Selesai (&lt;70)
                               </span>
                             )}
                           </div>
@@ -400,32 +540,34 @@ export function RekapAndAnalysisView({
                             >
                               <Eye className="h-3.5 w-3.5" /> Riwayat &amp; Detail
                             </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                downloadStudentResultPdf(
-                                  s.studentName,
-                                  s.studentUsername,
-                                  s.className,
-                                  s.absentNumber,
-                                  s.subject,
-                                  s.attempts,
-                                  studentGroups
-                                )
-                              }
-                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-                            >
-                              <FileText className="h-3.5 w-3.5" /> PDF
-                            </button>
+                            {!isTerminatedCheat && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadStudentResultPdf(
+                                    s.studentName,
+                                    s.studentUsername,
+                                    s.className,
+                                    s.absentNumber,
+                                    s.subject,
+                                    s.attempts,
+                                    studentGroups
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                              >
+                                <FileText className="h-3.5 w-3.5" /> PDF
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
                     );
                   })}
-                  {summaries.length === 0 && (
+                  {filteredSummaries.length === 0 && (
                     <tr>
                       <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-500">
-                        Belum ada data pengerjaan tes yang selesai atau tersimpan.
+                        Belum ada data pengerjaan tes yang selesai atau tersimpan untuk filter ini.
                       </td>
                     </tr>
                   )}
@@ -638,7 +780,7 @@ export function RekapAndAnalysisView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {questionAnalysis.map((qa) => (
+                {filteredQuestionAnalysis.map((qa) => (
                   <tr key={qa.questionId} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-mono font-bold text-slate-800">{qa.number}</td>
                     <td className="px-4 py-3 text-xs text-slate-700">
@@ -676,10 +818,10 @@ export function RekapAndAnalysisView({
                     </td>
                   </tr>
                 ))}
-                {questionAnalysis.length === 0 && (
+                {filteredQuestionAnalysis.length === 0 && (
                   <tr>
                     <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-500">
-                      Belum ada butir soal untuk dianalisis.
+                      Belum ada butir soal untuk filter yang dipilih.
                     </td>
                   </tr>
                 )}
@@ -689,56 +831,75 @@ export function RekapAndAnalysisView({
         </div>
       )}
 
-      {/* TAB 3: CHEAT LOGS */}
+      {/* TAB 3: CHEAT LOGS GROUPED PER STUDENT (Requirement #15) */}
       {subTab === 'cheats' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200">
-            <h3 className="font-display text-base font-bold text-slate-900">
-              Log Pindah Tab, Keluar Aplikasi, Screenshot & Copy-Paste
-            </h3>
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-900">
+                Rekam Jejak Pelanggaran &amp; Kecurangan Per Murid
+              </h3>
+              <p className="text-xs text-slate-500">
+                Setiap murid tercatat tersendiri sesuai pelanggaran pindah tab, keluar aplikasi, screenshot, copy-paste, atau dikeluarkan guru.
+              </p>
+            </div>
+            <span className="text-xs text-slate-500">
+              {studentCheatGroups.length} murid terdampak
+            </span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
-                <tr>
-                  <th className="px-4 py-3 text-left">Waktu</th>
-                  <th className="px-4 py-3 text-left">Siswa</th>
-                  <th className="px-4 py-3 text-left">Kelas & Mapel</th>
-                  <th className="px-4 py-3 text-left">Jenis Kejadian</th>
-                  <th className="px-4 py-3 text-left">Keterangan</th>
-                  <th className="px-4 py-3 text-right">Soal #</th>
-                  <th className="px-4 py-3 text-left">Perangkat</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {cheatLogs.map((cl) => (
-                  <tr key={cl.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums">
-                      {new Date(cl.createdAt).toLocaleString('id-ID')}
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-slate-900">{cl.studentName}</td>
-                    <td className="px-4 py-3 text-xs text-slate-700">
-                      {cl.className} · {cl.subject}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs font-semibold text-red-700">
-                      {cl.eventType}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-700">{cl.detail}</td>
-                    <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
-                      {cl.questionNumber}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{cl.deviceType}</td>
-                  </tr>
-                ))}
-                {cheatLogs.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
-                      Tidak ada pelanggaran kecurangan tercatat.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+          <div className="p-4 space-y-4">
+            {studentCheatGroups.map((grp) => (
+              <div key={grp.studentId} className="rounded-xl border border-red-200 overflow-hidden">
+                <div className="px-4 py-3 bg-red-50 border-b border-red-200 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">{grp.studentName}</p>
+                    <p className="text-xs text-slate-600">
+                      Kelas {grp.className} · Mapel: {Array.from(grp.subjects).join(', ')}
+                    </p>
+                  </div>
+                  <span className="rounded-md bg-red-700 px-2.5 py-1 text-xs font-mono font-bold text-white">
+                    {grp.logs.length} Kejadian
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-2 text-left">Waktu</th>
+                        <th className="px-4 py-2 text-left">Mapel</th>
+                        <th className="px-4 py-2 text-left">Jenis Kejadian</th>
+                        <th className="px-4 py-2 text-left">Keterangan</th>
+                        <th className="px-4 py-2 text-right">Soal #</th>
+                        <th className="px-4 py-2 text-left">Perangkat</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {grp.logs.map((cl) => (
+                        <tr key={cl.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-2 font-mono text-slate-600 tabular-nums">
+                            {new Date(cl.createdAt).toLocaleString('id-ID')}
+                          </td>
+                          <td className="px-4 py-2 text-slate-700">{cl.subject}</td>
+                          <td className="px-4 py-2 font-mono font-semibold text-red-700">
+                            {cl.eventType}
+                          </td>
+                          <td className="px-4 py-2 text-slate-700">{cl.detail}</td>
+                          <td className="px-4 py-2 text-right font-mono tabular-nums">
+                            {cl.questionNumber}
+                          </td>
+                          <td className="px-4 py-2 text-slate-600">{cl.deviceType}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+            {studentCheatGroups.length === 0 && (
+              <p className="py-10 text-center text-sm text-slate-500">
+                Tidak ada pelanggaran kecurangan tercatat per murid untuk filter ini.
+              </p>
+            )}
           </div>
         </div>
       )}

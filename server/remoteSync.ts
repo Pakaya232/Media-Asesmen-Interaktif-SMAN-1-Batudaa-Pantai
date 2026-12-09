@@ -11,6 +11,7 @@ export interface RemotePersistentStatePayload {
   deletedSubjects: string[];
   passwordHashes: Record<string, string>;
   sessionSecret?: string;
+  rosterVersion?: number;
   sessions?: Array<{
     token: string;
     userId: string;

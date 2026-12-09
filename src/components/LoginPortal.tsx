@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, LogIn, ShieldCheck, User } from 'lucide-react';
+import { Eye, EyeOff, Lock, LogIn, User } from 'lucide-react';
 import type { UserAccount } from '../types';
 import { apiFetch } from '../utils/api';
 
@@ -14,7 +14,6 @@ export function LoginPortal({ onLoginSuccess, initialError = '' }: LoginPortalPr
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(initialError);
-  const [imgFailed, setImgFailed] = useState(false);
   const [missingServerlessSecret, setMissingServerlessSecret] = useState(false);
 
   React.useEffect(() => {
@@ -78,75 +77,11 @@ export function LoginPortal({ onLoginSuccess, initialError = '' }: LoginPortalPr
       </header>
 
       <main className="flex-1 flex items-center justify-center p-6 md:p-10">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-          {/* Left Institutional Brief */}
-          <section className="lg:col-span-7 bg-slate-900 text-white rounded-2xl p-8 md:p-10 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center gap-4 mb-8">
-                {!imgFailed ? (
-                  <img
-                    src="/src/assets/images/school_emblem_batudaa_1796278720127.jpg"
-                    alt="Logo SMAN 1 Batudaa Pantai"
-                    referrerPolicy="no-referrer"
-                    onError={() => setImgFailed(true)}
-                    className="h-16 w-16 rounded-xl object-cover bg-white p-1 shrink-0"
-                  />
-                ) : (
-                  <div className="h-16 w-16 rounded-xl bg-sky-600 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="h-8 w-8 text-white" />
-                  </div>
-                )}
-                <div>
-                  <p className="text-xs font-medium tracking-wide text-sky-300">
-                    Kabupaten Gorontalo · Media Asesmen Digital
-                  </p>
-                  <h1 className="font-display text-2xl md:text-3xl font-bold tracking-tight text-white">
-                    Media Asesmen Interaktif TKA
-                  </h1>
-                </div>
-              </div>
-
-              <p className="text-slate-300 text-base leading-relaxed max-w-xl mb-8">
-                Platform evaluasi akademik terpadu SMAN 1 Batudaa Pantai dengan format soal Tes Kemampuan Akademik (TKA), pemantauan peserta secara langsung di seluruh perangkat dan papan interaktif digital, serta rekap nilai permanen.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-slate-800 pt-6">
-                <div>
-                  <p className="text-sm font-semibold text-white">Admin & Operator</p>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Kelola guru multi-mapel, data siswa, seluruh bank soal, & sinkronisasi.
-                  </p>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-white">Guru Mata Pelajaran</p>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Buat soal manual/Word, token kelas, analisis butir soal, & koreksi uraian.
-                  </p>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-white">Peserta Didik</p>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Soal & opsi acak, lanjut otomatis saat terputus, remedial, & kartu PDF.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-8 pt-5 border-t border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-400">
-              <span>6 Bentuk Soal TKA</span>
-              <span aria-hidden="true">·</span>
-              <span>Anti Copy-Paste & Screenshot</span>
-              <span aria-hidden="true">·</span>
-              <span>Batas 3x Keluar Tab</span>
-              <span aria-hidden="true">·</span>
-              <span>Canva Sheet Export</span>
-            </div>
-          </section>
-
-          {/* Right Login Card */}
-          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-8 flex flex-col justify-center">
+        <div className="w-full max-w-md">
+          {/* Login Card */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-8 flex flex-col justify-center">
             <div className="mb-6">
-              <h2 className="font-display text-2xl font-bold text-slate-900">Masuk Portal</h2>
+              <h1 className="font-display text-2xl font-bold text-slate-900">Masuk Portal</h1>
               <p className="text-sm text-slate-500 mt-1">
                 Masukkan Username dan Password akun Admin, Guru, atau Siswa.
               </p>

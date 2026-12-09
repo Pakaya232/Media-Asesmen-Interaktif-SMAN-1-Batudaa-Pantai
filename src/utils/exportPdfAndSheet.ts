@@ -49,11 +49,11 @@ export function computeGradePredicate(score: number): {
   if (score >= 90) return { letter: 'A', label: 'Sangat Baik (Lulus)' };
   if (score >= 80) return { letter: 'B', label: 'Baik (Lulus)' };
   if (score >= 70) return { letter: 'C', label: 'Cukup (Tuntas)' };
-  return { letter: 'D', label: 'Belum Tuntas (Remedial)' };
+  return { letter: 'D', label: 'Perlu Pembinaan' };
 }
 
 export function describeAttemptCompletion(att: ExamAttempt): {
-  code: 'normal' | 'timeout' | 'cheat' | 'in_progress';
+  code: 'normal' | 'timeout' | 'teacher_finish' | 'cheat' | 'teacher_kick' | 'in_progress';
   label: string;
   shortLabel: string;
   tone: 'emerald' | 'amber' | 'red' | 'sky';
@@ -68,7 +68,16 @@ export function describeAttemptCompletion(att: ExamAttempt): {
       detail: 'Siswa masih aktif mengerjakan soal pada sesi ini.',
     };
   }
-  if (att.status === 'terminated_cheat') {
+  if (att.completionReason === 'teacher_kick') {
+    return {
+      code: 'teacher_kick',
+      label: 'Dikeluarkan Guru (Kecurangan)',
+      shortLabel: 'Dikeluarkan Guru',
+      tone: 'red',
+      detail: 'Guru/Admin menghentikan dan mengeluarkan siswa dari sesi asesmen karena terindikasi curang.',
+    };
+  }
+  if (att.status === 'terminated_cheat' || att.completionReason === 'cheat') {
     return {
       code: 'cheat',
       label: 'Diselesaikan Paksa (3x Keluar Tab)',
@@ -77,13 +86,22 @@ export function describeAttemptCompletion(att: ExamAttempt): {
       detail: 'Sistem menghentikan asesmen otomatis karena mencapai 3x pelanggaran keluar tab/kecurangan.',
     };
   }
-  if (att.remainingSeconds <= 0) {
+  if (att.completionReason === 'teacher_finish') {
+    return {
+      code: 'teacher_finish',
+      label: 'Diselesaikan & Disimpan Guru',
+      shortLabel: 'Disimpan Guru',
+      tone: 'emerald',
+      detail: 'Guru/Admin menyelesaikan sesi pengerjaan dan menyimpan jawaban siswa secara langsung.',
+    };
+  }
+  if (att.completionReason === 'timeout' || att.remainingSeconds <= 0) {
     return {
       code: 'timeout',
       label: 'Diselesaikan Otomatis (Waktu Habis)',
       shortLabel: 'Waktu Habis',
       tone: 'amber',
-      detail: 'Asesmen diselesaikan otomatis oleh sistem karena durasi waktu tes habis.',
+      detail: 'Asesmen diselesaikan dan disimpan otomatis oleh sistem karena durasi waktu tes habis.',
     };
   }
   return {
@@ -204,7 +222,7 @@ export async function downloadStudentResultPdf(
   doc.text(
     isPassed
       ? `DINYATAKAN TUNTAS / LULUS KOMPETENSI (KKM >= 70) · SKOR AKHIR ${latestScore.toFixed(2)}`
-      : `STATUS BELUM TUNTAS (< 70) — DISARANKAN REMEDIAL · SKOR TERKINI ${latestScore.toFixed(2)}`,
+      : `STATUS SELESAI — PERLU PEMBINAAN (< 70) · SKOR AKHIR ${latestScore.toFixed(2)}`,
     105,
     100.2,
     { align: 'center' }
