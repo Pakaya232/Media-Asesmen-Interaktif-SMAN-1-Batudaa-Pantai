@@ -25,12 +25,18 @@ import {
   getAttemptLabel,
   getClassList,
   getDbInstanceMeta,
+  getQuestionsForSubjectAndClass,
+  getQuestionTargetClasses,
   getSessionSigningSecret,
   getSubjectList,
+  getTokenTargetClasses,
   hashPassword,
   markRemoteStateDirty,
   mergeSnapshotIntoDb,
+  normalizeTargetClasses,
   nowIso,
+  questionMatchesAnyClass,
+  questionMatchesClass,
   recalculateAttemptScore,
   renameClassGlobally,
   renameSubjectGlobally,
@@ -42,6 +48,8 @@ import {
   seedDatabaseIfNeeded,
   shuffleArray,
   syncDevSnapshotIfApplicable,
+  tokenMatchesAnyClass,
+  tokenMatchesClass,
   verifyPassword,
 } from './server/db.js';
 import { hasRemotePersistentStore } from './server/remoteSync.js';
@@ -871,12 +879,12 @@ app.get('/api/questions', requireAuth, requireRole('admin', 'teacher'), (req: Au
     questions = questions.filter(
       (q) =>
         req.user!.subjects.includes(q.subject) &&
-        req.user!.classes.includes(q.className)
+        questionMatchesAnyClass(q, req.user!.classes)
     );
   }
   if (teacherId) questions = questions.filter((q) => q.teacherId === teacherId);
   if (subject) questions = questions.filter((q) => q.subject === subject);
-  if (className) questions = questions.filter((q) => q.className === className);
+  if (className) questions = questions.filter((q) => questionMatchesClass(q, className));
 
   res.json({ questions });
 });
@@ -886,16 +894,18 @@ function validateAndNormalizeQuestionInput(
   actor: UserAccount
 ): { error?: string; question?: Question } {
   const subject = String(body.subject || '').trim();
-  const className = String(body.className || '').trim();
+  const targetClasses = normalizeTargetClasses(body.targetClasses, String(body.className || '').trim());
+  const className = targetClasses[0] || '';
   const type = String(body.type || 'PG') as Question['type'];
   const promptHtml = String(body.promptHtml || '').trim();
 
-  if (!subject || !className || !promptHtml) {
-    return { error: 'Mata pelajaran, kelas, dan teks soal wajib diisi.' };
+  if (!subject || targetClasses.length === 0 || !promptHtml) {
+    return { error: 'Mata pelajaran, minimal satu kelas, dan teks soal wajib diisi.' };
   }
 
   if (actor.role === 'teacher') {
-    if (!actor.subjects.includes(subject) || !actor.classes.includes(className)) {
+    const invalidClass = targetClasses.find((c) => !actor.classes.includes(c));
+    if (!actor.subjects.includes(subject) || invalidClass) {
       return {
         error: `Anda hanya dapat membuat soal untuk mata pelajaran (${actor.subjects.join(', ')}) dan kelas (${actor.classes.join(', ')}) yang ditetapkan Admin.`,
       };
@@ -925,6 +935,7 @@ function validateAndNormalizeQuestionInput(
       teacherId,
       subject,
       className,
+      targetClasses,
       type,
       promptHtml,
       chartConfig: (body.chartConfig as Question['chartConfig']) || null,
@@ -949,17 +960,19 @@ app.post('/api/questions', requireAuth, requireRole('admin', 'teacher'), (req: A
     return;
   }
   const q = result.question;
+  const targetClassesJson = JSON.stringify(getQuestionTargetClasses(q));
   db.prepare(
     `INSERT INTO questions (
-      id, teacher_id, subject, class_name, type, prompt_html, chart_config_json,
+      id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
       options_json, correct_keys_json, bs_statements_json, matching_statements_json,
       short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     q.id,
     q.teacherId,
     q.subject,
     q.className,
+    targetClassesJson,
     q.type,
     q.promptHtml,
     q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -977,6 +990,7 @@ app.post('/api/questions', requireAuth, requireRole('admin', 'teacher'), (req: A
 
   syncDevSnapshotIfApplicable();
   broadcastSyncToAll('questions');
+  broadcastSyncToAll('tokens');
   res.status(201).json({ question: q });
 });
 
@@ -993,10 +1007,10 @@ app.post(
     const created: Question[] = [];
     const insertStmt = db.prepare(
       `INSERT INTO questions (
-        id, teacher_id, subject, class_name, type, prompt_html, chart_config_json,
+        id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
         options_json, correct_keys_json, bs_statements_json, matching_statements_json,
         short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (const item of items) {
@@ -1011,6 +1025,7 @@ app.post(
         q.teacherId,
         q.subject,
         q.className,
+        JSON.stringify(getQuestionTargetClasses(q)),
         q.type,
         q.promptHtml,
         q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -1030,6 +1045,7 @@ app.post(
 
     syncDevSnapshotIfApplicable();
     broadcastSyncToAll('questions');
+    broadcastSyncToAll('tokens');
     res.status(201).json({ questions: created, count: created.length });
   }
 );
@@ -1049,7 +1065,7 @@ app.put(
     const existing = rowToQuestion(existingRow);
     if (
       req.user!.role === 'teacher' &&
-      (!req.user!.subjects.includes(existing.subject) || !req.user!.classes.includes(existing.className))
+      (!req.user!.subjects.includes(existing.subject) || !questionMatchesAnyClass(existing, req.user!.classes))
     ) {
       res.status(403).json({ error: 'Anda tidak memiliki akses ke soal ini.' });
       return;
@@ -1066,13 +1082,14 @@ app.put(
     const q = result.question;
     db.prepare(
       `UPDATE questions SET
-        subject = ?, class_name = ?, type = ?, prompt_html = ?, chart_config_json = ?,
+        subject = ?, class_name = ?, target_classes_json = ?, type = ?, prompt_html = ?, chart_config_json = ?,
         options_json = ?, correct_keys_json = ?, bs_statements_json = ?, matching_statements_json = ?,
         short_answer_key = ?, essay_keywords = ?, duration_seconds = ?, updated_at = ?
        WHERE id = ?`
     ).run(
       q.subject,
       q.className,
+      JSON.stringify(getQuestionTargetClasses(q)),
       q.type,
       q.promptHtml,
       q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -1092,6 +1109,7 @@ app.put(
     );
     syncDevSnapshotIfApplicable();
     broadcastSyncToAll('questions');
+    broadcastSyncToAll('tokens');
     res.json({ question: updated });
   }
 );
@@ -1111,7 +1129,7 @@ app.delete(
     const existing = rowToQuestion(existingRow);
     if (
       req.user!.role === 'teacher' &&
-      (!req.user!.subjects.includes(existing.subject) || !req.user!.classes.includes(existing.className))
+      (!req.user!.subjects.includes(existing.subject) || !questionMatchesAnyClass(existing, req.user!.classes))
     ) {
       res.status(403).json({ error: 'Anda tidak memiliki akses menghapus soal ini.' });
       return;
@@ -1148,7 +1166,7 @@ app.post(
         const existing = rowToQuestion(existingRow);
         if (
           req.user!.role === 'teacher' &&
-          (!req.user!.subjects.includes(existing.subject) || !req.user!.classes.includes(existing.className))
+          (!req.user!.subjects.includes(existing.subject) || !questionMatchesAnyClass(existing, req.user!.classes))
         ) {
           continue;
         }
@@ -1183,13 +1201,17 @@ app.post(
       ? req.body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
       : [];
     const targetSubject = req.body?.targetSubject ? String(req.body.targetSubject).trim() : '';
-    const targetClassName = req.body?.targetClassName ? String(req.body.targetClassName).trim() : '';
+    const requestedClasses = Array.isArray(req.body?.targetClasses)
+      ? normalizeTargetClasses(req.body.targetClasses)
+      : req.body?.targetClassName
+        ? [String(req.body.targetClassName).trim()]
+        : [];
 
     if (rawIds.length === 0) {
       res.status(400).json({ error: 'Pilih minimal satu soal untuk dipindahkan.' });
       return;
     }
-    if (!targetSubject && !targetClassName) {
+    if (!targetSubject && requestedClasses.length === 0) {
       res.status(400).json({ error: 'Pilih mata pelajaran tujuan dan/atau kelas tujuan.' });
       return;
     }
@@ -1197,8 +1219,10 @@ app.post(
     if (targetSubject && !getSubjectList().includes(targetSubject)) {
       addSubjectGlobally(targetSubject, req.user);
     }
-    if (targetClassName && !getClassList().includes(targetClassName)) {
-      addClassGlobally(targetClassName, req.user);
+    for (const cls of requestedClasses) {
+      if (cls && !getClassList().includes(cls)) {
+        addClassGlobally(cls, req.user);
+      }
     }
 
     let updatedCount = 0;
@@ -1213,18 +1237,16 @@ app.post(
         const existing = rowToQuestion(existingRow);
         if (
           req.user!.role === 'teacher' &&
-          (!req.user!.subjects.includes(existing.subject) || !req.user!.classes.includes(existing.className))
+          (!req.user!.subjects.includes(existing.subject) || !questionMatchesAnyClass(existing, req.user!.classes))
         ) {
           continue;
         }
         const nextSubject = targetSubject || existing.subject;
-        const nextClassName = targetClassName || existing.className;
-        db.prepare('UPDATE questions SET subject = ?, class_name = ?, updated_at = ? WHERE id = ?').run(
-          nextSubject,
-          nextClassName,
-          ts,
-          existing.id
-        );
+        const nextClasses =
+          requestedClasses.length > 0 ? requestedClasses : getQuestionTargetClasses(existing);
+        db.prepare(
+          'UPDATE questions SET subject = ?, class_name = ?, target_classes_json = ?, updated_at = ? WHERE id = ?'
+        ).run(nextSubject, nextClasses[0] || existing.className, JSON.stringify(nextClasses), ts, existing.id);
         updatedCount++;
       }
       db.exec('COMMIT');
@@ -1246,24 +1268,111 @@ app.post(
   }
 );
 
+app.post(
+  '/api/questions/bulk-assign-classes',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawIds: string[] = Array.isArray(req.body?.ids)
+      ? req.body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [];
+    const targetClasses = normalizeTargetClasses(req.body?.targetClasses);
+
+    if (rawIds.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu soal untuk diatur kelasnya.' });
+      return;
+    }
+    if (targetClasses.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu kelas yang akan diberikan soal.' });
+      return;
+    }
+    if (req.user!.role === 'teacher') {
+      const invalidClass = targetClasses.find((c) => !req.user!.classes.includes(c));
+      if (invalidClass) {
+        res.status(403).json({
+          error: `Kelas ${invalidClass} tidak termasuk dalam kelas yang Anda ampu (${req.user!.classes.join(', ')}).`,
+        });
+        return;
+      }
+    }
+
+    for (const cls of targetClasses) {
+      if (!getClassList().includes(cls)) {
+        addClassGlobally(cls, req.user);
+      }
+    }
+
+    let updatedCount = 0;
+    const ts = nowIso();
+    const targetJson = JSON.stringify(targetClasses);
+    const primaryClass = targetClasses[0];
+
+    db.exec('BEGIN');
+    try {
+      for (const id of rawIds) {
+        const existingRow = db.prepare('SELECT * FROM questions WHERE id = ?').get(id) as
+          | Record<string, unknown>
+          | undefined;
+        if (!existingRow) continue;
+        const existing = rowToQuestion(existingRow);
+        if (
+          req.user!.role === 'teacher' &&
+          (!req.user!.subjects.includes(existing.subject) || !questionMatchesAnyClass(existing, req.user!.classes))
+        ) {
+          continue;
+        }
+        db.prepare(
+          'UPDATE questions SET class_name = ?, target_classes_json = ?, updated_at = ? WHERE id = ?'
+        ).run(primaryClass, targetJson, ts, existing.id);
+        updatedCount++;
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal mengatur kelas soal.' });
+      return;
+    }
+
+    if (updatedCount === 0) {
+      res.status(400).json({ error: 'Tidak ada soal yang memenuhi akses untuk diperbarui kelasnya.' });
+      return;
+    }
+
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('questions');
+    broadcastSyncToAll('tokens');
+    res.json({ ok: true, updatedCount, targetClasses });
+  }
+);
+
 // ---------- TOKEN MANAGEMENT ROUTES ----------
 
 app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
   const rows = db
     .prepare(
-      `SELECT t.*, u.full_name as teacher_name,
-        (SELECT COUNT(*) FROM questions q WHERE q.subject = t.subject AND q.class_name = t.class_name) as question_count
+      `SELECT t.*, u.full_name as teacher_name
        FROM tokens t
        LEFT JOIN users u ON u.id = t.teacher_id
        ORDER BY t.created_at DESC`
     )
     .all() as Array<Record<string, unknown>>;
 
-  let tokens = rows.map(rowToToken);
+  const allQuestions = (
+    db.prepare('SELECT * FROM questions').all() as Array<Record<string, unknown>>
+  ).map(rowToQuestion);
+
+  let tokens = rows.map((r) => {
+    const tk = rowToToken(r);
+    const tkClasses = getTokenTargetClasses(tk);
+    tk.questionCount = allQuestions.filter(
+      (q) => q.subject === tk.subject && questionMatchesAnyClass(q, tkClasses)
+    ).length;
+    return tk;
+  });
 
   if (req.user!.role === 'teacher') {
     tokens = tokens.filter(
-      (t) => req.user!.subjects.includes(t.subject) && req.user!.classes.includes(t.className)
+      (t) => req.user!.subjects.includes(t.subject) && tokenMatchesAnyClass(t, req.user!.classes)
     );
   }
   res.json({ tokens });
@@ -1271,34 +1380,45 @@ app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Authe
 
 app.post('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
   const subject = String(req.body?.subject || '').trim();
-  const className = String(req.body?.className || '').trim();
+  const targetClasses = normalizeTargetClasses(req.body?.targetClasses, String(req.body?.className || '').trim());
+  const className = targetClasses[0] || '';
   const rawDur = Number(req.body?.durationMinutes);
   const durationMinutes = Number.isFinite(rawDur) && rawDur >= 1 ? Math.min(300, Math.round(rawDur)) : 60;
 
-  if (!subject || !className) {
-    res.status(400).json({ error: 'Mata pelajaran dan kelas wajib dipilih.' });
+  if (!subject || targetClasses.length === 0) {
+    res.status(400).json({ error: 'Mata pelajaran dan minimal satu kelas wajib dipilih.' });
     return;
   }
   if (req.user!.role === 'teacher') {
-    if (!req.user!.subjects.includes(subject) || !req.user!.classes.includes(className)) {
-      res.status(403).json({ error: 'Anda hanya dapat membuat token untuk mata pelajaran dan kelas yang Anda ampu.' });
+    const invalidCls = targetClasses.find((c) => !req.user!.classes.includes(c));
+    if (!req.user!.subjects.includes(subject) || invalidCls) {
+      res.status(403).json({
+        error: 'Anda hanya dapat membuat token untuk mata pelajaran dan kelas yang Anda ampu.',
+      });
       return;
     }
   }
 
-  const existing = db
-    .prepare('SELECT * FROM tokens WHERE subject = ? AND class_name = ?')
-    .get(subject, className) as Record<string, unknown> | undefined;
+  const sortedReqKey = [...targetClasses].sort().join('||');
+  const subjectTokens = (
+    db.prepare('SELECT * FROM tokens WHERE subject = ?').all(subject) as Array<Record<string, unknown>>
+  ).map((r) => rowToToken(r));
+
+  const existing = subjectTokens.find(
+    (tk) => [...getTokenTargetClasses(tk)].sort().join('||') === sortedReqKey
+  );
+
+  const targetClassesJson = JSON.stringify(targetClasses);
 
   if (existing) {
     const newCode = generateTokenCode();
     const expiresAt = computeTokenExpiresAt();
     db.prepare(
-      'UPDATE tokens SET token = ?, is_active = 1, duration_minutes = ?, expires_at = ? WHERE id = ?'
-    ).run(newCode, durationMinutes, expiresAt, String(existing.id));
+      'UPDATE tokens SET token = ?, class_name = ?, target_classes_json = ?, is_active = 1, duration_minutes = ?, expires_at = ? WHERE id = ?'
+    ).run(newCode, className, targetClassesJson, durationMinutes, expiresAt, existing.id);
     syncDevSnapshotIfApplicable();
     broadcastSyncToAll('tokens');
-    const updatedRow = db.prepare('SELECT * FROM tokens WHERE id = ?').get(String(existing.id)) as Record<string, unknown>;
+    const updatedRow = db.prepare('SELECT * FROM tokens WHERE id = ?').get(existing.id) as Record<string, unknown>;
     res.json({ token: rowToToken(updatedRow) });
     return;
   }
@@ -1308,14 +1428,54 @@ app.post('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Auth
   const createdAt = nowIso();
   const expiresAt = computeTokenExpiresAt();
   db.prepare(
-    'INSERT INTO tokens (id, token, teacher_id, subject, class_name, is_active, duration_minutes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)'
-  ).run(id, code, req.user!.id, subject, className, durationMinutes, expiresAt, createdAt);
+    'INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, is_active, duration_minutes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)'
+  ).run(id, code, req.user!.id, subject, className, targetClassesJson, durationMinutes, expiresAt, createdAt);
 
   syncDevSnapshotIfApplicable();
   broadcastSyncToAll('tokens');
   const insertedRow = db.prepare('SELECT * FROM tokens WHERE id = ?').get(id) as Record<string, unknown>;
   res.status(201).json({ token: rowToToken(insertedRow) });
 });
+
+app.put(
+  '/api/tokens/:id/classes',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const row = db.prepare('SELECT * FROM tokens WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Token tidak ditemukan.' });
+      return;
+    }
+    const existingTok = rowToToken(row);
+    const targetClasses = normalizeTargetClasses(req.body?.targetClasses);
+    if (targetClasses.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu kelas untuk token ini.' });
+      return;
+    }
+    if (req.user!.role === 'teacher') {
+      const invalidCls = targetClasses.find((c) => !req.user!.classes.includes(c));
+      if (!req.user!.subjects.includes(existingTok.subject) || invalidCls) {
+        res.status(403).json({
+          error: 'Anda tidak memiliki akses mengubah kelas pada token ini.',
+        });
+        return;
+      }
+    }
+
+    db.prepare('UPDATE tokens SET class_name = ?, target_classes_json = ? WHERE id = ?').run(
+      targetClasses[0],
+      JSON.stringify(targetClasses),
+      existingTok.id
+    );
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('tokens');
+    const updatedRow = db.prepare('SELECT * FROM tokens WHERE id = ?').get(existingTok.id) as Record<string, unknown>;
+    res.json({ token: rowToToken(updatedRow), targetClasses });
+  }
+);
 
 app.put(
   '/api/tokens/:id/duration',
@@ -1329,9 +1489,10 @@ app.put(
       res.status(404).json({ error: 'Token tidak ditemukan.' });
       return;
     }
+    const tokObj = rowToToken(row);
     if (
       req.user!.role === 'teacher' &&
-      (!req.user!.subjects.includes(String(row.subject)) || !req.user!.classes.includes(String(row.class_name)))
+      (!req.user!.subjects.includes(tokObj.subject) || !tokenMatchesAnyClass(tokObj, req.user!.classes))
     ) {
       res.status(403).json({ error: 'Anda tidak memiliki akses mengubah durasi token ini.' });
       return;
@@ -1342,7 +1503,7 @@ app.put(
       return;
     }
     const durationMinutes = Math.round(rawDur);
-    db.prepare('UPDATE tokens SET duration_minutes = ? WHERE id = ?').run(durationMinutes, String(row.id));
+    db.prepare('UPDATE tokens SET duration_minutes = ? WHERE id = ?').run(durationMinutes, tokObj.id);
     syncDevSnapshotIfApplicable();
     broadcastSyncToAll('tokens');
     res.json({ durationMinutes });
@@ -1435,9 +1596,10 @@ app.post(
           | Record<string, unknown>
           | undefined;
         if (!row) continue;
+        const tokObj = rowToToken(row);
         if (
           req.user!.role === 'teacher' &&
-          (!req.user!.subjects.includes(String(row.subject)) || !req.user!.classes.includes(String(row.class_name)))
+          (!req.user!.subjects.includes(tokObj.subject) || !tokenMatchesAnyClass(tokObj, req.user!.classes))
         ) {
           continue;
         }
@@ -1476,13 +1638,14 @@ app.post(
     try {
       const stmt = db.prepare('UPDATE tokens SET token = ?, is_active = 1, expires_at = ? WHERE id = ?');
       for (const row of rows) {
+        const tokObj = rowToToken(row);
         if (
           isTeacher &&
-          (!req.user!.subjects.includes(String(row.subject)) || !req.user!.classes.includes(String(row.class_name)))
+          (!req.user!.subjects.includes(tokObj.subject) || !tokenMatchesAnyClass(tokObj, req.user!.classes))
         ) {
           continue;
         }
-        stmt.run(generateTokenCode(), expiresAt, String(row.id));
+        stmt.run(generateTokenCode(), expiresAt, tokObj.id);
         count++;
       }
       db.exec('COMMIT');
@@ -1502,10 +1665,9 @@ app.post(
 
 function buildOrderedQuestionsForAttempt(attempt: ExamAttempt): ReturnType<typeof sanitizeQuestionForStudent>[] {
   if (attempt.questionOrder.length === 0) return [];
-  const rows = db.prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ?').all(
-    attempt.subject,
-    attempt.className
-  ) as Array<Record<string, unknown>>;
+  const rows = db.prepare('SELECT * FROM questions WHERE subject = ?').all(attempt.subject) as Array<
+    Record<string, unknown>
+  >;
   const map = new Map(rows.map((r) => {
     const q = rowToQuestion(r);
     return [q.id, q];
@@ -1528,8 +1690,8 @@ function finalizeAttempt(
   completionReason: NonNullable<ExamAttempt['completionReason']> = status === 'terminated_cheat' ? 'cheat' : 'normal'
 ): ExamAttempt {
   const qRows = db
-    .prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ?')
-    .all(attempt.subject, attempt.className) as Array<Record<string, unknown>>;
+    .prepare('SELECT * FROM questions WHERE subject = ?')
+    .all(attempt.subject) as Array<Record<string, unknown>>;
   const qMap = new Map(qRows.map((r) => {
     const q = rowToQuestion(r);
     return [q.id, q];
@@ -1714,16 +1876,17 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     return;
   }
 
-  const tokenSubject = String(tokenRow.subject);
-  const tokenClass = String(tokenRow.class_name);
-  const tokenTeacherId = String(tokenRow.teacher_id);
-  const tokenId = String(tokenRow.id);
-  const durationMinutes = Math.max(1, Number(tokenRow.duration_minutes || 60));
+  const tokObj = rowToToken(tokenRow);
+  const tokenSubject = tokObj.subject;
+  const allowedTokenClasses = getTokenTargetClasses(tokObj);
+  const tokenTeacherId = tokObj.teacherId;
+  const tokenId = tokObj.id;
+  const durationMinutes = tokObj.durationMinutes;
   const configuredTestSeconds = durationMinutes * 60;
 
-  if (tokenClass !== className) {
+  if (!allowedTokenClasses.includes(className)) {
     res.status(403).json({
-      error: `Sinkronisasi Kelas Ditolak: Token "${tokenCode}" khusus untuk kelas ${tokenClass}, bukan kelas ${className}.`,
+      error: `Sinkronisasi Kelas Ditolak: Token "${tokenCode}" khusus untuk kelas ${allowedTokenClasses.join(', ')}, bukan kelas ${className}.`,
     });
     return;
   }
@@ -1751,7 +1914,7 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
          AND (student_id = ? OR lower(student_name) = lower(?))
        ORDER BY attempt_number DESC`
     )
-    .all(tokenSubject, tokenClass, student.id, studentName) as Array<Record<string, unknown>>;
+    .all(tokenSubject, className, student.id, studentName) as Array<Record<string, unknown>>;
 
   let priorAttempts: ExamAttempt[] = [];
   let nextAttemptNumber = 1;
@@ -1809,18 +1972,15 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     }
   }
 
-  const qRows = db
-    .prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ? ORDER BY created_at ASC')
-    .all(tokenSubject, tokenClass) as Array<Record<string, unknown>>;
+  const questions = getQuestionsForSubjectAndClass(tokenSubject, className);
 
-  if (qRows.length === 0) {
+  if (questions.length === 0) {
     res.status(400).json({
-      error: `Bank Soal untuk ${tokenSubject} (${tokenClass}) masih kosong. Hubungi Guru mata pelajaran.`,
+      error: `Bank Soal untuk ${tokenSubject} (${className}) masih kosong. Hubungi Guru atau atur "Pilih Kelas Diberikan" di Data Soal Guru.`,
     });
     return;
   }
 
-  const questions = qRows.map(rowToQuestion);
   const shuffledQuestions = shuffleArray(questions);
   const questionOrder = shuffledQuestions.map((q) => q.id);
   const optionOrders: Record<string, string[]> = {};
@@ -1959,23 +2119,23 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     return;
   }
 
-  const qRows = db
-    .prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ? ORDER BY created_at ASC')
-    .all(subject, className) as Array<Record<string, unknown>>;
+  const questions = getQuestionsForSubjectAndClass(subject, className);
 
-  if (qRows.length === 0) {
+  if (questions.length === 0) {
     res.status(400).json({ error: 'Bank soal untuk mata pelajaran ini kosong.' });
     return;
   }
 
-  const tokRow = db
-    .prepare('SELECT duration_minutes FROM tokens WHERE subject = ? AND class_name = ? LIMIT 1')
-    .get(subject, className) as { duration_minutes?: number } | undefined;
-  const configuredTestSeconds = tokRow?.duration_minutes
-    ? Math.max(1, Number(tokRow.duration_minutes)) * 60
+  const subjectTokRows = (
+    db.prepare('SELECT * FROM tokens WHERE subject = ? ORDER BY created_at DESC').all(subject) as Array<
+      Record<string, unknown>
+    >
+  ).map((r) => rowToToken(r));
+  const matchedTok = subjectTokRows.find((t) => tokenMatchesClass(t, className));
+  const configuredTestSeconds = matchedTok?.durationMinutes
+    ? Math.max(1, Number(matchedTok.durationMinutes)) * 60
     : latest.testDurationSeconds || 3600;
 
-  const questions = qRows.map(rowToQuestion);
   const shuffledQuestions = shuffleArray(questions);
   const questionOrder = shuffledQuestions.map((q) => q.id);
   const optionOrders: Record<string, string[]> = {};
@@ -2106,8 +2266,8 @@ app.post(
     }
 
     const qRows = db
-      .prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ?')
-      .all(attempt.subject, attempt.className) as Array<Record<string, unknown>>;
+      .prepare('SELECT * FROM questions WHERE subject = ?')
+      .all(attempt.subject) as Array<Record<string, unknown>>;
     const qMap = new Map(qRows.map((r) => {
       const q = rowToQuestion(r);
       return [q.id, q];
@@ -2369,8 +2529,8 @@ app.post('/api/exam/submit', requireAuth, requireRole('student'), (req: Authenti
   let attempt = rowToAttempt(row);
   if (attempt.status === 'in_progress') {
     const qRows = db
-      .prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ?')
-      .all(attempt.subject, attempt.className) as Array<Record<string, unknown>>;
+      .prepare('SELECT * FROM questions WHERE subject = ?')
+      .all(attempt.subject) as Array<Record<string, unknown>>;
     const qMap = new Map(qRows.map((r) => {
       const q = rowToQuestion(r);
       return [q.id, q];
@@ -2719,26 +2879,33 @@ app.get(
          ORDER BY q.created_at ASC`
       )
       .all() as Array<Record<string, unknown>>;
-    let questions = qRows.map(rowToQuestion);
+    const allQuestionsList = qRows.map(rowToQuestion);
+    let questions = allQuestionsList;
     if (isTeacher) {
       questions = questions.filter(
-        (q) => actor.subjects.includes(q.subject) && actor.classes.includes(q.className)
+        (q) => actor.subjects.includes(q.subject) && questionMatchesAnyClass(q, actor.classes)
       );
     }
 
     const tokRows = db
       .prepare(
-        `SELECT t.*, u.full_name as teacher_name,
-          (SELECT COUNT(*) FROM questions q WHERE q.subject = t.subject AND q.class_name = t.class_name) as question_count
+        `SELECT t.*, u.full_name as teacher_name
          FROM tokens t
          LEFT JOIN users u ON u.id = t.teacher_id
          ORDER BY t.created_at DESC`
       )
       .all() as Array<Record<string, unknown>>;
-    let tokens = tokRows.map(rowToToken);
+    let tokens = tokRows.map((r) => {
+      const tk = rowToToken(r);
+      const tkClasses = getTokenTargetClasses(tk);
+      tk.questionCount = allQuestionsList.filter(
+        (q) => q.subject === tk.subject && questionMatchesAnyClass(q, tkClasses)
+      ).length;
+      return tk;
+    });
     if (isTeacher) {
       tokens = tokens.filter(
-        (t) => actor.subjects.includes(t.subject) && actor.classes.includes(t.className)
+        (t) => actor.subjects.includes(t.subject) && tokenMatchesAnyClass(t, actor.classes)
       );
     }
 
@@ -2805,8 +2972,8 @@ app.post(
     }
 
     const qRows = db
-      .prepare('SELECT * FROM questions WHERE subject = ? AND class_name = ?')
-      .all(attempt.subject, attempt.className) as Array<Record<string, unknown>>;
+      .prepare('SELECT * FROM questions WHERE subject = ?')
+      .all(attempt.subject) as Array<Record<string, unknown>>;
     const qMap = new Map(qRows.map((r) => {
       const q = rowToQuestion(r);
       return [q.id, q];
@@ -2921,6 +3088,34 @@ app.post(
 
 // ---------- HTTP + WEBSOCKET + VITE SERVER (LOCAL / DEDICATED NODE HOSTING) ----------
 
+function resolveListenConfig(): { port: number; host: string } {
+  const args = process.argv.slice(2);
+  let cliPort: number | null = null;
+  let cliHost: string | null = null;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--port' && args[i + 1]) {
+      const parsed = Number(args[i + 1]);
+      if (Number.isFinite(parsed) && parsed > 0) cliPort = parsed;
+      i++;
+    } else if (arg.startsWith('--port=')) {
+      const parsed = Number(arg.slice('--port='.length));
+      if (Number.isFinite(parsed) && parsed > 0) cliPort = parsed;
+    } else if (arg === '--host' && args[i + 1]) {
+      cliHost = args[i + 1];
+      i++;
+    } else if (arg.startsWith('--host=')) {
+      cliHost = arg.slice('--host='.length);
+    }
+  }
+
+  const envPort = Number(process.env.PORT);
+  const port = cliPort ?? (Number.isFinite(envPort) && envPort > 0 ? envPort : 3000);
+  const host = (cliHost || process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
+  return { port, host };
+}
+
 async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
@@ -2963,12 +3158,31 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    const disableHmr = process.env.DISABLE_HMR === 'true';
+    const viteReadyPromise = import('vite')
+      .then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: {
+            middlewareMode: true,
+            hmr: disableHmr ? false : undefined,
+            ...(disableHmr ? { ws: false } : {}),
+          },
+          appType: 'spa',
+        })
+      )
+      .catch((err) => {
+        console.error('Failed to initialize Vite dev middleware:', err);
+        process.exit(1);
+      });
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await viteReadyPromise;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
     });
-    app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
@@ -2982,9 +3196,14 @@ async function startServer() {
     });
   }
 
-  const PORT = Number(process.env.PORT || 3000);
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Media Asesmen Interaktif SMAN 1 Batudaa Pantai running on http://0.0.0.0:${PORT}`);
+  const { port: PORT, host: HOST } = resolveListenConfig();
+  server.on('error', (err) => {
+    console.error(`HTTP server error on ${HOST}:${PORT}:`, err);
+    process.exit(1);
+  });
+
+  server.listen(PORT, HOST, () => {
+    console.log(`Media Asesmen Interaktif SMAN 1 Batudaa Pantai running on http://${HOST}:${PORT}`);
   });
 }
 

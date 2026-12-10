@@ -43,6 +43,7 @@ export interface Question {
   teacherName?: string;
   subject: string;
   className: string;
+  targetClasses?: string[];
   type: QuestionType;
   promptHtml: string;
   chartConfig?: QuestionChartConfig | null;
@@ -76,6 +77,7 @@ export interface SubjectToken {
   teacherName?: string;
   subject: string;
   className: string;
+  targetClasses?: string[];
   isActive: boolean;
   durationMinutes: number;
   expiresAt: string;

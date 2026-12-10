@@ -168,12 +168,20 @@ export function computeTokenExpiresAt(fromMs = Date.now()): string {
 }
 
 function ensureColumnMigrations() {
+  const qCols = (db.prepare('PRAGMA table_info(questions)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (!qCols.includes('target_classes_json')) {
+    db.exec("ALTER TABLE questions ADD COLUMN target_classes_json TEXT NOT NULL DEFAULT '[]'");
+  }
+
   const tokenCols = (db.prepare('PRAGMA table_info(tokens)').all() as Array<{ name: string }>).map((c) => c.name);
   if (!tokenCols.includes('duration_minutes')) {
     db.exec('ALTER TABLE tokens ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60');
   }
   if (!tokenCols.includes('expires_at')) {
     db.exec("ALTER TABLE tokens ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''");
+  }
+  if (!tokenCols.includes('target_classes_json')) {
+    db.exec("ALTER TABLE tokens ADD COLUMN target_classes_json TEXT NOT NULL DEFAULT '[]'");
   }
 
   const attemptCols = (db.prepare('PRAGMA table_info(exam_attempts)').all() as Array<{ name: string }>).map(
@@ -250,13 +258,79 @@ export function rowToUser(row: Record<string, unknown>): UserAccount {
   };
 }
 
+export function normalizeTargetClasses(raw: unknown, fallbackClass = ''): string[] {
+  let list: string[] = [];
+  if (Array.isArray(raw)) {
+    list = raw.map((x) => String(x || '').trim()).filter(Boolean);
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        list = parsed.map((x) => String(x || '').trim()).filter(Boolean);
+      }
+    } catch {
+      list = raw
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean);
+    }
+  }
+  const unique = Array.from(new Set(list));
+  if (unique.length === 0 && fallbackClass.trim()) {
+    return [fallbackClass.trim()];
+  }
+  return unique;
+}
+
+export function getQuestionTargetClasses(q: Pick<Question, 'className' | 'targetClasses'>): string[] {
+  return normalizeTargetClasses(q.targetClasses, q.className);
+}
+
+export function getTokenTargetClasses(t: Pick<SubjectToken, 'className' | 'targetClasses'>): string[] {
+  return normalizeTargetClasses(t.targetClasses, t.className);
+}
+
+export function questionMatchesClass(q: Pick<Question, 'className' | 'targetClasses'>, cls: string): boolean {
+  return getQuestionTargetClasses(q).includes(cls);
+}
+
+export function questionMatchesAnyClass(
+  q: Pick<Question, 'className' | 'targetClasses'>,
+  classes: string[]
+): boolean {
+  const qClasses = getQuestionTargetClasses(q);
+  return classes.some((c) => qClasses.includes(c));
+}
+
+export function tokenMatchesClass(t: Pick<SubjectToken, 'className' | 'targetClasses'>, cls: string): boolean {
+  return getTokenTargetClasses(t).includes(cls);
+}
+
+export function tokenMatchesAnyClass(
+  t: Pick<SubjectToken, 'className' | 'targetClasses'>,
+  classes: string[]
+): boolean {
+  const tClasses = getTokenTargetClasses(t);
+  return classes.some((c) => tClasses.includes(c));
+}
+
+export function getQuestionsForSubjectAndClass(subject: string, className: string): Question[] {
+  const rows = db
+    .prepare('SELECT * FROM questions WHERE subject = ? ORDER BY created_at ASC')
+    .all(subject) as Array<Record<string, unknown>>;
+  return rows.map(rowToQuestion).filter((q) => questionMatchesClass(q, className));
+}
+
 export function rowToQuestion(row: Record<string, unknown>): Question {
+  const baseClass = String(row.class_name || '').trim();
+  const targetClasses = normalizeTargetClasses(row.target_classes_json, baseClass);
   return {
     id: String(row.id),
     teacherId: String(row.teacher_id),
     teacherName: row.teacher_name ? String(row.teacher_name) : undefined,
     subject: String(row.subject),
-    className: String(row.class_name),
+    className: targetClasses[0] || baseClass,
+    targetClasses,
     type: String(row.type) as QuestionType,
     promptHtml: String(row.prompt_html),
     chartConfig: row.chart_config_json ? JSON.parse(String(row.chart_config_json)) : null,
@@ -276,6 +350,8 @@ export function rowToQuestion(row: Record<string, unknown>): Question {
 export function rowToToken(row: Record<string, unknown>): SubjectToken {
   const isActive = Number(row.is_active) === 1;
   const expiresAt = String(row.expires_at || '').trim() || computeTokenExpiresAt();
+  const baseClass = String(row.class_name || '').trim();
+  const targetClasses = normalizeTargetClasses(row.target_classes_json, baseClass);
 
   return {
     id: String(row.id),
@@ -283,7 +359,8 @@ export function rowToToken(row: Record<string, unknown>): SubjectToken {
     teacherId: String(row.teacher_id),
     teacherName: row.teacher_name ? String(row.teacher_name) : undefined,
     subject: String(row.subject),
-    className: String(row.class_name),
+    className: targetClasses[0] || baseClass,
+    targetClasses,
     isActive,
     durationMinutes: Math.max(1, Number(row.duration_minutes || 60)),
     expiresAt,
@@ -1087,22 +1164,37 @@ export function renameClassGlobally(oldName: string, newName: string): {
       }
     }
 
-    const qRes = db.prepare('UPDATE questions SET class_name = ? WHERE class_name = ?').run(newTrim, oldTrim);
-    updatedQuestions = Number(qRes.changes || 0);
-
-    const oldTokens = db
-      .prepare('SELECT id, subject FROM tokens WHERE class_name = ?')
-      .all(oldTrim) as Array<{ id: string; subject: string }>;
-    for (const tok of oldTokens) {
-      const conflict = db
-        .prepare('SELECT id FROM tokens WHERE subject = ? AND class_name = ? AND id != ?')
-        .get(tok.subject, newTrim, tok.id) as { id: string } | undefined;
-      if (conflict) {
-        db.prepare('DELETE FROM tokens WHERE id = ?').run(tok.id);
-      } else {
-        db.prepare('UPDATE tokens SET class_name = ? WHERE id = ?').run(newTrim, tok.id);
+    const qRowsAll = db
+      .prepare('SELECT id, class_name, target_classes_json FROM questions')
+      .all() as Array<{ id: string; class_name: string; target_classes_json: string }>;
+    for (const qRow of qRowsAll) {
+      const clsList = normalizeTargetClasses(qRow.target_classes_json, qRow.class_name);
+      if (qRow.class_name === oldTrim || clsList.includes(oldTrim)) {
+        const nextList = Array.from(new Set(clsList.map((c) => (c === oldTrim ? newTrim : c))));
+        db.prepare('UPDATE questions SET class_name = ?, target_classes_json = ? WHERE id = ?').run(
+          nextList[0] || newTrim,
+          JSON.stringify(nextList),
+          qRow.id
+        );
+        updatedQuestions++;
       }
-      updatedTokens++;
+    }
+
+    const allTokens = db
+      .prepare('SELECT id, subject, class_name, target_classes_json FROM tokens')
+      .all() as Array<{ id: string; subject: string; class_name: string; target_classes_json: string }>;
+    for (const tok of allTokens) {
+      const clsList = normalizeTargetClasses(tok.target_classes_json, tok.class_name);
+      if (tok.class_name === oldTrim || clsList.includes(oldTrim)) {
+        const nextList = Array.from(new Set(clsList.map((c) => (c === oldTrim ? newTrim : c))));
+        const nextPrimary = nextList[0] || newTrim;
+        db.prepare('UPDATE tokens SET class_name = ?, target_classes_json = ? WHERE id = ?').run(
+          nextPrimary,
+          JSON.stringify(nextList),
+          tok.id
+        );
+        updatedTokens++;
+      }
     }
 
     db.prepare('UPDATE exam_attempts SET class_name = ? WHERE class_name = ?').run(newTrim, oldTrim);
@@ -1150,13 +1242,45 @@ export function deleteClassGlobally(name: string): {
       }
     }
 
-    const tokRows = db.prepare('SELECT id FROM tokens WHERE class_name = ?').all(cleanName) as Array<{ id: string }>;
-    for (const r of tokRows) deletedTokenIds.push(r.id);
-    db.prepare('DELETE FROM tokens WHERE class_name = ?').run(cleanName);
+    const tokRows = db
+      .prepare('SELECT id, class_name, target_classes_json FROM tokens')
+      .all() as Array<{ id: string; class_name: string; target_classes_json: string }>;
+    for (const r of tokRows) {
+      const clsList = normalizeTargetClasses(r.target_classes_json, r.class_name);
+      if (r.class_name === cleanName || clsList.includes(cleanName)) {
+        const remaining = clsList.filter((c) => c !== cleanName);
+        if (remaining.length === 0) {
+          deletedTokenIds.push(r.id);
+          db.prepare('DELETE FROM tokens WHERE id = ?').run(r.id);
+        } else {
+          db.prepare('UPDATE tokens SET class_name = ?, target_classes_json = ? WHERE id = ?').run(
+            remaining[0],
+            JSON.stringify(remaining),
+            r.id
+          );
+        }
+      }
+    }
 
-    const qRows = db.prepare('SELECT id FROM questions WHERE class_name = ?').all(cleanName) as Array<{ id: string }>;
-    for (const r of qRows) deletedQuestionIds.push(r.id);
-    db.prepare('DELETE FROM questions WHERE class_name = ?').run(cleanName);
+    const qRows = db
+      .prepare('SELECT id, class_name, target_classes_json FROM questions')
+      .all() as Array<{ id: string; class_name: string; target_classes_json: string }>;
+    for (const r of qRows) {
+      const clsList = normalizeTargetClasses(r.target_classes_json, r.class_name);
+      if (r.class_name === cleanName || clsList.includes(cleanName)) {
+        const remaining = clsList.filter((c) => c !== cleanName);
+        if (remaining.length === 0) {
+          deletedQuestionIds.push(r.id);
+          db.prepare('DELETE FROM questions WHERE id = ?').run(r.id);
+        } else {
+          db.prepare('UPDATE questions SET class_name = ?, target_classes_json = ? WHERE id = ?').run(
+            remaining[0],
+            JSON.stringify(remaining),
+            r.id
+          );
+        }
+      }
+    }
 
     db.exec('COMMIT');
   } catch (err) {
@@ -1498,13 +1622,15 @@ export function buildPortableSnapshot(scope?: {
   const tokenRows = db.prepare('SELECT * FROM tokens ORDER BY created_at ASC').all() as Array<Record<string, unknown>>;
   let tokens: SubjectToken[] = tokenRows.map((r) => rowToToken(r));
   if (isTeacher) {
-    tokens = tokens.filter((t) => allowedSubj.has(t.subject) && allowedCls.has(t.className));
+    const allowedArr = Array.from(allowedCls);
+    tokens = tokens.filter((t) => allowedSubj.has(t.subject) && tokenMatchesAnyClass(t, allowedArr));
   }
 
   const qRows = db.prepare('SELECT * FROM questions ORDER BY created_at ASC').all() as Array<Record<string, unknown>>;
   let questions = qRows.map(rowToQuestion);
   if (isTeacher) {
-    questions = questions.filter((q) => allowedSubj.has(q.subject) && allowedCls.has(q.className));
+    const allowedArr = Array.from(allowedCls);
+    questions = questions.filter((q) => allowedSubj.has(q.subject) && questionMatchesAnyClass(q, allowedArr));
   }
 
   const attRows = db.prepare('SELECT * FROM exam_attempts ORDER BY started_at ASC').all() as Array<
@@ -1668,7 +1794,8 @@ export function mergeSnapshotIntoDb(
     for (const t of rawTokens) {
       if (!t || !t.id || !t.token || !t.subject || !t.className) continue;
       if (deletedSet.has(String(t.id))) continue;
-      if (isTeacher && (!allowedSubj.has(String(t.subject)) || !allowedCls.has(String(t.className)))) continue;
+      const tClasses = normalizeTargetClasses(t.targetClasses, String(t.className));
+      if (isTeacher && (!allowedSubj.has(String(t.subject)) || !tClasses.some((c) => allowedCls.has(c)))) continue;
 
       const existing = db.prepare('SELECT id FROM tokens WHERE id = ? OR token = ?').get(
         String(t.id),
@@ -1677,14 +1804,15 @@ export function mergeSnapshotIntoDb(
 
       if (!existing) {
         db.prepare(
-          `INSERT INTO tokens (id, token, teacher_id, subject, class_name, is_active, duration_minutes, expires_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, is_active, duration_minutes, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           String(t.id),
           String(t.token),
           resolveTeacherId(String(t.teacherId || fallbackTeacherId)),
           String(t.subject),
-          String(t.className),
+          tClasses[0] || String(t.className),
+          JSON.stringify(tClasses),
           t.isActive === false ? 0 : 1,
           Math.max(1, Number(t.durationMinutes || 60)),
           String(t.expiresAt || computeTokenExpiresAt()),
@@ -1692,7 +1820,11 @@ export function mergeSnapshotIntoDb(
         );
         tokensAdded++;
       } else if (allowOverwrite && existing.id === String(t.id)) {
-        db.prepare('UPDATE tokens SET is_active = ?, duration_minutes = ?, expires_at = ? WHERE id = ?').run(
+        db.prepare(
+          'UPDATE tokens SET class_name = ?, target_classes_json = ?, is_active = ?, duration_minutes = ?, expires_at = ? WHERE id = ?'
+        ).run(
+          tClasses[0] || String(t.className),
+          JSON.stringify(tClasses),
           t.isActive === false ? 0 : 1,
           Math.max(1, Number(t.durationMinutes || 60)),
           String(t.expiresAt || computeTokenExpiresAt()),
@@ -1705,21 +1837,23 @@ export function mergeSnapshotIntoDb(
     for (const q of rawQuestions) {
       if (!q || !q.id || !q.subject || !q.className || !q.promptHtml) continue;
       if (deletedSet.has(String(q.id))) continue;
-      if (isTeacher && (!allowedSubj.has(String(q.subject)) || !allowedCls.has(String(q.className)))) continue;
+      const qClasses = normalizeTargetClasses(q.targetClasses, String(q.className));
+      if (isTeacher && (!allowedSubj.has(String(q.subject)) || !qClasses.some((c) => allowedCls.has(c)))) continue;
 
       const existing = db.prepare('SELECT id FROM questions WHERE id = ?').get(String(q.id)) as { id: string } | undefined;
       if (!existing) {
         db.prepare(
           `INSERT INTO questions (
-            id, teacher_id, subject, class_name, type, prompt_html, chart_config_json,
+            id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
             options_json, correct_keys_json, bs_statements_json, matching_statements_json,
             short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           String(q.id),
           resolveTeacherId(String(q.teacherId || fallbackTeacherId)),
           String(q.subject),
-          String(q.className),
+          qClasses[0] || String(q.className),
+          JSON.stringify(qClasses),
           String(q.type || 'PG'),
           String(q.promptHtml),
           q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -1738,13 +1872,14 @@ export function mergeSnapshotIntoDb(
       } else if (allowOverwrite) {
         db.prepare(
           `UPDATE questions SET
-            subject = ?, class_name = ?, type = ?, prompt_html = ?, chart_config_json = ?,
+            subject = ?, class_name = ?, target_classes_json = ?, type = ?, prompt_html = ?, chart_config_json = ?,
             options_json = ?, correct_keys_json = ?, bs_statements_json = ?, matching_statements_json = ?,
             short_answer_key = ?, essay_keywords = ?, duration_seconds = ?, updated_at = ?
            WHERE id = ?`
         ).run(
           String(q.subject),
-          String(q.className),
+          qClasses[0] || String(q.className),
+          JSON.stringify(qClasses),
           String(q.type || 'PG'),
           String(q.promptHtml),
           q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -2038,15 +2173,17 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
 
     for (const t of Array.isArray(snap.tokens) ? snap.tokens : []) {
       if (!t || !t.id || !t.token) continue;
+      const tClasses = normalizeTargetClasses(t.targetClasses, String(t.className));
       db.prepare(
-        `INSERT INTO tokens (id, token, teacher_id, subject, class_name, is_active, duration_minutes, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, is_active, duration_minutes, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         String(t.id),
         String(t.token),
         resolveTid(String(t.teacherId || fallbackTeacherId)),
         String(t.subject),
-        String(t.className),
+        tClasses[0] || String(t.className),
+        JSON.stringify(tClasses),
         t.isActive === false ? 0 : 1,
         Math.max(1, Number(t.durationMinutes || 60)),
         String(t.expiresAt || computeTokenExpiresAt()),
@@ -2056,18 +2193,20 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
 
     const insertQ = db.prepare(
       `INSERT INTO questions (
-        id, teacher_id, subject, class_name, type, prompt_html, chart_config_json,
+        id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
         options_json, correct_keys_json, bs_statements_json, matching_statements_json,
         short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const q of Array.isArray(snap.questions) ? snap.questions : []) {
       if (!q || !q.id || !q.promptHtml) continue;
+      const qClasses = normalizeTargetClasses(q.targetClasses, String(q.className));
       insertQ.run(
         String(q.id),
         resolveTid(String(q.teacherId || fallbackTeacherId)),
         String(q.subject),
-        String(q.className),
+        qClasses[0] || String(q.className),
+        JSON.stringify(qClasses),
         String(q.type || 'PG'),
         String(q.promptHtml),
         q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -2292,19 +2431,23 @@ export function buildLiveMonitorData(
     .all() as Array<Record<string, unknown>>;
 
   const qCountByScope = new Map<string, number>();
-  const qCounts = db
-    .prepare('SELECT subject, class_name, COUNT(*) as cnt FROM questions GROUP BY subject, class_name')
-    .all() as Array<{ subject: string; class_name: string; cnt: number }>;
-  for (const r of qCounts) {
-    qCountByScope.set(`${r.subject}::${r.class_name}`, r.cnt);
+  const allQuestions = (
+    db.prepare('SELECT * FROM questions').all() as Array<Record<string, unknown>>
+  ).map(rowToQuestion);
+  for (const q of allQuestions) {
+    for (const cls of getQuestionTargetClasses(q)) {
+      const key = `${q.subject}::${cls}`;
+      qCountByScope.set(key, (qCountByScope.get(key) || 0) + 1);
+    }
   }
 
   const activeSubjectForClass = new Map<string, string>();
-  for (const t of tokenRows) {
-    const cls = String(t.class_name);
-    const subj = String(t.subject);
-    if (filterSubject && subj !== filterSubject) continue;
-    if (!activeSubjectForClass.has(cls)) activeSubjectForClass.set(cls, subj);
+  for (const tr of tokenRows) {
+    const tObj = rowToToken(tr);
+    if (filterSubject && tObj.subject !== filterSubject) continue;
+    for (const cls of getTokenTargetClasses(tObj)) {
+      if (!activeSubjectForClass.has(cls)) activeSubjectForClass.set(cls, tObj.subject);
+    }
   }
 
   // Group latest attempt per (studentId, subject) so multi-subject students are never overwritten
@@ -2437,9 +2580,9 @@ export function buildQuestionAnalysis(
     .all() as Array<Record<string, unknown>>;
   const questions = qRows.map(rowToQuestion).filter((q) => {
     if (filterSubject && q.subject !== filterSubject) return false;
-    if (filterClass && q.className !== filterClass) return false;
+    if (filterClass && !questionMatchesClass(q, filterClass)) return false;
     if (teacherAllowedSubjects && !teacherAllowedSubjects.includes(q.subject)) return false;
-    if (teacherAllowedClasses && !teacherAllowedClasses.includes(q.className)) return false;
+    if (teacherAllowedClasses && !questionMatchesAnyClass(q, teacherAllowedClasses)) return false;
     return true;
   });
 
@@ -2451,7 +2594,8 @@ export function buildQuestionAnalysis(
   const counterByGroup = new Map<string, number>();
 
   return questions.map((q) => {
-    const groupKey = `${q.subject}::${q.className}`;
+    const classLabel = getQuestionTargetClasses(q).join(', ');
+    const groupKey = `${q.subject}::${classLabel}`;
     const num = (counterByGroup.get(groupKey) || 0) + 1;
     counterByGroup.set(groupKey, num);
 
@@ -2497,7 +2641,7 @@ export function buildQuestionAnalysis(
       number: num,
       type: q.type,
       subject: q.subject,
-      className: q.className,
+      className: classLabel,
       promptSnippet: plainPrompt.slice(0, 120) + (plainPrompt.length > 120 ? '...' : ''),
       correctCount,
       wrongCount,
@@ -2518,7 +2662,9 @@ export function buildSyncDiagnostics(): SyncDiagnosticIssue[] {
     rowToUser
   );
   const questions = (db.prepare('SELECT * FROM questions').all() as Array<Record<string, unknown>>).map(rowToQuestion);
-  const tokens = db.prepare('SELECT * FROM tokens').all() as Array<Record<string, unknown>>;
+  const tokens = (db.prepare('SELECT * FROM tokens').all() as Array<Record<string, unknown>>).map((r) =>
+    rowToToken(r)
+  );
 
   for (const t of teachers) {
     if (!t.isActive) continue;
@@ -2534,18 +2680,19 @@ export function buildSyncDiagnostics(): SyncDiagnosticIssue[] {
   }
 
   for (const tok of tokens) {
-    const subj = String(tok.subject);
-    const cls = String(tok.class_name);
-    const isAct = Number(tok.is_active) === 1;
-    const matchingQ = questions.filter((q) => q.subject === subj && q.className === cls);
-    if (isAct && matchingQ.length === 0) {
-      issues.push({
-        id: `diag_token_empty_${String(tok.id)}`,
-        severity: 'error',
-        area: 'Guru > Bank Soal',
-        message: `Token aktif "${String(tok.token)}" (${subj} · ${cls}) belum memiliki soal di Bank Soal. Siswa tidak dapat memulai tes sampai soal ditambahkan.`,
-        fixAction: 'Tambahkan soal manual atau impor dari Word untuk mapel dan kelas tersebut.',
-      });
+    if (!tok.isActive) continue;
+    const tokClasses = getTokenTargetClasses(tok);
+    for (const cls of tokClasses) {
+      const matchingQ = questions.filter((q) => q.subject === tok.subject && questionMatchesClass(q, cls));
+      if (matchingQ.length === 0) {
+        issues.push({
+          id: `diag_token_empty_${tok.id}_${cls}`,
+          severity: 'error',
+          area: 'Guru > Bank Soal',
+          message: `Token aktif "${tok.token}" (${tok.subject} · ${cls}) belum memiliki soal di Bank Soal untuk kelas ${cls}. Siswa kelas ${cls} tidak dapat memulai tes sampai soal ditambahkan atau kelas soal dipilih.`,
+          fixAction: 'Tambahkan soal atau atur "Pilih Kelas Diberikan" pada Data Soal Guru.',
+        });
+      }
     }
   }
 
@@ -2561,7 +2708,7 @@ export function buildSyncDiagnostics(): SyncDiagnosticIssue[] {
       });
       continue;
     }
-    const hasActiveToken = tokens.some((tok) => Number(tok.is_active) === 1 && String(tok.class_name) === cls);
+    const hasActiveToken = tokens.some((tok) => tok.isActive && tokenMatchesClass(tok, cls));
     if (!hasActiveToken) {
       issues.push({
         id: `diag_cls_notoken_${s.id}`,

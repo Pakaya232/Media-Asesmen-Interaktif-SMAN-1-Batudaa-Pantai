@@ -153,7 +153,15 @@ export function RekapAndAnalysisView({
     const q = searchQuery.trim().toLowerCase();
     const list = questionAnalysis.filter((qa) => {
       if (filterSubject && qa.subject !== filterSubject) return false;
-      if (filterClass && qa.className !== filterClass) return false;
+      if (
+        filterClass &&
+        !qa.className
+          .split(',')
+          .map((c) => c.trim())
+          .includes(filterClass)
+      ) {
+        return false;
+      }
       if (q) {
         const hay = `${qa.subject} ${qa.className} ${qa.type} ${qa.promptSnippet} ${qa.difficulty}`.toLowerCase();
         if (!hay.includes(q)) return false;
