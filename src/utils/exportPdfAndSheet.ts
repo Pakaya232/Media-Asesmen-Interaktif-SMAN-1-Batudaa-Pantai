@@ -566,3 +566,261 @@ export function exportCanvaSheetWorkbook(params: {
     `CanvaSheet_Database_SMAN1_Batudaa_Pantai_${new Date().toISOString().slice(0, 10)}.xlsx`
   );
 }
+
+function sanitizeFilenameSegment(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+  return cleaned || 'Semua_Kelas';
+}
+
+function makeUniqueSheetName(baseName: string, usedLower: Set<string>): string {
+  const cleaned = baseName.replace(/[\\/*?:[\]]/g, '-').trim() || 'Sheet';
+  let candidate = cleaned.slice(0, 31);
+  let counter = 2;
+  while (usedLower.has(candidate.toLowerCase())) {
+    const suffix = ` (${counter})`;
+    candidate = `${cleaned.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`;
+    counter++;
+  }
+  usedLower.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export function downloadStudentLoginCardsPdf(
+  students: UserAccount[],
+  scopeLabel = 'Semua Kelas'
+) {
+  if (!students || students.length === 0) return;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const cardsPerPage = 8; // 2 columns x 4 rows
+  const totalPages = Math.ceil(students.length / cardsPerPage);
+  const marginX = 10;
+  const gapX = 6;
+  const cardW = 92; // 10 + 92 + 6 + 92 + 10 = 210mm (A4 width)
+  const startY = 19;
+  const gapY = 5;
+  const cardH = 63; // 19 + 4*63 + 3*5 = 286mm (A4 height = 297mm)
+  const printedDate = new Date().toLocaleDateString('id-ID', { dateStyle: 'medium' });
+
+  const drawPageChrome = (pageNum: number) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('KARTU LOGIN PESERTA TKA · SMAN 1 BATUDAA PANTAI', marginX, 11);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `${scopeLabel} · ${students.length} Akun · Halaman ${pageNum} dari ${totalPages}`,
+      210 - marginX,
+      11,
+      { align: 'right' }
+    );
+
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, 14, 210 - marginX, 14);
+
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Gunting mengikuti garis putus-putus · Password default: Murid123 · Dicetak ${printedDate}`,
+      marginX,
+      292.5
+    );
+  };
+
+  students.forEach((student, index) => {
+    const slotOnPage = index % cardsPerPage;
+    const pageNum = Math.floor(index / cardsPerPage) + 1;
+
+    if (slotOnPage === 0) {
+      if (index > 0) doc.addPage();
+      drawPageChrome(pageNum);
+    }
+
+    const col = slotOnPage % 2;
+    const row = Math.floor(slotOnPage / 2);
+    const x = marginX + col * (cardW + gapX);
+    const y = startY + row * (cardH + gapY);
+
+    // Outer dashed cut guide
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.25);
+    doc.setLineDashPattern([2, 2], 0);
+    doc.rect(x, y, cardW, cardH);
+    doc.setLineDashPattern([], 0);
+
+    // Inner solid card container
+    const innerX = x + 1.4;
+    const innerY = y + 1.4;
+    const innerW = cardW - 2.8;
+    const innerH = cardH - 2.8;
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(innerX, innerY, innerW, innerH, 2, 2, 'FD');
+
+    // Card Header Band
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(innerX, innerY, innerW, 12.5, 2, 2, 'F');
+    doc.rect(innerX, innerY + 8, innerW, 4.5, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(255, 255, 255);
+    doc.text('SMAN 1 BATUDAA PANTAI', innerX + 3.5, innerY + 5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(125, 211, 252);
+    doc.text('KARTU LOGIN PESERTA ASESMEN TKA', innerX + 3.5, innerY + 9.4);
+
+    const classText = (student.classes && student.classes.length > 0 ? student.classes.join(', ') : '-').slice(0, 14);
+    const badgeW = Math.min(30, Math.max(17, classText.length * 1.9 + 8));
+    doc.setFillColor(3, 105, 161);
+    doc.roundedRect(innerX + innerW - badgeW - 3, innerY + 2.6, badgeW, 7.2, 1.4, 1.4, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.3);
+    doc.setTextColor(255, 255, 255);
+    doc.text(classText, innerX + innerW - 3 - badgeW / 2, innerY + 7.3, { align: 'center' });
+
+    // Student Name & Status
+    const nameLines = doc.splitTextToSize(student.fullName || '-', innerW - 22) as string[];
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(15, 23, 42);
+    doc.text(nameLines.slice(0, 2), innerX + 3.5, innerY + 17.5);
+
+    // Status pill
+    const isActive = student.isActive !== false;
+    doc.setFillColor(isActive ? 236 : 254, isActive ? 253 : 242, isActive ? 245 : 242);
+    doc.setDrawColor(isActive ? 167 : 252, isActive ? 243 : 165, isActive ? 208 : 165);
+    doc.roundedRect(innerX + innerW - 18, innerY + 14.3, 14.5, 5, 1, 1, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(isActive ? 4 : 185, isActive ? 120 : 28, isActive ? 87 : 28);
+    doc.text(isActive ? 'AKTIF' : 'NONAKTIF', innerX + innerW - 10.75, innerY + 17.7, {
+      align: 'center',
+    });
+
+    // Credentials Box (Username & Password)
+    const boxY = innerY + (nameLines.length > 1 ? 24.5 : 22.5);
+    const boxH = 22;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(innerX + 3.5, boxY, innerW - 7, boxH, 1.5, 1.5, 'FD');
+
+    const halfW = (innerW - 7) / 2;
+    doc.line(innerX + 3.5 + halfW, boxY + 2, innerX + 3.5 + halfW, boxY + boxH - 2);
+
+    // Left: Username
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.4);
+    doc.setTextColor(100, 116, 139);
+    doc.text('USERNAME LOGIN', innerX + 6.5, boxY + 5.5);
+
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text((student.username || '-').slice(0, 16), innerX + 6.5, boxY + 13.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`No. Kartu #${index + 1}`, innerX + 6.5, boxY + 18.8);
+
+    // Right: Password
+    const rightColX = innerX + 3.5 + halfW + 3;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.4);
+    doc.setTextColor(100, 116, 139);
+    doc.text('PASSWORD DEFAULT', rightColX, boxY + 5.5);
+
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(3, 105, 161);
+    doc.text('Murid123', rightColX, boxY + 13.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(5.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Huruf besar/kecil sesuai', rightColX, boxY + 18.8);
+
+    // Footer instruction
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.2);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      'Login di Portal Siswa menggunakan Username & Password, lalu masukkan Token Mapel.',
+      innerX + innerW / 2,
+      innerY + innerH - 3.6,
+      { align: 'center' }
+    );
+  });
+
+  const safeScope = sanitizeFilenameSegment(scopeLabel);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  doc.save(`Kartu_Login_Siswa_${safeScope}_${dateStamp}.pdf`);
+}
+
+export function downloadStudentAccountsExcel(
+  students: UserAccount[],
+  scopeLabel = 'Semua Kelas'
+) {
+  if (!students || students.length === 0) return;
+
+  const wb = XLSX.utils.book_new();
+  const usedSheetNames = new Set<string>();
+
+  const toRows = (list: UserAccount[]) =>
+    list.map((st, idx) => ({
+      No: idx + 1,
+      'Nama Lengkap': st.fullName,
+      Kelas: st.classes.join(', ') || '-',
+      Username: st.username,
+      'Password Default': 'Murid123',
+      Status: st.isActive ? 'Aktif' : 'Nonaktif',
+    }));
+
+  const applyWidths = (ws: XLSX.WorkSheet) => {
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 34 },
+      { wch: 14 },
+      { wch: 20 },
+      { wch: 18 },
+      { wch: 12 },
+    ];
+    return ws;
+  };
+
+  const mainSheetName = makeUniqueSheetName('Daftar Akun Siswa', usedSheetNames);
+  XLSX.utils.book_append_sheet(wb, applyWidths(XLSX.utils.json_to_sheet(toRows(students))), mainSheetName);
+
+  // Add per-class sheets when multiple classes are exported
+  const distinctClasses = Array.from(
+    new Set(students.flatMap((st) => (st.classes.length > 0 ? st.classes : ['Tanpa Kelas'])))
+  ).sort((a, b) => a.localeCompare(b, 'id'));
+
+  if (distinctClasses.length > 1) {
+    distinctClasses.forEach((cls) => {
+      const classStudents = students.filter((st) =>
+        cls === 'Tanpa Kelas' ? st.classes.length === 0 : st.classes.includes(cls)
+      );
+      if (classStudents.length === 0) return;
+      const sheetName = makeUniqueSheetName(`Kelas ${cls}`, usedSheetNames);
+      XLSX.utils.book_append_sheet(
+        wb,
+        applyWidths(XLSX.utils.json_to_sheet(toRows(classStudents))),
+        sheetName
+      );
+    });
+  }
+
+  const safeScope = sanitizeFilenameSegment(scopeLabel);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `Akun_Login_Siswa_${safeScope}_${dateStamp}.xlsx`);
+}

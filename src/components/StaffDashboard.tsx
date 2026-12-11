@@ -7,9 +7,11 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  CreditCard,
   Database,
   Download,
   Edit3,
+  FileSpreadsheet,
   FileUp,
   FolderKanban,
   KeyRound,
@@ -46,7 +48,11 @@ import type {
 } from '../types';
 import { DEFAULT_CLASSES, DEFAULT_SUBJECTS, QUESTION_TYPE_LABELS } from '../types';
 import { ApiError, apiFetch, useRealtimeWebSocket } from '../utils/api';
-import type { RekapSummaryRow } from '../utils/exportPdfAndSheet';
+import {
+  downloadStudentAccountsExcel,
+  downloadStudentLoginCardsPdf,
+  type RekapSummaryRow,
+} from '../utils/exportPdfAndSheet';
 import {
   countMissingRecords,
   downloadBackupJsonFile,
@@ -240,6 +246,10 @@ export function StaffDashboard({
   const loadSeqRef = useRef(0);
   const wsReloadTimerRef = useRef<number | null>(null);
   const deletedIdsSessionRef = useRef<Set<string>>(new Set());
+  const onUserUpdatedRef = useRef(onUserUpdated);
+  onUserUpdatedRef.current = onUserUpdated;
+  const onSessionExpiredRef = useRef(onSessionExpired);
+  onSessionExpiredRef.current = onSessionExpired;
 
   const showToast = useCallback((type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -325,7 +335,7 @@ export function StaffDashboard({
         if (id) deletedIdsSessionRef.current.add(id);
       }
 
-      onUserUpdated(boot.user);
+      onUserUpdatedRef.current(boot.user);
       setUsers(boot.users);
       setQuestions(boot.questions);
       setTokens(boot.tokens);
@@ -405,14 +415,28 @@ export function StaffDashboard({
         const isUnauthorized =
           (err instanceof ApiError && err.status === 401) ||
           (err instanceof Error && /sesi tidak valid|telah berakhir|\b401\b/i.test(err.message));
-        if (isUnauthorized && onSessionExpired) {
-          onSessionExpired(err instanceof Error ? err.message : undefined);
-          return;
+        if (isUnauthorized && onSessionExpiredRef.current) {
+          // Verify once against /api/auth/me after brief pause before kicking out in case of transient serverless sync
+          try {
+            await new Promise((r) => window.setTimeout(r, 450));
+            await apiFetch('/api/auth/me', token);
+            showToast('err', 'Sinkronisasi server tertunda sejenak. Memuat ulang data...');
+            return;
+          } catch (verifyErr) {
+            const stillUnauthorized =
+              (verifyErr instanceof ApiError && verifyErr.status === 401) ||
+              (verifyErr instanceof Error &&
+                /sesi tidak valid|telah berakhir|\b401\b/i.test(verifyErr.message));
+            if (stillUnauthorized) {
+              onSessionExpiredRef.current(err instanceof Error ? err.message : undefined);
+              return;
+            }
+          }
         }
         showToast('err', err instanceof Error ? err.message : 'Gagal memuat data.');
       }
     }
-  }, [token, onUserUpdated, onSessionExpired, showToast]);
+  }, [token, showToast]);
 
   const scheduleLoadAllData = useCallback(() => {
     if (wsReloadTimerRef.current) {
@@ -1683,21 +1707,55 @@ export function StaffDashboard({
                     <option value="name_desc">Urut: Nama Z–A</option>
                     <option value="username">Urut: Username</option>
                   </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const list = filteredSortedStudents;
-                      const tsv = [
-                        'Nama Lengkap\tKelas\tUsername\tPassword Default',
-                        ...list.map((u) => `${u.fullName}\t${u.classes.join(', ')}\t${u.username}\tMurid123`),
-                      ].join('\n');
-                      navigator.clipboard?.writeText(tsv);
-                      showToast('ok', `${list.length} akun murid disalin ke clipboard (siap tempel ke Excel).`);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 ml-auto"
-                  >
-                    <Copy className="h-3.5 w-3.5" /> Salin ke Excel ({filteredSortedStudents.length})
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const list = filteredSortedStudents;
+                        if (list.length === 0) {
+                          showToast('err', 'Tidak ada data murid untuk diunduh.');
+                          return;
+                        }
+                        const scope = studentClassFilter ? `Kelas ${studentClassFilter}` : 'Semua Kelas';
+                        downloadStudentLoginCardsPdf(list, scope);
+                        showToast('ok', `Kartu login PDF untuk ${list.length} murid berhasil diunduh.`);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-800"
+                    >
+                      <CreditCard className="h-3.5 w-3.5" /> Kartu Login PDF ({filteredSortedStudents.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const list = filteredSortedStudents;
+                        if (list.length === 0) {
+                          showToast('err', 'Tidak ada data murid untuk diunduh.');
+                          return;
+                        }
+                        const scope = studentClassFilter ? `Kelas ${studentClassFilter}` : 'Semua Kelas';
+                        downloadStudentAccountsExcel(list, scope);
+                        showToast('ok', `File Excel akun untuk ${list.length} murid berhasil diunduh.`);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" /> Excel Akun ({filteredSortedStudents.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const list = filteredSortedStudents;
+                        const tsv = [
+                          'Nama Lengkap\tKelas\tUsername\tPassword Default',
+                          ...list.map((u) => `${u.fullName}\t${u.classes.join(', ')}\t${u.username}\tMurid123`),
+                        ].join('\n');
+                        navigator.clipboard?.writeText(tsv);
+                        showToast('ok', `${list.length} akun murid disalin ke clipboard (siap tempel ke Excel).`);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Copy className="h-3.5 w-3.5" /> Salin ({filteredSortedStudents.length})
+                    </button>
+                  </div>
                 </div>
 
                 {selectedStudentIds.length > 0 && (
@@ -1712,6 +1770,38 @@ export function StaffDashboard({
                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
                         Batal Pilih
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const picked = students
+                            .filter((st) => selectedStudentIds.includes(st.id))
+                            .sort((a, b) =>
+                              (a.classes[0] || '').localeCompare(b.classes[0] || '', 'id') ||
+                              a.fullName.localeCompare(b.fullName, 'id')
+                            );
+                          downloadStudentLoginCardsPdf(picked, `${picked.length} Murid Terpilih`);
+                          showToast('ok', `Kartu login PDF untuk ${picked.length} murid terpilih berhasil diunduh.`);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                      >
+                        <CreditCard className="h-3.5 w-3.5" /> Kartu PDF ({selectedStudentIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const picked = students
+                            .filter((st) => selectedStudentIds.includes(st.id))
+                            .sort((a, b) =>
+                              (a.classes[0] || '').localeCompare(b.classes[0] || '', 'id') ||
+                              a.fullName.localeCompare(b.fullName, 'id')
+                            );
+                          downloadStudentAccountsExcel(picked, `${picked.length} Murid Terpilih`);
+                          showToast('ok', `Excel akun untuk ${picked.length} murid terpilih berhasil diunduh.`);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5" /> Excel ({selectedStudentIds.length})
                       </button>
                       <button
                         type="button"

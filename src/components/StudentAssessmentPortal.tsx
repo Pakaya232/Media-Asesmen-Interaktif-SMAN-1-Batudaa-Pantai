@@ -80,6 +80,8 @@ export function StudentAssessmentPortal({
   onSessionExpired,
 }: StudentAssessmentPortalProps) {
   const [phase, setPhase] = useState<'loading' | 'entry' | 'exam' | 'result'>('loading');
+  const onSessionExpiredRef = useRef(onSessionExpired);
+  onSessionExpiredRef.current = onSessionExpired;
 
   // Entry Form State
   const defaultUserClass = currentUser.classes[0] || DEFAULT_CLASSES[0] || 'XA';
@@ -330,9 +332,26 @@ export function StudentAssessmentPortal({
         const isUnauthorized =
           (err instanceof ApiError && err.status === 401) ||
           (err instanceof Error && /sesi tidak valid|telah berakhir|\b401\b/i.test(err.message));
-        if (isUnauthorized && onSessionExpired) {
-          onSessionExpired(err instanceof Error ? err.message : undefined);
-          return;
+        if (isUnauthorized && onSessionExpiredRef.current) {
+          try {
+            await new Promise((r) => window.setTimeout(r, 450));
+            if (!active) return;
+            await apiFetch('/api/auth/me', token);
+            if (active) {
+              setWindowBlurred(false);
+              setPhase('entry');
+            }
+            return;
+          } catch (verifyErr) {
+            const stillUnauthorized =
+              (verifyErr instanceof ApiError && verifyErr.status === 401) ||
+              (verifyErr instanceof Error &&
+                /sesi tidak valid|telah berakhir|\b401\b/i.test(verifyErr.message));
+            if (stillUnauthorized && active) {
+              onSessionExpiredRef.current(err instanceof Error ? err.message : undefined);
+              return;
+            }
+          }
         }
         if (active) {
           setWindowBlurred(false);
@@ -343,7 +362,7 @@ export function StudentAssessmentPortal({
     return () => {
       active = false;
     };
-  }, [token, currentUser.id, classListKey, hydrateExamState, onSessionExpired]);
+  }, [token, currentUser.id, classListKey, hydrateExamState]);
 
   const handleEnterExam = async (e: React.FormEvent) => {
     e.preventDefault();

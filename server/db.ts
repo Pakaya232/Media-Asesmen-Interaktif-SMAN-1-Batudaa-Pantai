@@ -23,6 +23,7 @@ import type {
 } from '../src/types.js';
 import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS } from '../src/types.js';
 import {
+  ensureRemoteSessionSecret,
   fetchRemoteRevision,
   fetchRemoteState,
   hasRemotePersistentStore,
@@ -1527,22 +1528,38 @@ export function getLocalRemoteSyncRev(): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+let cachedSessionSigningSecret: string | null = null;
+
+export function setCachedSessionSigningSecret(secret: string) {
+  const clean = secret.trim();
+  if (clean.length < 32) return;
+  cachedSessionSigningSecret = clean;
+  db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('session_signing_secret', ?)").run(
+    clean
+  );
+}
+
 export function getSessionSigningSecret(): string {
   const envSecret = (process.env.SESSION_SECRET || '').trim();
   if (envSecret) return envSecret;
+
+  if (cachedSessionSigningSecret && cachedSessionSigningSecret.length >= 32) {
+    return cachedSessionSigningSecret;
+  }
 
   const row = db
     .prepare("SELECT value FROM system_meta WHERE key = 'session_signing_secret'")
     .get() as { value: string } | undefined;
   if (row?.value && row.value.trim().length >= 32) {
-    return row.value.trim();
+    cachedSessionSigningSecret = row.value.trim();
+    return cachedSessionSigningSecret;
   }
 
   const generated = crypto.randomBytes(32).toString('hex');
+  cachedSessionSigningSecret = generated;
   db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('session_signing_secret', ?)").run(
     generated
   );
-  markRemoteStateDirty();
   return generated;
 }
 
@@ -2315,15 +2332,13 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
       String(Number(payload.rev || 1))
     );
     if (typeof payload.sessionSecret === 'string' && payload.sessionSecret.trim().length >= 32) {
-      db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('session_signing_secret', ?)").run(
-        payload.sessionSecret.trim()
-      );
+      setCachedSessionSigningSecret(payload.sessionSecret.trim());
     }
     if (Array.isArray(payload.sessions)) {
       const now = nowIso();
       db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
       const insertSess = db.prepare(
-        `INSERT OR REPLACE INTO sessions (token, user_id, expires_at, created_at)
+        `INSERT OR IGNORE INTO sessions (token, user_id, expires_at, created_at)
          VALUES (?, ?, ?, ?)`
       );
       for (const s of payload.sessions) {
@@ -2351,6 +2366,16 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
   }
 }
 
+export async function ensureRemoteSessionSecretSynced(): Promise<void> {
+  if (!hasRemotePersistentStore()) return;
+  if ((process.env.SESSION_SECRET || '').trim()) return;
+  const local = getSessionSigningSecret();
+  const shared = await ensureRemoteSessionSecret(local);
+  if (shared && shared !== local) {
+    setCachedSessionSigningSecret(shared);
+  }
+}
+
 export async function ensureRemoteStateSynced(): Promise<void> {
   if (!hasRemotePersistentStore()) return;
   if (remotePullInFlight) {
@@ -2359,7 +2384,15 @@ export async function ensureRemoteStateSynced(): Promise<void> {
   }
   remotePullInFlight = (async () => {
     try {
-      const remoteRev = await fetchRemoteRevision();
+      const [remoteRev, sharedSecret] = await Promise.all([
+        fetchRemoteRevision(),
+        (process.env.SESSION_SECRET || '').trim()
+          ? Promise.resolve(null)
+          : ensureRemoteSessionSecret(getSessionSigningSecret()),
+      ]);
+      if (sharedSecret) {
+        setCachedSessionSigningSecret(sharedSecret);
+      }
       const localRev = getLocalRemoteSyncRev();
       if (remoteRev === null) {
         const pushedRev = await pushRemoteState((nextRev) => buildInternalRemoteState(nextRev));
@@ -2374,6 +2407,9 @@ export async function ensureRemoteStateSynced(): Promise<void> {
         const remotePayload = await fetchRemoteState();
         if (remotePayload) {
           applyRemotePersistentState(remotePayload);
+          if (sharedSecret) {
+            setCachedSessionSigningSecret(sharedSecret);
+          }
         }
       }
     } catch (err) {
@@ -2392,15 +2428,18 @@ export async function flushRemoteStateIfDirty(): Promise<void> {
   }
   if (remotePushInFlight) {
     await remotePushInFlight;
+    if (!remoteStateDirty) return;
   }
   remotePushInFlight = (async () => {
     try {
-      remoteStateDirty = false;
-      const pushedRev = await pushRemoteState((nextRev) => buildInternalRemoteState(nextRev));
-      if (pushedRev > 0) {
-        db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
-          String(pushedRev)
-        );
+      while (remoteStateDirty) {
+        remoteStateDirty = false;
+        const pushedRev = await pushRemoteState((nextRev) => buildInternalRemoteState(nextRev));
+        if (pushedRev > 0) {
+          db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
+            String(pushedRev)
+          );
+        }
       }
     } catch (err) {
       console.warn('Remote state push failed:', err instanceof Error ? err.message : err);

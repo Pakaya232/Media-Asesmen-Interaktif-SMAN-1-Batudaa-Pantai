@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { LoginPortal } from './components/LoginPortal';
 import { StaffDashboard } from './components/StaffDashboard';
 import { StudentAssessmentPortal } from './components/StudentAssessmentPortal';
@@ -32,19 +32,37 @@ export default function App() {
     };
   }, []);
 
-  const handleLoginSuccess = (newToken: string, loggedUser: UserAccount) => {
+  const handleLoginSuccess = useCallback((newToken: string, loggedUser: UserAccount) => {
     setSessionNotice('');
     setToken(newToken);
     setUser(loggedUser);
-  };
+  }, []);
 
-  const handleSessionExpired = (reason?: string) => {
+  const handleSessionExpired = useCallback((reason?: string) => {
     setToken(null);
     setUser(null);
     setSessionNotice(reason || 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.');
-  };
+  }, []);
 
-  const handleLogout = async () => {
+  const handleUserUpdated = useCallback((updated: UserAccount) => {
+    setUser((prev) => {
+      if (
+        prev &&
+        prev.id === updated.id &&
+        prev.username === updated.username &&
+        prev.fullName === updated.fullName &&
+        prev.role === updated.role &&
+        prev.isActive === updated.isActive &&
+        prev.subjects.join('|') === updated.subjects.join('|') &&
+        prev.classes.join('|') === updated.classes.join('|')
+      ) {
+        return prev;
+      }
+      return updated;
+    });
+  }, []);
+
+  const handleLogout = useCallback(async () => {
     if (token) {
       try {
         await apiFetch('/api/auth/logout', token === 'cookie-session' ? null : token, {
@@ -57,7 +75,7 @@ export default function App() {
     setSessionNotice('');
     setToken(null);
     setUser(null);
-  };
+  }, [token]);
 
   if (restoring) {
     return (
@@ -88,7 +106,7 @@ export default function App() {
       currentUser={user}
       onLogout={handleLogout}
       onSessionExpired={handleSessionExpired}
-      onUserUpdated={(updated) => setUser(updated)}
+      onUserUpdated={handleUserUpdated}
     />
   );
 }

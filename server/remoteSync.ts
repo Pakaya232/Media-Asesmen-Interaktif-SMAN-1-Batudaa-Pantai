@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { PortableDatabaseSnapshot } from '../src/types.js';
 
 export interface RemotePersistentStatePayload {
@@ -20,8 +21,20 @@ export interface RemotePersistentStatePayload {
   }>;
 }
 
+export interface RemoteSessionRecord {
+  userId: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
 const STATE_KEY = 'tka_sbp_state_v1';
 const REV_KEY = 'tka_sbp_state_rev_v1';
+const SESSION_SECRET_KEY = 'tka_sbp_session_secret_v1';
+const SESSION_KEY_PREFIX = 'tka_sbp_sess_v1:';
+
+function hashSessionKey(token: string): string {
+  return `${SESSION_KEY_PREFIX}${crypto.createHash('sha256').update(token).digest('hex')}`;
+}
 
 function getRemoteStoreConfig(): { url: string; token: string } | null {
   const url = (
@@ -56,6 +69,7 @@ async function execRedisCommand(command: Array<string | number>): Promise<unknow
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(command),
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) {
@@ -79,6 +93,7 @@ async function execRedisPipeline(commands: Array<Array<string | number>>): Promi
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(commands),
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) {
@@ -111,8 +126,8 @@ export async function pushRemoteState(
   buildPayload: (nextRev: number) => RemotePersistentStatePayload
 ): Promise<number> {
   if (!hasRemotePersistentStore()) return 0;
-  const nextRevRaw = await execRedisCommand(['INCR', REV_KEY]);
-  const nextRev = Math.max(1, Number(nextRevRaw) || 1);
+  const currentRev = (await fetchRemoteRevision()) || 0;
+  const nextRev = Math.max(Date.now(), currentRev + 1);
   const payload = buildPayload(nextRev);
   await execRedisPipeline([
     ['SET', STATE_KEY, JSON.stringify(payload)],
@@ -120,3 +135,66 @@ export async function pushRemoteState(
   ]);
   return nextRev;
 }
+
+export async function ensureRemoteSessionSecret(candidateSecret: string): Promise<string | null> {
+  if (!hasRemotePersistentStore()) return null;
+  try {
+    const clean = candidateSecret.trim();
+    const results = await execRedisPipeline([
+      ...(clean.length >= 32 ? [['SET', SESSION_SECRET_KEY, clean, 'NX']] : []),
+      ['GET', SESSION_SECRET_KEY],
+    ]);
+    const stored = results[results.length - 1];
+    if (typeof stored === 'string' && stored.trim().length >= 32) {
+      return stored.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRemoteSession(
+  token: string,
+  record: RemoteSessionRecord,
+  ttlSeconds = 30 * 24 * 60 * 60
+): Promise<void> {
+  if (!hasRemotePersistentStore() || !token) return;
+  const safeTtl = Math.max(60, Math.round(ttlSeconds));
+  await execRedisCommand([
+    'SETEX',
+    hashSessionKey(token),
+    safeTtl,
+    JSON.stringify(record),
+  ]);
+}
+
+export async function getRemoteSession(token: string): Promise<RemoteSessionRecord | null> {
+  if (!hasRemotePersistentStore() || !token) return null;
+  try {
+    const raw = await execRedisCommand(['GET', hashSessionKey(token)]);
+    if (!raw || typeof raw !== 'string') return null;
+    const parsed = JSON.parse(raw) as Partial<RemoteSessionRecord>;
+    if (!parsed.userId || !parsed.expiresAt) return null;
+    if (new Date(parsed.expiresAt).getTime() < Date.now()) {
+      return null;
+    }
+    return {
+      userId: String(parsed.userId),
+      expiresAt: String(parsed.expiresAt),
+      createdAt: String(parsed.createdAt || new Date().toISOString()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteRemoteSession(token: string): Promise<void> {
+  if (!hasRemotePersistentStore() || !token) return;
+  try {
+    await execRedisCommand(['DEL', hashSessionKey(token)]);
+  } catch {
+    // ignore transient delete error
+  }
+}
+

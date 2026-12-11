@@ -1,7 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, ClipboardPaste, Copy, FileSpreadsheet, Plus, Trash2, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  ClipboardPaste,
+  Copy,
+  CreditCard,
+  FileSpreadsheet,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { DEFAULT_CLASSES, type UserAccount } from '../types';
 import { apiFetch } from '../utils/api';
+import {
+  downloadStudentAccountsExcel,
+  downloadStudentLoginCardsPdf,
+} from '../utils/exportPdfAndSheet';
 
 interface BulkStudentExcelModalProps {
   isOpen: boolean;
@@ -211,14 +224,32 @@ export function BulkStudentExcelModal({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleCopyCredentialsForExcel}
-                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                {copiedCredentials ? 'Tersalin! Siap Tempel ke Excel' : 'Salin Daftar Akun ke Excel'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadStudentLoginCardsPdf(createdResult, `Kelas ${targetClass}`)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800"
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  Download Kartu Login (PDF)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadStudentAccountsExcel(createdResult, `Kelas ${targetClass}`)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  Download Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyCredentialsForExcel}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  {copiedCredentials ? 'Tersalin!' : 'Salin ke Clipboard'}
+                </button>
+              </div>
             </div>
 
             <div className="border border-slate-200 rounded-xl overflow-hidden">

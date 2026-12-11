@@ -34,7 +34,7 @@ export async function apiFetch<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
   headers.set('X-Requested-With', 'XMLHttpRequest');
-  if (token) {
+  if (token && token !== 'cookie-session') {
     headers.set('Authorization', `Bearer ${token}`);
   }
 

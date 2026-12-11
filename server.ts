@@ -17,6 +17,7 @@ import {
   db,
   deleteClassGlobally,
   deleteSubjectGlobally,
+  ensureRemoteSessionSecretSynced,
   ensureRemoteStateSynced,
   flushRemoteStateIfDirty,
   genId,
@@ -52,7 +53,12 @@ import {
   tokenMatchesClass,
   verifyPassword,
 } from './server/db.js';
-import { hasRemotePersistentStore } from './server/remoteSync.js';
+import {
+  deleteRemoteSession,
+  getRemoteSession,
+  hasRemotePersistentStore,
+  saveRemoteSession,
+} from './server/remoteSync.js';
 import type { ExamAttempt, Question, StudentAnswerRecord, UserAccount } from './src/types.js';
 import { DEFAULT_QUESTION_DURATION } from './src/types.js';
 
@@ -185,7 +191,7 @@ function verifySignedSessionToken(token: string): { uid: string; exp: number } |
 }
 
 function getUserByBearerToken(token: string | undefined): UserAccount | null {
-  if (!token) return null;
+  if (!token || token === 'cookie-session') return null;
   const session = db
     .prepare('SELECT user_id, expires_at FROM sessions WHERE token = ?')
     .get(token) as { user_id: string; expires_at: string } | undefined;
@@ -210,6 +216,37 @@ function getUserByBearerToken(token: string | undefined): UserAccount | null {
   const user = rowToUser(userRow);
   if (!user.isActive) return null;
   return user;
+}
+
+async function resolveUserFromTokenAsync(token: string | undefined): Promise<UserAccount | null> {
+  if (!token || token === 'cookie-session') return null;
+  const direct = getUserByBearerToken(token);
+  if (direct) return direct;
+
+  if (!hasRemotePersistentStore()) return null;
+
+  try {
+    await ensureRemoteSessionSecretSynced();
+    const afterSecretSync = getUserByBearerToken(token);
+    if (afterSecretSync) return afterSecretSync;
+
+    const remoteSess = await getRemoteSession(token);
+    if (!remoteSess) return null;
+
+    db.prepare(
+      'INSERT OR IGNORE INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
+    ).run(token, remoteSess.userId, remoteSess.expiresAt, remoteSess.createdAt);
+
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(remoteSess.userId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!userRow) return null;
+    const user = rowToUser(userRow);
+    if (!user.isActive) return null;
+    return user;
+  } catch {
+    return null;
+  }
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -245,40 +282,45 @@ function buildSessionCookieHeader(req: Request, token: string, maxAgeSeconds: nu
   return attrs.join('; ');
 }
 
-function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization || '';
-  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies['tka_session'] || '';
-  const token = bearerToken || cookieToken;
+async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const rawBearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const bearerToken = rawBearer && rawBearer !== 'cookie-session' ? rawBearer : '';
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies['tka_session'] || '';
+    const token = bearerToken || cookieToken;
 
-  // Enforce CSRF protection when authenticating via cookie on mutating routes
-  if (!bearerToken && cookieToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-    const hasCustomHeader = req.headers['x-requested-with'] === 'XMLHttpRequest';
-    const origin = req.headers.origin || '';
-    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '');
-    let originMatches = false;
-    if (origin && expectedHost) {
-      try {
-        originMatches = new URL(origin).host === expectedHost;
-      } catch {
-        originMatches = false;
+    // Enforce CSRF protection when authenticating via cookie on mutating routes
+    if (!bearerToken && cookieToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const hasCustomHeader = req.headers['x-requested-with'] === 'XMLHttpRequest';
+      const origin = req.headers.origin || '';
+      const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+      let originMatches = false;
+      if (origin && expectedHost) {
+        try {
+          originMatches = new URL(origin).host === expectedHost;
+        } catch {
+          originMatches = false;
+        }
+      }
+      if (!hasCustomHeader && !originMatches) {
+        res.status(403).json({ error: 'Permintaan tidak terverifikasi.' });
+        return;
       }
     }
-    if (!hasCustomHeader && !originMatches) {
-      res.status(403).json({ error: 'Permintaan tidak terverifikasi.' });
+
+    const user = await resolveUserFromTokenAsync(token);
+    if (!user) {
+      res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
       return;
     }
+    req.user = user;
+    req.sessionToken = token;
+    next();
+  } catch (err) {
+    next(err);
   }
-
-  const user = getUserByBearerToken(token);
-  if (!user) {
-    res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.' });
-    return;
-  }
-  req.user = user;
-  req.sessionToken = token;
-  next();
 }
 
 function requireRole(...roles: UserAccount['role'][]) {
@@ -293,53 +335,71 @@ function requireRole(...roles: UserAccount['role'][]) {
 
 // ---------- AUTH ROUTES ----------
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
-  const username = String(req.body?.username || '').trim();
-  const password = String(req.body?.password || '');
+app.post('/api/auth/login', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const username = String(req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
 
-  if (!username || !password) {
-    res.status(400).json({ error: 'Username dan password wajib diisi.' });
-    return;
+    if (!username || !password) {
+      res.status(400).json({ error: 'Username dan password wajib diisi.' });
+      return;
+    }
+
+    const row = db
+      .prepare('SELECT * FROM users WHERE lower(username) = lower(?)')
+      .get(username) as Record<string, unknown> | undefined;
+
+    if (!row || !verifyPassword(password, String(row.password_hash))) {
+      res.status(401).json({ error: 'Username atau password salah.' });
+      return;
+    }
+
+    const user = rowToUser(row);
+    if (!user.isActive) {
+      res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh Admin/Guru. Hubungi operator sekolah.' });
+      return;
+    }
+
+    await ensureRemoteSessionSecretSynced();
+
+    const expiresAtMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    const token = signSessionToken(user.id, expiresAtMs);
+    const createdAt = nowIso();
+    const expiresAt = new Date(expiresAtMs).toISOString();
+    db.prepare('INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
+      token,
+      user.id,
+      expiresAt,
+      createdAt
+    );
+
+    if (hasRemotePersistentStore()) {
+      await saveRemoteSession(token, { userId: user.id, expiresAt, createdAt }, 30 * 24 * 60 * 60).catch(
+        () => {
+          // Fallback to snapshot flush if dedicated session write transiently fails
+          markRemoteStateDirty();
+        }
+      );
+    }
+
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(req, token, 30 * 24 * 60 * 60));
+    res.json({ token, user });
+  } catch (err) {
+    next(err);
   }
-
-  const row = db
-    .prepare('SELECT * FROM users WHERE lower(username) = lower(?)')
-    .get(username) as Record<string, unknown> | undefined;
-
-  if (!row || !verifyPassword(password, String(row.password_hash))) {
-    res.status(401).json({ error: 'Username atau password salah.' });
-    return;
-  }
-
-  const user = rowToUser(row);
-  if (!user.isActive) {
-    res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh Admin/Guru. Hubungi operator sekolah.' });
-    return;
-  }
-
-  const expiresAtMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
-  const token = signSessionToken(user.id, expiresAtMs);
-  const createdAt = nowIso();
-  const expiresAt = new Date(expiresAtMs).toISOString();
-  db.prepare('INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(
-    token,
-    user.id,
-    expiresAt,
-    createdAt
-  );
-  markRemoteStateDirty();
-
-  res.setHeader('Set-Cookie', buildSessionCookieHeader(req, token, 30 * 24 * 60 * 60));
-  res.json({ token, user });
 });
 
-app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  if (req.sessionToken) {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(req.sessionToken);
-    markRemoteStateDirty();
+app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    if (req.sessionToken) {
+      db.prepare('DELETE FROM sessions WHERE token = ?').run(req.sessionToken);
+      await deleteRemoteSession(req.sessionToken);
+    }
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(req, '', 0));
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
   }
-  res.setHeader('Set-Cookie', buildSessionCookieHeader(req, '', 0));
-  res.json({ ok: true });
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
