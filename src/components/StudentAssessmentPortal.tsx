@@ -291,6 +291,11 @@ export function StudentAssessmentPortal({
   // Check if student already has an active or completed attempt on mount/refresh
   const classListKey = currentUser.classes.join(',');
   useEffect(() => {
+    setStudentName(currentUser.fullName);
+    setClassName(currentUser.classes[0] || DEFAULT_CLASSES[0] || 'XA');
+  }, [currentUser.id, currentUser.fullName, classListKey]);
+
+  useEffect(() => {
     let active = true;
     (async () => {
       try {
@@ -382,7 +387,7 @@ export function StudentAssessmentPortal({
           studentName: studentName.trim(),
           className: className.trim(),
           absentNumber: absentNumber.trim(),
-          tokenCode: tokenCode.trim().toUpperCase(),
+          tokenCode: tokenCode.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').toUpperCase(),
           deviceType,
         }),
       });
@@ -1290,7 +1295,9 @@ export function StudentAssessmentPortal({
                       type="text"
                       required
                       value={tokenCode}
-                      onChange={(e) => setTokenCode(e.target.value.toUpperCase())}
+                      onChange={(e) =>
+                        setTokenCode(e.target.value.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').toUpperCase())
+                      }
                       placeholder="Masukkan 6 digit token dari Guru / Admin"
                       className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2.5 text-sm font-mono uppercase tracking-widest"
                     />

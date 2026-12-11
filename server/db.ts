@@ -819,6 +819,7 @@ export function seedDatabaseIfNeeded() {
   }
 
   applySchoolRosterAndCatalogMigrationV2();
+  ensureClassXBCoverageMigrationV3();
 
   getClassList();
   getSubjectList();
@@ -1045,6 +1046,102 @@ export function applySchoolRosterAndCatalogMigrationV2(force = false) {
   }
 
   syncDevSnapshotIfApplicable({ incrementMutation: true });
+}
+
+export function ensureClassXBCoverageMigrationV3(force = false) {
+  const alreadyRow = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'xb_coverage_migration_v3'")
+    .get() as { value: string } | undefined;
+  if (!force && alreadyRow?.value === '1') {
+    return;
+  }
+
+  const classes = getClassList();
+  const hasXBClass =
+    classes.includes('XB') ||
+    Boolean(
+      db
+        .prepare("SELECT id FROM users WHERE role = 'student' AND classes_json LIKE '%\"XB\"%' LIMIT 1")
+        .get()
+    );
+
+  if (!hasXBClass) {
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('xb_coverage_migration_v3', '1')").run();
+    return;
+  }
+
+  let updatedCount = 0;
+  const ts = nowIso();
+
+  db.exec('BEGIN');
+  try {
+    const qRows = db.prepare('SELECT * FROM questions').all() as Array<Record<string, unknown>>;
+    const questionsBySubject = new Map<string, Question[]>();
+    for (const r of qRows) {
+      const q = rowToQuestion(r);
+      const list = questionsBySubject.get(q.subject) || [];
+      list.push(q);
+      questionsBySubject.set(q.subject, list);
+    }
+
+    const updateQStmt = db.prepare(
+      'UPDATE questions SET class_name = ?, target_classes_json = ?, updated_at = ? WHERE id = ?'
+    );
+    for (const list of questionsBySubject.values()) {
+      const hasXBQuestions = list.some((q) => questionMatchesClass(q, 'XB'));
+      if (hasXBQuestions) continue;
+      const xaQuestions = list.filter((q) => questionMatchesClass(q, 'XA'));
+      for (const q of xaQuestions) {
+        const nextClasses = normalizeTargetClasses([...getQuestionTargetClasses(q), 'XB'], q.className);
+        updateQStmt.run(nextClasses[0] || q.className, JSON.stringify(nextClasses), ts, q.id);
+        updatedCount++;
+      }
+    }
+
+    const tokRows = db.prepare('SELECT * FROM tokens').all() as Array<Record<string, unknown>>;
+    const tokensBySubject = new Map<string, SubjectToken[]>();
+    const updateTokStmt = db.prepare(
+      'UPDATE tokens SET token = ?, class_name = ?, target_classes_json = ? WHERE id = ?'
+    );
+    for (const r of tokRows) {
+      const tk = rowToToken(r);
+      const normalizedCode = tk.token.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').toUpperCase();
+      if (normalizedCode && normalizedCode !== tk.token) {
+        tk.token = normalizedCode;
+        updateTokStmt.run(
+          normalizedCode,
+          tk.className,
+          JSON.stringify(getTokenTargetClasses(tk)),
+          tk.id
+        );
+        updatedCount++;
+      }
+      const list = tokensBySubject.get(tk.subject) || [];
+      list.push(tk);
+      tokensBySubject.set(tk.subject, list);
+    }
+
+    for (const list of tokensBySubject.values()) {
+      const hasXBTokens = list.some((t) => tokenMatchesClass(t, 'XB'));
+      if (hasXBTokens) continue;
+      const xaTokens = list.filter((t) => tokenMatchesClass(t, 'XA'));
+      for (const tk of xaTokens) {
+        const nextClasses = normalizeTargetClasses([...getTokenTargetClasses(tk), 'XB'], tk.className);
+        updateTokStmt.run(tk.token, nextClasses[0] || tk.className, JSON.stringify(nextClasses), tk.id);
+        updatedCount++;
+      }
+    }
+
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('xb_coverage_migration_v3', '1')").run();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  if (updatedCount > 0) {
+    syncDevSnapshotIfApplicable({ incrementMutation: true });
+  }
 }
 
 export function getClassList(): string[] {
@@ -2115,7 +2212,7 @@ export function buildInternalRemoteState(rev: number): RemotePersistentStatePayl
     deletedSubjects: Array.from(getDeletedNamesMeta('deleted_subjects')),
     passwordHashes,
     sessionSecret: getSessionSigningSecret(),
-    rosterVersion: 2,
+    rosterVersion: 3,
     sessions: activeSessionRows.map((s) => ({
       token: String(s.token),
       userId: String(s.user_id),
@@ -2360,9 +2457,15 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
 
   if (!payload.rosterVersion || payload.rosterVersion < 2) {
     applySchoolRosterAndCatalogMigrationV2(true);
+    ensureClassXBCoverageMigrationV3(true);
+    markRemoteStateDirty();
+  } else if (payload.rosterVersion < 3) {
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('roster_migration_v2', '1')").run();
+    ensureClassXBCoverageMigrationV3(true);
     markRemoteStateDirty();
   } else {
     db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('roster_migration_v2', '1')").run();
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('xb_coverage_migration_v3', '1')").run();
   }
 }
 

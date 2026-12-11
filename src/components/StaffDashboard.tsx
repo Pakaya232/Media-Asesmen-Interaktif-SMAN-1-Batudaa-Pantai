@@ -1317,25 +1317,28 @@ export function StaffDashboard({
             <div className="flex flex-wrap items-center gap-2">
               {tokens
                 .filter((tk) => tk.isActive)
-                .map((tk) => (
-                  <button
-                    key={tk.id}
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(tk.token);
-                      showToast('ok', `Token ${tk.token} (${tk.subject} · ${tk.className}) disalin.`);
-                    }}
-                    title="Klik untuk menyalin token"
-                    className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-sky-500 px-2.5 py-1 text-xs cursor-pointer transition-colors"
-                  >
-                    <span className="text-slate-300">
-                      {tk.subject} ({tk.className})
-                    </span>
-                    <span className="font-mono font-bold tracking-wider text-white">
-                      {tk.token}
-                    </span>
-                  </button>
-                ))}
+                .map((tk) => {
+                  const classLabel = getTokenClasses(tk).join(', ');
+                  return (
+                    <button
+                      key={tk.id}
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(tk.token);
+                        showToast('ok', `Token ${tk.token} (${tk.subject} · ${classLabel}) disalin.`);
+                      }}
+                      title="Klik untuk menyalin token"
+                      className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-sky-500 px-2.5 py-1 text-xs cursor-pointer transition-colors"
+                    >
+                      <span className="text-slate-300">
+                        {tk.subject} ({classLabel})
+                      </span>
+                      <span className="font-mono font-bold tracking-wider text-white">
+                        {tk.token}
+                      </span>
+                    </button>
+                  );
+                })}
               <button
                 type="button"
                 disabled={regeneratingAllTokens}

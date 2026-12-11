@@ -1910,20 +1910,38 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
 
 app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
   const student = req.user!;
+  const normalizeTokenCode = (val: unknown): string =>
+    String(val || '')
+      .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
+      .toUpperCase();
+  const findMatchingClass = (candidates: string[], target: string): string | undefined => {
+    const trimmed = target.trim();
+    if (!trimmed) return undefined;
+    const exact = candidates.find((c) => c.trim() === trimmed);
+    if (exact) return exact;
+    const compact = trimmed.replace(/\s+/g, '').toUpperCase();
+    return candidates.find((c) => c.replace(/\s+/g, '').toUpperCase() === compact);
+  };
+
   const studentName = String(req.body?.studentName || student.fullName).trim();
-  const className = String(req.body?.className || student.classes[0] || '').trim();
+  const rawClassName = String(req.body?.className || student.classes[0] || '').trim();
   const absentNumber = String(req.body?.absentNumber || '').trim();
-  const tokenCode = String(req.body?.tokenCode || '').trim().toUpperCase();
+  const tokenCode = normalizeTokenCode(req.body?.tokenCode);
   const deviceType = String(req.body?.deviceType || 'Desktop').trim();
 
-  if (!studentName || !className || !absentNumber || !tokenCode) {
+  if (!studentName || !rawClassName || !absentNumber || !tokenCode) {
     res.status(400).json({ error: 'Nama lengkap, kelas, nomor absen, dan token mata pelajaran wajib diisi.' });
     return;
   }
 
-  const tokenRow = db.prepare('SELECT * FROM tokens WHERE upper(token) = ?').get(tokenCode) as
+  let tokenRow = db.prepare('SELECT * FROM tokens WHERE upper(trim(token)) = ?').get(tokenCode) as
     | Record<string, unknown>
     | undefined;
+
+  if (!tokenRow) {
+    const allTokenRows = db.prepare('SELECT * FROM tokens').all() as Array<Record<string, unknown>>;
+    tokenRow = allTokenRows.find((r) => normalizeTokenCode(r.token) === tokenCode);
+  }
 
   if (!tokenRow) {
     res.status(404).json({
@@ -1944,22 +1962,30 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
   const durationMinutes = tokObj.durationMinutes;
   const configuredTestSeconds = durationMinutes * 60;
 
-  if (!allowedTokenClasses.includes(className)) {
-    res.status(403).json({
-      error: `Sinkronisasi Kelas Ditolak: Token "${tokenCode}" khusus untuk kelas ${allowedTokenClasses.join(', ')}, bukan kelas ${className}.`,
-    });
-    return;
+  let className = rawClassName;
+  if (student.classes.length > 0) {
+    const matchedStudentClass = findMatchingClass(student.classes, rawClassName);
+    if (!matchedStudentClass) {
+      res.status(403).json({
+        error: `Akun Anda terdaftar di kelas ${student.classes.join(', ')}, tidak sesuai dengan kelas ${rawClassName}.`,
+      });
+      return;
+    }
+    className = matchedStudentClass;
   }
 
-  if (student.classes.length > 0 && !student.classes.includes(className)) {
+  const matchedTokenClass = findMatchingClass(allowedTokenClasses, className);
+  if (!matchedTokenClass) {
     res.status(403).json({
-      error: `Akun Anda terdaftar di kelas ${student.classes.join(', ')}, tidak sesuai dengan kelas ${className}.`,
+      error: `Sinkronisasi Kelas Ditolak: Token "${tokObj.token}" khusus untuk kelas ${allowedTokenClasses.join(', ')}, bukan kelas ${className}.`,
     });
     return;
   }
+  className = matchedTokenClass;
 
   if (studentName !== student.fullName) {
     db.prepare('UPDATE users SET full_name = ? WHERE id = ?').run(studentName, student.id);
+    markRemoteStateDirty();
   }
 
   const allStudentAttemptRows = db
@@ -2363,6 +2389,8 @@ app.post(
         : attempt.currentQuestionIndex;
 
     const deviceType = req.body?.deviceType ? String(req.body.deviceType) : attempt.deviceType;
+    const prevAnswersJson = JSON.stringify(attempt.answers);
+    const nextAnswersJson = JSON.stringify(nextAnswers);
     const draftAttempt: ExamAttempt = {
       ...attempt,
       answers: nextAnswers,
@@ -2380,12 +2408,22 @@ app.post(
     ).run(
       currentQuestionIndex,
       nextRemaining,
-      JSON.stringify(nextAnswers),
+      nextAnswersJson,
       draftAttempt.score,
       deviceType,
       ts,
       attempt.id
     );
+
+    const timeBucketChanged =
+      Math.floor(attempt.remainingSeconds / 15) !== Math.floor(nextRemaining / 15);
+    if (
+      prevAnswersJson !== nextAnswersJson ||
+      currentQuestionIndex !== attempt.currentQuestionIndex ||
+      timeBucketChanged
+    ) {
+      markRemoteStateDirty();
+    }
 
     if (nextRemaining <= 0) {
       const finalized = finalizeAttempt(draftAttempt, 'completed', 'Tidak dikerjakan (Habis Waktu)', 'timeout');
@@ -2619,15 +2657,16 @@ app.post('/api/exam/submit', requireAuth, requireRole('student'), (req: Authenti
     }
 
     if (!autoTimeout && attempt.remainingSeconds > 0) {
-      // Enforce answering ALL questions before manual completion
-      for (let i = 0; i < attempt.questionOrder.length; i++) {
-        const qId = attempt.questionOrder[i];
+      // Enforce answering ALL active questions before manual completion
+      const orderedQuestionIds = attempt.questionOrder.filter((id) => qMap.has(id));
+      for (let i = 0; i < orderedQuestionIds.length; i++) {
+        const qId = orderedQuestionIds[i];
         const ans = attempt.answers[qId];
         const hasResp =
           ans &&
           ((ans.selectedKeys && ans.selectedKeys.length > 0) ||
             (ans.bsAnswers && Object.keys(ans.bsAnswers).length > 0) ||
-            (ans.matchingAnswers && Object.keys(ans.matchingAnswers).length > 0) ||
+            (ans.matchingAnswers && Object.values(ans.matchingAnswers).some((v) => Boolean(v))) ||
             (ans.textAnswer && ans.textAnswer.trim().length > 0));
         if (!hasResp) {
           res.status(400).json({
