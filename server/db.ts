@@ -50,10 +50,9 @@ const SNAPSHOT_CANDIDATES = [
   path.resolve(process.cwd(), 'seedSnapshot.json'),
 ];
 
-export const db = new DatabaseSync(DB_PATH);
-
-db.exec(`
-  PRAGMA journal_mode = WAL;
+const SCHEMA_SQL = `
+  PRAGMA busy_timeout = 5000;
+  PRAGMA journal_mode = DELETE;
   PRAGMA synchronous = FULL;
   PRAGMA foreign_keys = ON;
 
@@ -160,7 +159,73 @@ db.exec(`
     device_type TEXT NOT NULL DEFAULT 'Desktop',
     created_at TEXT NOT NULL
   );
-`);
+`;
+
+function removeSqliteSidecars(dbFilePath: string) {
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    try {
+      const p = `${dbFilePath}${suffix}`;
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch {
+      // ignore unlink error
+    }
+  }
+}
+
+function tryOpenAndVerifyDb(dbFilePath: string): DatabaseSync {
+  const conn = new DatabaseSync(dbFilePath);
+  try {
+    conn.exec(SCHEMA_SQL);
+    const qc = conn.prepare('PRAGMA quick_check(1)').get() as Record<string, unknown> | undefined;
+    const status = qc ? String(Object.values(qc)[0] || '').toLowerCase() : '';
+    if (status !== 'ok') {
+      throw new Error(`SQLite quick_check failed: ${status || 'unknown'}`);
+    }
+    return conn;
+  } catch (err) {
+    try {
+      conn.close();
+    } catch {
+      // ignore close error
+    }
+    throw err;
+  }
+}
+
+function openResilientDatabase(): DatabaseSync {
+  try {
+    return tryOpenAndVerifyDb(DB_PATH);
+  } catch (firstErr) {
+    console.warn(
+      'SQLite startup check failed, attempting WAL/sidecar recovery:',
+      firstErr instanceof Error ? firstErr.message : firstErr
+    );
+    removeSqliteSidecars(DB_PATH);
+    try {
+      return tryOpenAndVerifyDb(DB_PATH);
+    } catch (secondErr) {
+      console.warn(
+        'SQLite DB file corrupted, rebuilding clean database from snapshot/remote store:',
+        secondErr instanceof Error ? secondErr.message : secondErr
+      );
+      removeSqliteSidecars(DB_PATH);
+      try {
+        if (fs.existsSync(DB_PATH)) {
+          fs.renameSync(DB_PATH, `${DB_PATH}.corrupt`);
+        }
+      } catch {
+        try {
+          fs.unlinkSync(DB_PATH);
+        } catch {
+          // ignore
+        }
+      }
+      return tryOpenAndVerifyDb(DB_PATH);
+    }
+  }
+}
+
+export const db = openResilientDatabase();
 
 export const TOKEN_LIFETIME_MS = 10 * 60 * 1000;
 
@@ -2222,12 +2287,348 @@ export function buildInternalRemoteState(rev: number): RemotePersistentStatePayl
   };
 }
 
+function getAttemptStatusPriority(status: AttemptStatus): number {
+  return status === 'in_progress' ? 1 : 2;
+}
+
+function mergeAttemptRecords(localAtt: ExamAttempt, remoteAtt: ExamAttempt): ExamAttempt {
+  const localPri = getAttemptStatusPriority(localAtt.status);
+  const remotePri = getAttemptStatusPriority(remoteAtt.status);
+  const localHb = new Date(localAtt.lastHeartbeatAt || 0).getTime() || 0;
+  const remoteHb = new Date(remoteAtt.lastHeartbeatAt || 0).getTime() || 0;
+
+  let winner: ExamAttempt;
+  if (localPri !== remotePri) {
+    winner = localPri > remotePri ? localAtt : remoteAtt;
+  } else if (localHb !== remoteHb) {
+    winner = localHb >= remoteHb ? localAtt : remoteAtt;
+  } else {
+    winner =
+      Object.keys(localAtt.answers).length >= Object.keys(remoteAtt.answers).length
+        ? localAtt
+        : remoteAtt;
+  }
+
+  const mergedAnswers: Record<string, StudentAnswerRecord> = {};
+  const allQIds = new Set([
+    ...Object.keys(localAtt.answers || {}),
+    ...Object.keys(remoteAtt.answers || {}),
+  ]);
+  for (const qId of allQIds) {
+    const la = localAtt.answers?.[qId];
+    const ra = remoteAtt.answers?.[qId];
+    if (la && !ra) {
+      mergedAnswers[qId] = la;
+    } else if (!la && ra) {
+      mergedAnswers[qId] = ra;
+    } else if (la && ra) {
+      const lUpd = new Date(la.updatedAt || 0).getTime() || 0;
+      const rUpd = new Date(ra.updatedAt || 0).getTime() || 0;
+      const newer = lUpd >= rUpd ? la : ra;
+      const older = lUpd >= rUpd ? ra : la;
+      mergedAnswers[qId] = {
+        ...newer,
+        manualScoreRatio:
+          typeof newer.manualScoreRatio === 'number'
+            ? newer.manualScoreRatio
+            : older.manualScoreRatio,
+      };
+    }
+  }
+
+  const mergedHeartbeat = localHb >= remoteHb ? localAtt.lastHeartbeatAt : remoteAtt.lastHeartbeatAt;
+  const mergedRemaining =
+    winner.status === 'in_progress'
+      ? Math.min(localAtt.remainingSeconds, remoteAtt.remainingSeconds)
+      : winner.remainingSeconds;
+
+  return {
+    ...winner,
+    answers: mergedAnswers,
+    cheatCount: Math.max(localAtt.cheatCount || 0, remoteAtt.cheatCount || 0),
+    remainingSeconds: Math.max(0, mergedRemaining),
+    lastHeartbeatAt: mergedHeartbeat || winner.lastHeartbeatAt,
+  };
+}
+
+function upsertExamAttemptRow(a: ExamAttempt, resolveTid: (cand: string) => string, fallbackTeacherId: string) {
+  db.prepare(
+    `INSERT INTO exam_attempts (
+      id, student_id, student_username, student_name, class_name, absent_number,
+      token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
+      status, question_order_json, option_orders_json, current_question_index,
+      question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
+      started_at, finished_at, last_heartbeat_at, completion_reason
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      student_username = excluded.student_username,
+      student_name = excluded.student_name,
+      class_name = excluded.class_name,
+      absent_number = excluded.absent_number,
+      status = excluded.status,
+      current_question_index = excluded.current_question_index,
+      question_timers_json = excluded.question_timers_json,
+      test_duration_seconds = excluded.test_duration_seconds,
+      remaining_seconds = excluded.remaining_seconds,
+      answers_json = excluded.answers_json,
+      cheat_count = excluded.cheat_count,
+      score = excluded.score,
+      device_type = excluded.device_type,
+      finished_at = excluded.finished_at,
+      last_heartbeat_at = excluded.last_heartbeat_at,
+      completion_reason = excluded.completion_reason`
+  ).run(
+    String(a.id),
+    String(a.studentId),
+    String(a.studentUsername || ''),
+    String(a.studentName || ''),
+    String(a.className),
+    String(a.absentNumber || ''),
+    String(a.tokenId || ''),
+    String(a.tokenCode || ''),
+    resolveTid(String(a.teacherId || fallbackTeacherId)),
+    String(a.subject),
+    Number(a.attemptNumber || 1),
+    String(a.attemptLabel || 'Nilai Murni'),
+    String(a.status || 'completed'),
+    JSON.stringify(Array.isArray(a.questionOrder) ? a.questionOrder : []),
+    JSON.stringify(a.optionOrders && typeof a.optionOrders === 'object' ? a.optionOrders : {}),
+    Number(a.currentQuestionIndex || 0),
+    JSON.stringify(a.questionTimers && typeof a.questionTimers === 'object' ? a.questionTimers : {}),
+    Math.max(60, Number(a.testDurationSeconds || 3600)),
+    Math.max(0, Number(a.remainingSeconds ?? a.testDurationSeconds ?? 3600)),
+    JSON.stringify(a.answers && typeof a.answers === 'object' ? a.answers : {}),
+    Number(a.cheatCount || 0),
+    Number(a.score || 0),
+    String(a.deviceType || 'Desktop'),
+    String(a.startedAt || nowIso()),
+    a.finishedAt ? String(a.finishedAt) : null,
+    String(a.lastHeartbeatAt || nowIso()),
+    String(a.completionReason || '')
+  );
+}
+
+export function mergeRemoteIntoLocalPreservingActive(payload: RemotePersistentStatePayload) {
+  const snap = payload.snapshot;
+  if (!snap || typeof snap !== 'object') return;
+  const teacherDefaultHash = hashPassword('Guru123');
+  const studentDefaultHash = hashPassword('Murid123');
+  const hashes = payload.passwordHashes || {};
+
+  const mergedDeleted = new Set<string>([
+    ...Array.from(getDeletedSeedIds()),
+    ...(Array.isArray(payload.deletedIds) ? payload.deletedIds.map(String) : []),
+  ]);
+  const mergedDeletedClasses = new Set<string>([
+    ...Array.from(getDeletedNamesMeta('deleted_classes')),
+    ...(Array.isArray(payload.deletedClasses) ? payload.deletedClasses.map(String) : []),
+  ]);
+  const mergedDeletedSubjects = new Set<string>([
+    ...Array.from(getDeletedNamesMeta('deleted_subjects')),
+    ...(Array.isArray(payload.deletedSubjects) ? payload.deletedSubjects.map(String) : []),
+  ]);
+
+  db.exec('BEGIN');
+  try {
+    for (const delId of mergedDeleted) {
+      if (!delId) continue;
+      db.prepare('DELETE FROM cheat_logs WHERE attempt_id = ? OR student_id = ?').run(delId, delId);
+      db.prepare('DELETE FROM exam_attempts WHERE id = ? OR student_id = ?').run(delId, delId);
+      db.prepare('DELETE FROM tokens WHERE id = ?').run(delId);
+      db.prepare('DELETE FROM questions WHERE id = ?').run(delId);
+      db.prepare("DELETE FROM users WHERE id = ? AND role != 'admin'").run(delId);
+    }
+
+    for (const u of Array.isArray(snap.users) ? snap.users : []) {
+      if (!u || !u.id || !u.username || !u.fullName) continue;
+      if (u.role !== 'teacher' && u.role !== 'student') continue;
+      if (mergedDeleted.has(String(u.id))) continue;
+      const pwHash =
+        hashes[String(u.id)] || (u.role === 'teacher' ? teacherDefaultHash : studentDefaultHash);
+      db.prepare(
+        `INSERT OR IGNORE INTO users (id, username, password_hash, full_name, role, subjects_json, classes_json, is_active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        String(u.id),
+        String(u.username),
+        pwHash,
+        String(u.fullName),
+        u.role,
+        JSON.stringify(Array.isArray(u.subjects) ? u.subjects.map(String) : []),
+        JSON.stringify(Array.isArray(u.classes) ? u.classes.map(String) : []),
+        u.isActive === false ? 0 : 1,
+        String(u.createdAt || nowIso())
+      );
+    }
+
+    const fallbackAdmin = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get() as
+      | { id: string }
+      | undefined;
+    const fallbackTeacherId = fallbackAdmin?.id || 'usr_admin_1';
+    const resolveTid = (cand: string): string => {
+      const row = db.prepare('SELECT id FROM users WHERE id = ?').get(cand) as { id: string } | undefined;
+      return row ? row.id : fallbackTeacherId;
+    };
+
+    for (const t of Array.isArray(snap.tokens) ? snap.tokens : []) {
+      if (!t || !t.id || !t.token || mergedDeleted.has(String(t.id))) continue;
+      const tClasses = normalizeTargetClasses(t.targetClasses, String(t.className));
+      db.prepare(
+        `INSERT OR IGNORE INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, is_active, duration_minutes, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        String(t.id),
+        String(t.token),
+        resolveTid(String(t.teacherId || fallbackTeacherId)),
+        String(t.subject),
+        tClasses[0] || String(t.className),
+        JSON.stringify(tClasses),
+        t.isActive === false ? 0 : 1,
+        Math.max(1, Number(t.durationMinutes || 60)),
+        String(t.expiresAt || computeTokenExpiresAt()),
+        String(t.createdAt || nowIso())
+      );
+    }
+
+    for (const q of Array.isArray(snap.questions) ? snap.questions : []) {
+      if (!q || !q.id || !q.promptHtml || mergedDeleted.has(String(q.id))) continue;
+      const qClasses = normalizeTargetClasses(q.targetClasses, String(q.className));
+      db.prepare(
+        `INSERT OR IGNORE INTO questions (
+          id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
+          options_json, correct_keys_json, bs_statements_json, matching_statements_json,
+          short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        String(q.id),
+        resolveTid(String(q.teacherId || fallbackTeacherId)),
+        String(q.subject),
+        qClasses[0] || String(q.className),
+        JSON.stringify(qClasses),
+        String(q.type || 'PG'),
+        String(q.promptHtml),
+        q.chartConfig ? JSON.stringify(q.chartConfig) : null,
+        JSON.stringify(Array.isArray(q.options) ? q.options : []),
+        JSON.stringify(Array.isArray(q.correctKeys) ? q.correctKeys : []),
+        JSON.stringify(Array.isArray(q.bsStatements) ? q.bsStatements : []),
+        JSON.stringify(Array.isArray(q.matchingStatements) ? q.matchingStatements : []),
+        String(q.shortAnswerKey || ''),
+        String(q.essayKeywords || ''),
+        Number(q.durationSeconds || 180),
+        q.source === 'word' ? 'word' : 'manual',
+        String(q.createdAt || nowIso()),
+        String(q.updatedAt || nowIso())
+      );
+    }
+
+    const localAttemptsById = new Map<string, ExamAttempt>();
+    const existingAttRows = db.prepare('SELECT * FROM exam_attempts').all() as Array<Record<string, unknown>>;
+    for (const r of existingAttRows) {
+      const att = rowToAttempt(r);
+      localAttemptsById.set(att.id, att);
+    }
+
+    for (const remoteAtt of Array.isArray(snap.examAttempts) ? snap.examAttempts : []) {
+      if (!remoteAtt || !remoteAtt.id || !remoteAtt.studentId) continue;
+      if (mergedDeleted.has(String(remoteAtt.id)) || mergedDeleted.has(String(remoteAtt.studentId))) continue;
+      const stu = db.prepare('SELECT id FROM users WHERE id = ?').get(String(remoteAtt.studentId)) as
+        | { id: string }
+        | undefined;
+      if (!stu) continue;
+      const localAtt = localAttemptsById.get(String(remoteAtt.id));
+      const merged = localAtt ? mergeAttemptRecords(localAtt, remoteAtt) : remoteAtt;
+      upsertExamAttemptRow(merged, resolveTid, fallbackTeacherId);
+    }
+
+    const insertLog = db.prepare(
+      `INSERT OR IGNORE INTO cheat_logs (
+        id, attempt_id, student_id, student_name, class_name, subject,
+        event_type, detail, question_number, device_type, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const c of Array.isArray(snap.cheatLogs) ? snap.cheatLogs : []) {
+      if (!c || !c.id || !c.attemptId) continue;
+      if (mergedDeleted.has(String(c.attemptId)) || mergedDeleted.has(String(c.studentId || ''))) continue;
+      insertLog.run(
+        String(c.id),
+        String(c.attemptId),
+        String(c.studentId || ''),
+        String(c.studentName || ''),
+        String(c.className || ''),
+        String(c.subject || ''),
+        String(c.eventType || 'TAB_SWITCH'),
+        String(c.detail || ''),
+        Number(c.questionNumber || 1),
+        String(c.deviceType || 'Desktop'),
+        String(c.createdAt || nowIso())
+      );
+    }
+
+    if (Array.isArray(snap.classes)) {
+      const mergedCls = Array.from(new Set([...getClassList(), ...snap.classes.map(String)])).filter(
+        (c) => !mergedDeletedClasses.has(c)
+      );
+      if (mergedCls.length > 0) saveClassList(mergedCls);
+    }
+    if (Array.isArray(snap.subjects)) {
+      const mergedSubj = Array.from(new Set([...getSubjectList(), ...snap.subjects.map(String)])).filter(
+        (s) => !mergedDeletedSubjects.has(s)
+      );
+      if (mergedSubj.length > 0) saveSubjectList(mergedSubj);
+    }
+
+    saveDeletedSeedIds(mergedDeleted);
+    saveDeletedNamesMeta('deleted_classes', mergedDeletedClasses);
+    saveDeletedNamesMeta('deleted_subjects', mergedDeletedSubjects);
+
+    if (typeof payload.sessionSecret === 'string' && payload.sessionSecret.trim().length >= 32) {
+      setCachedSessionSigningSecret(payload.sessionSecret.trim());
+    }
+    if (Array.isArray(payload.sessions)) {
+      const now = nowIso();
+      db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+      const insertSess = db.prepare(
+        `INSERT OR IGNORE INTO sessions (token, user_id, expires_at, created_at)
+         VALUES (?, ?, ?, ?)`
+      );
+      for (const s of payload.sessions) {
+        if (!s || !s.token || !s.userId || !s.expiresAt || s.expiresAt <= now) continue;
+        insertSess.run(
+          String(s.token),
+          String(s.userId),
+          String(s.expiresAt),
+          String(s.createdAt || now)
+        );
+      }
+    }
+
+    const nextKnownRev = Math.max(getLocalRemoteSyncRev(), Number(payload.rev || 1));
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
+      String(nextKnownRev)
+    );
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 export function applyRemotePersistentState(payload: RemotePersistentStatePayload) {
   const snap = payload.snapshot;
   if (!snap || typeof snap !== 'object') return;
   const teacherDefaultHash = hashPassword('Guru123');
   const studentDefaultHash = hashPassword('Murid123');
   const hashes = payload.passwordHashes || {};
+  const remoteDeletedSet = new Set<string>(
+    Array.isArray(payload.deletedIds) ? payload.deletedIds.map(String) : []
+  );
+
+  // Capture local attempts & cheat logs before replacing so active/newer attempts are safely merged instead of lost
+  const localAttempts = (
+    db.prepare('SELECT * FROM exam_attempts').all() as Array<Record<string, unknown>>
+  ).map(rowToAttempt);
+  const localCheatLogs = db.prepare('SELECT * FROM cheat_logs').all() as Array<Record<string, unknown>>;
 
   db.exec('BEGIN');
   try {
@@ -2337,54 +2738,38 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
       );
     }
 
-    const insertAtt = db.prepare(
-      `INSERT INTO exam_attempts (
-        id, student_id, student_username, student_name, class_name, absent_number,
-        token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
-        status, question_order_json, option_orders_json, current_question_index,
-        question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
-        started_at, finished_at, last_heartbeat_at, completion_reason
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
+    const mergedAttemptsById = new Map<string, ExamAttempt>();
     for (const a of Array.isArray(snap.examAttempts) ? snap.examAttempts : []) {
       if (!a || !a.id || !a.studentId) continue;
+      if (remoteDeletedSet.has(String(a.id)) || remoteDeletedSet.has(String(a.studentId))) continue;
+      mergedAttemptsById.set(String(a.id), a);
+    }
+    const nowMs = Date.now();
+    let preservedUnflushedLocal = false;
+    for (const localAtt of localAttempts) {
+      if (remoteDeletedSet.has(localAtt.id) || remoteDeletedSet.has(localAtt.studentId)) continue;
+      const remoteMatch = mergedAttemptsById.get(localAtt.id);
+      if (remoteMatch) {
+        mergedAttemptsById.set(localAtt.id, mergeAttemptRecords(localAtt, remoteMatch));
+      } else if (
+        localAtt.status === 'in_progress' &&
+        nowMs - (new Date(localAtt.lastHeartbeatAt || 0).getTime() || 0) < 180_000
+      ) {
+        mergedAttemptsById.set(localAtt.id, localAtt);
+        preservedUnflushedLocal = true;
+      }
+    }
+
+    for (const a of mergedAttemptsById.values()) {
       const stu = db.prepare('SELECT id FROM users WHERE id = ?').get(String(a.studentId)) as
         | { id: string }
         | undefined;
       if (!stu) continue;
-      insertAtt.run(
-        String(a.id),
-        String(a.studentId),
-        String(a.studentUsername || ''),
-        String(a.studentName || ''),
-        String(a.className),
-        String(a.absentNumber || ''),
-        String(a.tokenId || ''),
-        String(a.tokenCode || ''),
-        resolveTid(String(a.teacherId || fallbackTeacherId)),
-        String(a.subject),
-        Number(a.attemptNumber || 1),
-        String(a.attemptLabel || 'Nilai Murni'),
-        String(a.status || 'completed'),
-        JSON.stringify(Array.isArray(a.questionOrder) ? a.questionOrder : []),
-        JSON.stringify(a.optionOrders && typeof a.optionOrders === 'object' ? a.optionOrders : {}),
-        Number(a.currentQuestionIndex || 0),
-        JSON.stringify(a.questionTimers && typeof a.questionTimers === 'object' ? a.questionTimers : {}),
-        Math.max(60, Number(a.testDurationSeconds || 3600)),
-        Math.max(0, Number(a.remainingSeconds ?? a.testDurationSeconds ?? 3600)),
-        JSON.stringify(a.answers && typeof a.answers === 'object' ? a.answers : {}),
-        Number(a.cheatCount || 0),
-        Number(a.score || 0),
-        String(a.deviceType || 'Desktop'),
-        String(a.startedAt || nowIso()),
-        a.finishedAt ? String(a.finishedAt) : null,
-        String(a.lastHeartbeatAt || nowIso()),
-        String(a.completionReason || '')
-      );
+      upsertExamAttemptRow(a, resolveTid, fallbackTeacherId);
     }
 
     const insertLog = db.prepare(
-      `INSERT INTO cheat_logs (
+      `INSERT OR IGNORE INTO cheat_logs (
         id, attempt_id, student_id, student_name, class_name, subject,
         event_type, detail, question_number, device_type, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -2405,10 +2790,29 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
         String(c.createdAt || nowIso())
       );
     }
+    if (preservedUnflushedLocal) {
+      for (const lc of localCheatLogs) {
+        const attId = String(lc.attempt_id || '');
+        if (!attId || !mergedAttemptsById.has(attId)) continue;
+        insertLog.run(
+          String(lc.id),
+          attId,
+          String(lc.student_id || ''),
+          String(lc.student_name || ''),
+          String(lc.class_name || ''),
+          String(lc.subject || ''),
+          String(lc.event_type || 'TAB_SWITCH'),
+          String(lc.detail || ''),
+          Number(lc.question_number || 1),
+          String(lc.device_type || 'Desktop'),
+          String(lc.created_at || nowIso())
+        );
+      }
+    }
 
     if (Array.isArray(snap.classes)) saveClassList(snap.classes);
     if (Array.isArray(snap.subjects)) saveSubjectList(snap.subjects);
-    saveDeletedSeedIds(new Set(Array.isArray(payload.deletedIds) ? payload.deletedIds.map(String) : []));
+    saveDeletedSeedIds(remoteDeletedSet);
     saveDeletedNamesMeta(
       'deleted_classes',
       new Set(Array.isArray(payload.deletedClasses) ? payload.deletedClasses.map(String) : [])
@@ -2450,6 +2854,9 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
     }
 
     db.exec('COMMIT');
+    if (preservedUnflushedLocal) {
+      markRemoteStateDirty();
+    }
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
@@ -2481,6 +2888,9 @@ export async function ensureRemoteSessionSecretSynced(): Promise<void> {
 
 export async function ensureRemoteStateSynced(): Promise<void> {
   if (!hasRemotePersistentStore()) return;
+  if (remotePushInFlight) {
+    await remotePushInFlight;
+  }
   if (remotePullInFlight) {
     await remotePullInFlight;
     return;
@@ -2509,7 +2919,11 @@ export async function ensureRemoteStateSynced(): Promise<void> {
       if (remoteRev !== localRev) {
         const remotePayload = await fetchRemoteState();
         if (remotePayload) {
-          applyRemotePersistentState(remotePayload);
+          if (remoteStateDirty) {
+            mergeRemoteIntoLocalPreservingActive(remotePayload);
+          } else {
+            applyRemotePersistentState(remotePayload);
+          }
           if (sharedSecret) {
             setCachedSessionSigningSecret(sharedSecret);
           }
@@ -2526,7 +2940,7 @@ export async function ensureRemoteStateSynced(): Promise<void> {
 
 export async function flushRemoteStateIfDirty(): Promise<void> {
   if (!remoteStateDirty || !hasRemotePersistentStore()) {
-    remoteStateDirty = false;
+    if (!hasRemotePersistentStore()) remoteStateDirty = false;
     return;
   }
   if (remotePushInFlight) {
@@ -2537,11 +2951,25 @@ export async function flushRemoteStateIfDirty(): Promise<void> {
     try {
       while (remoteStateDirty) {
         remoteStateDirty = false;
-        const pushedRev = await pushRemoteState((nextRev) => buildInternalRemoteState(nextRev));
-        if (pushedRev > 0) {
-          db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
-            String(pushedRev)
+        try {
+          const expectedRev = getLocalRemoteSyncRev();
+          const pushedRev = await pushRemoteState(
+            (nextRev) => buildInternalRemoteState(nextRev),
+            {
+              expectedRev,
+              onRemoteNewer: (remotePayload) => {
+                mergeRemoteIntoLocalPreservingActive(remotePayload);
+              },
+            }
           );
+          if (pushedRev > 0) {
+            db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('remote_sync_rev', ?)").run(
+              String(pushedRev)
+            );
+          }
+        } catch (pushErr) {
+          remoteStateDirty = true;
+          throw pushErr;
         }
       }
     } catch (err) {
@@ -2592,7 +3020,7 @@ export function buildLiveMonitorData(
     }
   }
 
-  // Group latest attempt per (studentId, subject) so multi-subject students are never overwritten
+  // Group latest attempt per (studentId, subject, className) so multi-subject students are never overwritten
   const attemptsByStudent = new Map<string, ExamAttempt[]>();
   for (const r of attemptRows) {
     const att = rowToAttempt(r);
@@ -2602,7 +3030,6 @@ export function buildLiveMonitorData(
     if (teacherAllowedClasses && !teacherAllowedClasses.includes(att.className)) continue;
 
     const list = attemptsByStudent.get(att.studentId) || [];
-    // Keep highest attemptNumber per subject
     if (!list.some((existing) => existing.subject === att.subject && existing.className === att.className)) {
       list.push(att);
       attemptsByStudent.set(att.studentId, list);
@@ -2610,23 +3037,28 @@ export function buildLiveMonitorData(
   }
 
   const monitorList: LiveMonitorStudent[] = [];
+  const nowMs = Date.now();
 
   for (const sr of studentRows) {
     const user = rowToUser(sr);
     const cls = user.classes[0] || '-';
-    if (filterClass && cls !== filterClass) continue;
-    if (teacherAllowedClasses && !teacherAllowedClasses.includes(cls)) continue;
-
     const studentAtts = attemptsByStudent.get(user.id) || [];
+
     if (studentAtts.length > 0) {
       for (const att of studentAtts) {
+        const validQIds = new Set(att.questionOrder);
         const answeredCount = Object.values(att.answers).filter(
           (a) =>
-            (a.selectedKeys && a.selectedKeys.length > 0) ||
-            (a.bsAnswers && Object.keys(a.bsAnswers).length > 0) ||
-            (a.matchingAnswers && Object.keys(a.matchingAnswers).length > 0) ||
-            (a.textAnswer && a.textAnswer.trim().length > 0)
+            (validQIds.size === 0 || validQIds.has(a.questionId)) &&
+            ((a.selectedKeys && a.selectedKeys.length > 0) ||
+              (a.bsAnswers && Object.keys(a.bsAnswers).length > 0) ||
+              (a.matchingAnswers && Object.values(a.matchingAnswers).some((v) => Boolean(v))) ||
+              (a.textAnswer && a.textAnswer.trim().length > 0))
         ).length;
+
+        const hbMs = att.lastHeartbeatAt ? new Date(att.lastHeartbeatAt).getTime() : 0;
+        const hasRecentHeartbeat =
+          att.status === 'in_progress' && Number.isFinite(hbMs) && nowMs - hbMs < 20000;
 
         monitorList.push({
           studentId: user.id,
@@ -2646,11 +3078,14 @@ export function buildLiveMonitorData(
           score: att.score,
           deviceType: att.deviceType,
           lastHeartbeatAt: att.lastHeartbeatAt,
-          isOnline: onlineStudentIds.has(user.id),
+          isOnline: onlineStudentIds.has(user.id) || hasRecentHeartbeat,
         });
       }
     } else {
-      const inferredSubject = filterSubject || activeSubjectForClass.get(cls) || (teacherAllowedSubjects?.[0] || 'Belum Memilih');
+      if (filterClass && cls !== filterClass) continue;
+      if (teacherAllowedClasses && !teacherAllowedClasses.includes(cls)) continue;
+      const inferredSubject =
+        filterSubject || activeSubjectForClass.get(cls) || teacherAllowedSubjects?.[0] || 'Belum Memilih';
       const totalQ = qCountByScope.get(`${inferredSubject}::${cls}`) || 0;
       monitorList.push({
         studentId: user.id,

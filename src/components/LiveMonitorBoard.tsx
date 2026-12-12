@@ -8,6 +8,8 @@ import {
   Maximize2,
   Minimize2,
   Monitor,
+  RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Smartphone,
@@ -25,6 +27,9 @@ interface LiveMonitorBoardProps {
   filterClass: string;
   onFilterSubjectChange: (v: string) => void;
   onFilterClassChange: (v: string) => void;
+  onRefreshMonitor?: () => void;
+  isRefreshing?: boolean;
+  lastSyncedAt?: string;
   onForceFinishAttempt?: (
     attemptId: string,
     mode: 'finish' | 'kick_cheat',
@@ -61,6 +66,9 @@ export function LiveMonitorBoard({
   filterClass,
   onFilterSubjectChange,
   onFilterClassChange,
+  onRefreshMonitor,
+  isRefreshing = false,
+  lastSyncedAt,
   onForceFinishAttempt,
   busyAttemptIds = {},
 }: LiveMonitorBoardProps) {
@@ -529,18 +537,49 @@ export function LiveMonitorBoard({
             </select>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSmartboardMode(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Maximize2 className="h-4 w-4" /> Buka Papan Interaktif Digital
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {(filterSubject || filterClass || statusFilter !== 'all' || searchQuery.trim()) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onFilterSubjectChange('');
+                  onFilterClassChange('');
+                  setStatusFilter('all');
+                  setSearchQuery('');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Reset Filter
+              </button>
+            )}
+            {onRefreshMonitor && (
+              <button
+                type="button"
+                onClick={onRefreshMonitor}
+                disabled={isRefreshing}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} /> Segarkan
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSmartboardMode(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Maximize2 className="h-4 w-4" /> Buka Papan Interaktif Digital
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
-            <Wifi className="h-3.5 w-3.5" /> Sinkronisasi Real-Time Aktif
+            <Wifi className="h-3.5 w-3.5" /> Sinkronisasi Otomatis Aktif (3 detik)
+            {lastSyncedAt && (
+              <span className="text-slate-500 font-normal ml-1">
+                · Diperbarui {new Date(lastSyncedAt).toLocaleTimeString('id-ID')}
+              </span>
+            )}
           </span>
           <span>
             Menampilkan <strong className="font-mono text-slate-900">{filteredSortedStudents.length}</strong> dari{' '}
@@ -619,9 +658,20 @@ export function LiveMonitorBoard({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-semibold text-slate-900 truncate">{s.fullName}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="font-semibold text-slate-900 truncate">{s.fullName}</p>
+                        <span
+                          className={`inline-block h-2 w-2 rounded-full shrink-0 ${
+                            s.isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                          }`}
+                          title={s.isOnline ? 'Perangkat aktif terhubung' : 'Jeda / sinyal terputus >20 dtk'}
+                        />
+                      </div>
                       <p className="text-[11px] text-slate-500">
-                        {s.className} · {s.subject} ({s.answeredCount}/{s.totalQuestions})
+                        {s.className} · {s.subject} ({s.answeredCount}/{s.totalQuestions}) ·{' '}
+                        <span className={s.isOnline ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                          {s.isOnline ? 'Aktif' : 'Jeda/Offline'}
+                        </span>
                       </p>
                     </div>
                     <div className="text-right shrink-0">

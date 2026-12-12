@@ -161,6 +161,11 @@ export function StudentAssessmentPortal({
     finalized: boolean;
   } | null>(null);
   const returnCheckTimerRef = useRef<number | null>(null);
+  const syncInFlightRef = useRef(false);
+  const pendingSyncRef = useRef<{
+    answers?: Record<string, StudentAnswerRecord>;
+    index?: number;
+  } | null>(null);
 
   attemptRef.current = attempt;
   answersRef.current = answers;
@@ -417,6 +422,15 @@ export function StudentAssessmentPortal({
 
       saveDraftLocally(att.id, payloadAnswers, payloadRemaining, payloadIndex);
 
+      if (!useKeepalive && syncInFlightRef.current) {
+        pendingSyncRef.current = { answers: payloadAnswers, index: payloadIndex };
+        return;
+      }
+
+      if (!useKeepalive) {
+        syncInFlightRef.current = true;
+      }
+
       try {
         const res = await apiFetch<{
           ok?: boolean;
@@ -439,6 +453,7 @@ export function StudentAssessmentPortal({
         });
         setHasUnsyncedDraft(false);
         if (res.finalized && res.attempt) {
+          pendingSyncRef.current = null;
           clearDraftLocally(att.id);
           hydrateExamState({
             mode: res.mode || 'result',
@@ -450,6 +465,15 @@ export function StudentAssessmentPortal({
         }
       } catch {
         setHasUnsyncedDraft(true);
+      } finally {
+        if (!useKeepalive) {
+          syncInFlightRef.current = false;
+          const queued = pendingSyncRef.current;
+          pendingSyncRef.current = null;
+          if (queued && attemptRef.current?.status === 'in_progress') {
+            void syncProgressToServer(queued.answers, queued.index, false);
+          }
+        }
       }
     },
     [token, deviceType, saveDraftLocally, clearDraftLocally, hydrateExamState, questions]

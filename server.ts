@@ -1766,7 +1766,7 @@ function finalizeAttempt(
       existing &&
       ((existing.selectedKeys && existing.selectedKeys.length > 0) ||
         (existing.bsAnswers && Object.keys(existing.bsAnswers).length > 0) ||
-        (existing.matchingAnswers && Object.keys(existing.matchingAnswers).length > 0) ||
+        (existing.matchingAnswers && Object.values(existing.matchingAnswers).some((v) => Boolean(v))) ||
         (existing.textAnswer && existing.textAnswer.trim().length > 0));
 
     if (!hasResponse) {
@@ -2030,6 +2030,7 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
         nowIso(),
         latest.id
       );
+      markRemoteStateDirty();
       latest.deviceType = deviceType;
       broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
       res.json({
@@ -2417,10 +2418,13 @@ app.post(
 
     const timeBucketChanged =
       Math.floor(attempt.remainingSeconds / 15) !== Math.floor(nextRemaining / 15);
+    const heartbeatElapsed =
+      Date.now() - (new Date(attempt.lastHeartbeatAt || 0).getTime() || 0) >= 10000;
     if (
       prevAnswersJson !== nextAnswersJson ||
       currentQuestionIndex !== attempt.currentQuestionIndex ||
-      timeBucketChanged
+      timeBucketChanged ||
+      heartbeatElapsed
     ) {
       markRemoteStateDirty();
     }
@@ -2557,6 +2561,7 @@ app.post('/api/exam/cheat', requireAuth, requireRole('student'), (req: Authentic
       'UPDATE exam_attempts SET cheat_count = ?, remaining_seconds = ?, last_heartbeat_at = ? WHERE id = ?'
     ).run(nextCheatCount, nextRemaining, ts, attempt.id);
   }
+  markRemoteStateDirty();
 
   let terminated = false;
   if (nextCheatCount >= 3) {
@@ -3219,22 +3224,25 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
-  wss.on('connection', (ws, req) => {
-    const url = new URL(req.url || '/ws', 'http://localhost');
-    const cookies = parseCookies(req.headers.cookie);
-    const qToken = url.searchParams.get('token') || '';
-    const token =
-      (qToken && qToken !== 'cookie-session' ? qToken : '') || cookies['tka_session'] || '';
-    const user = getUserByBearerToken(token);
-    if (!user) {
-      ws.close(4001, 'Unauthorized');
-      return;
-    }
+  wss.on('connection', async (ws, req) => {
+    try {
+      const url = new URL(req.url || '/ws', 'http://localhost');
+      const cookies = parseCookies(req.headers.cookie);
+      const qToken = url.searchParams.get('token') || '';
+      const token =
+        (qToken && qToken !== 'cookie-session' ? qToken : '') || cookies['tka_session'] || '';
+      const user = await resolveUserFromTokenAsync(token);
+      if (!user || ws.readyState !== WebSocket.OPEN) {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close(4001, 'Unauthorized');
+        }
+        return;
+      }
 
-    const meta: WsClientMeta = { ws, user };
-    wsClients.add(meta);
-    refreshOnlineStudents();
-    broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+      const meta: WsClientMeta = { ws, user };
+      wsClients.add(meta);
+      refreshOnlineStudents();
+      broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
 
     ws.on('message', (raw) => {
       try {
@@ -3247,11 +3255,16 @@ async function startServer() {
       }
     });
 
-    ws.on('close', () => {
-      wsClients.delete(meta);
-      refreshOnlineStudents();
-      broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
-    });
+      ws.on('close', () => {
+        wsClients.delete(meta);
+        refreshOnlineStudents();
+        broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+      });
+    } catch {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close(4001, 'Unauthorized');
+      }
+    }
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -3303,6 +3316,9 @@ async function startServer() {
 
   server.listen(PORT, HOST, () => {
     console.log(`Media Asesmen Interaktif SMAN 1 Batudaa Pantai running on http://${HOST}:${PORT}`);
+    void ensureRemoteStateSynced().catch(() => {
+      // Ignore transient startup sync errors; /api middleware retries automatically
+    });
   });
 }
 

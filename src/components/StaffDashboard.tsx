@@ -123,7 +123,13 @@ export function StaffDashboard({
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [filterSubject, setFilterSubject] = useState('');
   const [filterClass, setFilterClass] = useState('');
+  const [monitorFilterSubject, setMonitorFilterSubject] = useState('');
+  const [monitorFilterClass, setMonitorFilterClass] = useState('');
+  const [rekapFilterSubject, setRekapFilterSubject] = useState('');
+  const [rekapFilterClass, setRekapFilterClass] = useState('');
   const [filterTeacherId, setFilterTeacherId] = useState('');
+  const [lastMonitorSyncAt, setLastMonitorSyncAt] = useState<string>('');
+  const [monitorRefreshing, setMonitorRefreshing] = useState(false);
 
   // Teacher / Student Form Modal State
   const [userModalOpen, setUserModalOpen] = useState(false);
@@ -244,7 +250,11 @@ export function StaffDashboard({
   const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
   const vaultRecoveryCheckedRef = useRef(false);
   const loadSeqRef = useRef(0);
+  const monitorReqSeqRef = useRef(0);
+  const monitorInFlightRef = useRef(false);
+  const rekapReqSeqRef = useRef(0);
   const wsReloadTimerRef = useRef<number | null>(null);
+  const monitorWsTimerRef = useRef<number | null>(null);
   const deletedIdsSessionRef = useRef<Set<string>>(new Set());
   const onUserUpdatedRef = useRef(onUserUpdated);
   onUserUpdatedRef.current = onUserUpdated;
@@ -341,6 +351,7 @@ export function StaffDashboard({
       setTokens(boot.tokens);
       setMonitorStudents(boot.monitor.students);
       setCheatLogs(boot.monitor.cheatLogs);
+      setLastMonitorSyncAt(new Date().toISOString());
       setRekapData(boot.rekap);
       setDiagnostics(boot.diagnostics);
       setLatestSnapshot(boot.snapshot);
@@ -438,6 +449,48 @@ export function StaffDashboard({
     }
   }, [token, showToast]);
 
+  const refreshMonitorOnly = useCallback(
+    async (showSpinner = false) => {
+      if (monitorInFlightRef.current && !showSpinner) return;
+      monitorInFlightRef.current = true;
+      const seq = ++monitorReqSeqRef.current;
+      if (showSpinner) setMonitorRefreshing(true);
+      try {
+        const monRes = await apiFetch<{ students: LiveMonitorStudent[]; cheatLogs: CheatLogEntry[] }>(
+          '/api/monitor',
+          token
+        );
+        if (seq !== monitorReqSeqRef.current) return;
+        setMonitorStudents(monRes.students);
+        setCheatLogs(monRes.cheatLogs);
+        setLastMonitorSyncAt(new Date().toISOString());
+      } catch {
+        // Ignore transient monitor poll error; full loadAllData handles session verification
+      } finally {
+        monitorInFlightRef.current = false;
+        if (showSpinner) setMonitorRefreshing(false);
+      }
+    },
+    [token]
+  );
+
+  const refreshRekapOnly = useCallback(async () => {
+    const seq = ++rekapReqSeqRef.current;
+    try {
+      const rekapRes = await apiFetch<{
+        summaries: RekapSummaryRow[];
+        attempts: ExamAttempt[];
+        questionAnalysis: QuestionAnalysisItem[];
+        questions: Question[];
+        cheatLogs: CheatLogEntry[];
+      }>('/api/rekap', token);
+      if (seq !== rekapReqSeqRef.current) return;
+      setRekapData(rekapRes);
+    } catch {
+      // Ignore transient rekap poll error
+    }
+  }, [token]);
+
   const scheduleLoadAllData = useCallback(() => {
     if (wsReloadTimerRef.current) {
       window.clearTimeout(wsReloadTimerRef.current);
@@ -445,8 +498,18 @@ export function StaffDashboard({
     wsReloadTimerRef.current = window.setTimeout(() => {
       wsReloadTimerRef.current = null;
       loadAllData();
-    }, 150);
+    }, 200);
   }, [loadAllData]);
+
+  const scheduleMonitorRefresh = useCallback(() => {
+    if (monitorWsTimerRef.current) {
+      window.clearTimeout(monitorWsTimerRef.current);
+    }
+    monitorWsTimerRef.current = window.setTimeout(() => {
+      monitorWsTimerRef.current = null;
+      refreshMonitorOnly();
+    }, 250);
+  }, [refreshMonitorOnly]);
 
   useEffect(() => {
     loadAllData();
@@ -454,33 +517,82 @@ export function StaffDashboard({
       if (wsReloadTimerRef.current) {
         window.clearTimeout(wsReloadTimerRef.current);
       }
+      if (monitorWsTimerRef.current) {
+        window.clearTimeout(monitorWsTimerRef.current);
+      }
     };
   }, [loadAllData]);
 
   // Real-time WebSocket listener for Monitor, Cheat Alerts, and Admin>Guru>Siswa Sync
   useRealtimeWebSocket(token, (ev) => {
-    if (ev.type === 'monitor:update' || ev.type === 'sync:updated') {
-      scheduleLoadAllData();
+    if (ev.type === 'monitor:update') {
+      scheduleMonitorRefresh();
+    } else if (ev.type === 'sync:updated') {
+      if (ev.area === 'rekap') {
+        refreshRekapOnly();
+        scheduleMonitorRefresh();
+      } else {
+        scheduleLoadAllData();
+      }
     } else if (ev.type === 'cheat:alert' && ev.log) {
       const log = ev.log as unknown as CheatLogEntry;
       showToast(
         'err',
         `Peringatan Kecurangan: ${log.studentName} (${log.className}) — ${log.detail}`
       );
-      scheduleLoadAllData();
+      scheduleMonitorRefresh();
     }
   });
 
-  // Refresh immediately when switching to live monitor or rekap tabs
+  // Always run lightweight auto-polling on active Monitoring Live (3s) and Rekap (8s) tabs
+  // so multi-container / Shared App URL / disconnected WebSockets never miss active students
   useEffect(() => {
-    if (activeTab === 'monitor' || activeTab === 'rekap') {
-      scheduleLoadAllData();
+    if (activeTab === 'monitor') {
+      refreshMonitorOnly();
+      const id = window.setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          refreshMonitorOnly();
+        }
+      }, 3000);
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') {
+          refreshMonitorOnly();
+        }
+      };
+      window.addEventListener('focus', onVisible);
+      document.addEventListener('visibilitychange', onVisible);
+      return () => {
+        window.clearInterval(id);
+        window.removeEventListener('focus', onVisible);
+        document.removeEventListener('visibilitychange', onVisible);
+      };
     }
-  }, [activeTab, scheduleLoadAllData]);
 
-  // Fallback live polling when running on Serverless (e.g. Vercel) where WebSockets are not supported
+    if (activeTab === 'rekap') {
+      refreshRekapOnly();
+      const id = window.setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          refreshRekapOnly();
+        }
+      }, 8000);
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') {
+          refreshRekapOnly();
+        }
+      };
+      window.addEventListener('focus', onVisible);
+      document.addEventListener('visibilitychange', onVisible);
+      return () => {
+        window.clearInterval(id);
+        window.removeEventListener('focus', onVisible);
+        document.removeEventListener('visibilitychange', onVisible);
+      };
+    }
+  }, [activeTab, refreshMonitorOnly, refreshRekapOnly]);
+
+  // Background token/data sync fallback on Serverless when on other tabs
   useEffect(() => {
-    if (!serverMeta?.isServerless) return;
+    if (!serverMeta?.isServerless || activeTab === 'monitor' || activeTab === 'rekap') return;
     const pollId = window.setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
       try {
@@ -497,14 +609,15 @@ export function StaffDashboard({
         ]);
         setMonitorStudents(monRes.students);
         setCheatLogs(monRes.cheatLogs);
+        setLastMonitorSyncAt(new Date().toISOString());
         setTokens(tokRes.tokens);
         setRekapData(rekapRes);
       } catch {
         // Ignore transient polling failures
       }
-    }, 8000);
+    }, 10000);
     return () => window.clearInterval(pollId);
-  }, [serverMeta?.isServerless, token]);
+  }, [serverMeta?.isServerless, activeTab, token]);
 
   const teachers = useMemo(() => users.filter((u) => u.role === 'teacher'), [users]);
   const students = useMemo(() => users.filter((u) => u.role === 'student'), [users]);
@@ -681,19 +794,27 @@ export function StaffDashboard({
 
   const filteredMonitorStudents = useMemo(() => {
     return monitorStudents.filter((s) => {
-      if (filterSubject && s.subject !== filterSubject) return false;
-      if (filterClass && s.className !== filterClass) return false;
+      if (monitorFilterSubject && s.subject !== monitorFilterSubject) return false;
+      if (monitorFilterClass && s.className !== monitorFilterClass) return false;
       return true;
     });
-  }, [monitorStudents, filterSubject, filterClass]);
+  }, [monitorStudents, monitorFilterSubject, monitorFilterClass]);
+
+  const filteredMonitorCheatLogs = useMemo(() => {
+    return cheatLogs.filter((c) => {
+      if (monitorFilterSubject && c.subject !== monitorFilterSubject) return false;
+      if (monitorFilterClass && c.className !== monitorFilterClass) return false;
+      return true;
+    });
+  }, [cheatLogs, monitorFilterSubject, monitorFilterClass]);
 
   const filteredSummaries = useMemo(() => {
     return rekapData.summaries.filter((s) => {
-      if (filterSubject && s.subject !== filterSubject) return false;
-      if (filterClass && s.className !== filterClass) return false;
+      if (rekapFilterSubject && s.subject !== rekapFilterSubject) return false;
+      if (rekapFilterClass && s.className !== rekapFilterClass) return false;
       return true;
     });
-  }, [rekapData.summaries, filterSubject, filterClass]);
+  }, [rekapData.summaries, rekapFilterSubject, rekapFilterClass]);
 
   const openNewUserModal = async (role: 'teacher' | 'student') => {
     const defaultSubject = availableSubjects[0] || DEFAULT_SUBJECTS[0];
@@ -2971,13 +3092,16 @@ export function StaffDashboard({
         {activeTab === 'monitor' && (
           <LiveMonitorBoard
             students={filteredMonitorStudents}
-            cheatLogs={cheatLogs}
+            cheatLogs={filteredMonitorCheatLogs}
             subjects={availableSubjects}
             classes={availableClasses}
-            filterSubject={filterSubject}
-            filterClass={filterClass}
-            onFilterSubjectChange={setFilterSubject}
-            onFilterClassChange={setFilterClass}
+            filterSubject={monitorFilterSubject}
+            filterClass={monitorFilterClass}
+            onFilterSubjectChange={setMonitorFilterSubject}
+            onFilterClassChange={setMonitorFilterClass}
+            onRefreshMonitor={() => refreshMonitorOnly(true)}
+            isRefreshing={monitorRefreshing}
+            lastSyncedAt={lastMonitorSyncAt}
             onForceFinishAttempt={handleForceFinishAttempt}
             busyAttemptIds={busyAttemptIds}
           />
@@ -2997,10 +3121,10 @@ export function StaffDashboard({
             cheatLogs={rekapData.cheatLogs}
             subjects={availableSubjects}
             classes={availableClasses}
-            filterSubject={filterSubject}
-            filterClass={filterClass}
-            onFilterSubjectChange={setFilterSubject}
-            onFilterClassChange={setFilterClass}
+            filterSubject={rekapFilterSubject}
+            filterClass={rekapFilterClass}
+            onFilterSubjectChange={setRekapFilterSubject}
+            onFilterClassChange={setRekapFilterClass}
             onRefresh={loadAllData}
           />
         )}
@@ -3461,6 +3585,8 @@ export function StaffDashboard({
                                       setConfirmDeleteClass(null);
                                       if (studentClassFilter === cls) setStudentClassFilter('');
                                       if (filterClass === cls) setFilterClass('');
+                                      if (monitorFilterClass === cls) setMonitorFilterClass('');
+                                      if (rekapFilterClass === cls) setRekapFilterClass('');
                                       await loadAllData();
                                     } catch (err) {
                                       showToast('err', err instanceof Error ? err.message : 'Gagal menghapus kelas.');
@@ -3632,6 +3758,8 @@ export function StaffDashboard({
                                       showToast('ok', `Mata pelajaran "${subj}" berhasil dihapus.`);
                                       setConfirmDeleteSubject(null);
                                       if (filterSubject === subj) setFilterSubject('');
+                                      if (monitorFilterSubject === subj) setMonitorFilterSubject('');
+                                      if (rekapFilterSubject === subj) setRekapFilterSubject('');
                                       await loadAllData();
                                     } catch (err) {
                                       showToast('err', err instanceof Error ? err.message : 'Gagal menghapus mata pelajaran.');

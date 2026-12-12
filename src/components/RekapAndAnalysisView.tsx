@@ -240,14 +240,26 @@ export function RekapAndAnalysisView({
     return Array.from(map.values());
   }, [filteredSummaries]);
 
-  const activeInspectionAttempt = useMemo(() => {
+  const liveSelectedSummary = useMemo(() => {
     if (!selectedStudentSummary) return null;
     return (
-      selectedStudentSummary.attempts.find((a) => a.id === selectedAttemptId) ||
-      selectedStudentSummary.attempts[selectedStudentSummary.attempts.length - 1] ||
+      summaries.find(
+        (s) =>
+          s.studentId === selectedStudentSummary.studentId &&
+          s.subject === selectedStudentSummary.subject &&
+          s.className === selectedStudentSummary.className
+      ) || selectedStudentSummary
+    );
+  }, [selectedStudentSummary, summaries]);
+
+  const activeInspectionAttempt = useMemo(() => {
+    if (!liveSelectedSummary) return null;
+    return (
+      liveSelectedSummary.attempts.find((a) => a.id === selectedAttemptId) ||
+      liveSelectedSummary.attempts[liveSelectedSummary.attempts.length - 1] ||
       null
     );
-  }, [selectedStudentSummary, selectedAttemptId]);
+  }, [liveSelectedSummary, selectedAttemptId]);
 
   const handleManualGrade = async (attemptId: string, questionId: string, pct: number) => {
     setGradingSaving(questionId);
@@ -1021,16 +1033,16 @@ export function RekapAndAnalysisView({
       )}
 
       {/* PER-STUDENT ANSWER INSPECTION & MANUAL ESSAY GRADING MODAL */}
-      {selectedStudentSummary && activeInspectionAttempt && (
+      {liveSelectedSummary && activeInspectionAttempt && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
               <div>
                 <h3 className="font-display text-lg font-bold text-slate-900">
-                  Analisis Jawaban: {selectedStudentSummary.studentName}
+                  Analisis Jawaban: {liveSelectedSummary.studentName}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {selectedStudentSummary.className} · {selectedStudentSummary.subject} · Skor:{' '}
+                  {liveSelectedSummary.className} · {liveSelectedSummary.subject} · Skor:{' '}
                   <span className="font-mono font-bold text-slate-900">
                     {activeInspectionAttempt.score.toFixed(2)}
                   </span>
@@ -1046,7 +1058,7 @@ export function RekapAndAnalysisView({
             </div>
 
             <div className="px-6 py-3 border-b border-slate-200 flex flex-wrap items-center gap-2 bg-white">
-              {selectedStudentSummary.attempts.map((att) => (
+              {liveSelectedSummary.attempts.map((att) => (
                 <button
                   key={att.id}
                   type="button"

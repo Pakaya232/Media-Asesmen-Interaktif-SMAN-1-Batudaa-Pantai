@@ -123,11 +123,26 @@ export async function fetchRemoteState(): Promise<RemotePersistentStatePayload |
 }
 
 export async function pushRemoteState(
-  buildPayload: (nextRev: number) => RemotePersistentStatePayload
+  buildPayload: (nextRev: number) => RemotePersistentStatePayload,
+  options?: {
+    expectedRev?: number;
+    onRemoteNewer?: (remotePayload: RemotePersistentStatePayload) => void;
+  }
 ): Promise<number> {
   if (!hasRemotePersistentStore()) return 0;
   const currentRev = (await fetchRemoteRevision()) || 0;
-  const nextRev = Math.max(Date.now(), currentRev + 1);
+  if (
+    options?.onRemoteNewer &&
+    currentRev > 0 &&
+    currentRev !== (options.expectedRev || 0)
+  ) {
+    const remotePayload = await fetchRemoteState();
+    if (remotePayload) {
+      options.onRemoteNewer(remotePayload);
+    }
+  }
+  const latestRev = Math.max(currentRev, options?.expectedRev || 0);
+  const nextRev = Math.max(Date.now(), latestRev + 1);
   const payload = buildPayload(nextRev);
   await execRedisPipeline([
     ['SET', STATE_KEY, JSON.stringify(payload)],
