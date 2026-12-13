@@ -77,15 +77,15 @@ export function QuestionChartGraphic({ config }: { config: QuestionChartConfig }
   return (
     <div className="my-3 rounded-lg border border-slate-200 bg-white p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-800">{config.title}</span>
-        <div className="flex items-center gap-4 text-xs text-slate-600">
+        <span className="text-sm font-bold text-slate-900">{config.title}</span>
+        <div className="flex items-center gap-4 text-sm text-slate-700">
           <span className="flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-sky-600" />
+            <span className="inline-block h-3 w-3 rounded-sm bg-sky-600" />
             {config.seriesLabel1 || 'Seri 1'}
           </span>
           {hasSeries2 && (
             <span className="flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-600" />
+              <span className="inline-block h-3 w-3 rounded-sm bg-amber-600" />
               {config.seriesLabel2 || 'Seri 2'}
             </span>
           )}
@@ -105,7 +105,7 @@ export function QuestionChartGraphic({ config }: { config: QuestionChartConfig }
           return (
             <g key={t}>
               <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
-              <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="10" fill="#64748B" className="font-mono">
+              <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11.5" fill="#334155" className="font-mono font-semibold">
                 {Math.round(val)}
               </text>
             </g>
@@ -145,7 +145,7 @@ export function QuestionChartGraphic({ config }: { config: QuestionChartConfig }
                     fill="#D97706"
                   />
                 )}
-                <text x={centerX} y={height - padB + 15} textAnchor="middle" fontSize="10" fill="#334155">
+                <text x={centerX} y={height - padB + 16} textAnchor="middle" fontSize="11.5" fill="#0F172A" fontWeight="600">
                   {p.label}
                 </text>
               </g>
@@ -162,18 +162,18 @@ export function QuestionChartGraphic({ config }: { config: QuestionChartConfig }
               return (
                 <g key={p.label + i}>
                   <circle cx={cx} cy={cy1} r="4" fill="#0284C7" stroke="#FFFFFF" strokeWidth="1.5" />
-                  <text x={cx} y={cy1 - 8} textAnchor="middle" fontSize="9.5" fill="#0369A1" fontWeight="600">
+                  <text x={cx} y={cy1 - 8} textAnchor="middle" fontSize="11" fill="#0369A1" fontWeight="700">
                     {p.value}
                   </text>
                   {hasSeries2 && (
                     <>
                       <circle cx={cx} cy={cy2} r="4" fill="#D97706" stroke="#FFFFFF" strokeWidth="1.5" />
-                      <text x={cx} y={cy2 + 13} textAnchor="middle" fontSize="9.5" fill="#B45309" fontWeight="600">
+                      <text x={cx} y={cy2 + 14} textAnchor="middle" fontSize="11" fill="#B45309" fontWeight="700">
                         {p.value2}
                       </text>
                     </>
                   )}
-                  <text x={cx} y={height - padB + 15} textAnchor="middle" fontSize="10" fill="#334155">
+                  <text x={cx} y={height - padB + 16} textAnchor="middle" fontSize="11.5" fill="#0F172A" fontWeight="600">
                     {p.label}
                   </text>
                 </g>
@@ -183,16 +183,16 @@ export function QuestionChartGraphic({ config }: { config: QuestionChartConfig }
         )}
 
         {/* Axis labels */}
-        <text x={width / 2} y={height - 6} textAnchor="middle" fontSize="10" fill="#475569" fontWeight="600">
+        <text x={width / 2} y={height - 5} textAnchor="middle" fontSize="11.5" fill="#1E293B" fontWeight="700">
           {config.xLabel}
         </text>
         <text
           x={14}
           y={height / 2}
           textAnchor="middle"
-          fontSize="10"
-          fill="#475569"
-          fontWeight="600"
+          fontSize="11.5"
+          fill="#1E293B"
+          fontWeight="700"
           transform={`rotate(-90 14 ${height / 2})`}
         >
           {config.yLabel}

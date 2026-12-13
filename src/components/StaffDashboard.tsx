@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowRightLeft,
   BookOpen,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -35,6 +36,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AssessmentSettings,
   CheatLogEntry,
   DbInstanceMeta,
   ExamAttempt,
@@ -42,11 +44,21 @@ import type {
   PortableDatabaseSnapshot,
   Question,
   QuestionAnalysisItem,
+  SemesterType,
   SubjectToken,
   SyncDiagnosticIssue,
   UserAccount,
 } from '../types';
-import { DEFAULT_CLASSES, DEFAULT_SUBJECTS, QUESTION_TYPE_LABELS } from '../types';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  DEFAULT_ACADEMIC_YEARS,
+  DEFAULT_CLASSES,
+  DEFAULT_SEMESTER,
+  DEFAULT_SUBJECTS,
+  QUESTION_TYPE_LABELS,
+  getAssessmentTitle,
+  normalizeSemester,
+} from '../types';
 import { ApiError, apiFetch, useRealtimeWebSocket } from '../utils/api';
 import {
   downloadStudentAccountsExcel,
@@ -62,6 +74,7 @@ import {
 } from '../utils/persistentVault';
 import type { ImportedQuestionDraft } from '../utils/wordImporter';
 import { BulkStudentExcelModal } from './BulkStudentExcelModal';
+import { DualLogoMark } from './DualLogoMark';
 import { LiveMonitorBoard } from './LiveMonitorBoard';
 import { QuestionEditorModal } from './QuestionEditorModal';
 import { RekapAndAnalysisView } from './RekapAndAnalysisView';
@@ -74,6 +87,8 @@ interface StaffDashboardProps {
   onLogout: () => void;
   onSessionExpired?: (reason?: string) => void;
   onUserUpdated: (u: UserAccount) => void;
+  assessmentSettings?: AssessmentSettings;
+  onSettingsUpdated?: (s: AssessmentSettings) => void;
 }
 
 type StaffTab =
@@ -91,6 +106,8 @@ export function StaffDashboard({
   onLogout,
   onSessionExpired,
   onUserUpdated,
+  assessmentSettings,
+  onSettingsUpdated,
 }: StaffDashboardProps) {
   const isAdmin = currentUser.role === 'admin';
   const [activeTab, setActiveTab] = useState<StaffTab>(isAdmin ? 'teachers' : 'questions');
@@ -127,9 +144,29 @@ export function StaffDashboard({
   const [monitorFilterClass, setMonitorFilterClass] = useState('');
   const [rekapFilterSubject, setRekapFilterSubject] = useState('');
   const [rekapFilterClass, setRekapFilterClass] = useState('');
+  const [rekapFilterSemester, setRekapFilterSemester] = useState<'' | SemesterType>('');
+  const [rekapFilterAcademicYear, setRekapFilterAcademicYear] = useState('');
   const [filterTeacherId, setFilterTeacherId] = useState('');
   const [lastMonitorSyncAt, setLastMonitorSyncAt] = useState<string>('');
   const [monitorRefreshing, setMonitorRefreshing] = useState(false);
+
+  // Active Semester & Academic Year Settings
+  const [settings, setSettings] = useState<AssessmentSettings>(
+    assessmentSettings || {
+      activeSemester: DEFAULT_SEMESTER,
+      activeAcademicYear: DEFAULT_ACADEMIC_YEAR,
+      academicYears: DEFAULT_ACADEMIC_YEARS,
+    }
+  );
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [newAcademicYearInput, setNewAcademicYearInput] = useState('');
+  const [showAddAcademicYear, setShowAddAcademicYear] = useState(false);
+
+  useEffect(() => {
+    if (assessmentSettings) {
+      setSettings(assessmentSettings);
+    }
+  }, [assessmentSettings]);
 
   // Teacher / Student Form Modal State
   const [userModalOpen, setUserModalOpen] = useState(false);
@@ -149,6 +186,12 @@ export function StaffDashboard({
     currentUser.classes[0] || DEFAULT_CLASSES[0] || 'XA',
   ]);
   const [tokenDurationMinutes, setTokenDurationMinutes] = useState<number>(60);
+  const [tokenSemester, setTokenSemester] = useState<SemesterType>(
+    assessmentSettings?.activeSemester || DEFAULT_SEMESTER
+  );
+  const [tokenAcademicYear, setTokenAcademicYear] = useState<string>(
+    assessmentSettings?.activeAcademicYear || DEFAULT_ACADEMIC_YEAR
+  );
   const [editingTokenDurId, setEditingTokenDurId] = useState<string | null>(null);
   const [editingTokenDurValue, setEditingTokenDurValue] = useState<number>(60);
   const [editingTokenClassesId, setEditingTokenClassesId] = useState<string | null>(null);
@@ -178,12 +221,16 @@ export function StaffDashboard({
   const [tokenSearch, setTokenSearch] = useState('');
   const [tokenSubjectFilter, setTokenSubjectFilter] = useState('');
   const [tokenClassFilter, setTokenClassFilter] = useState('');
+  const [tokenSemesterFilter, setTokenSemesterFilter] = useState<'' | SemesterType>('');
+  const [tokenAcademicYearFilter, setTokenAcademicYearFilter] = useState('');
   const [tokenStatusFilter, setTokenStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [tokenSortBy, setTokenSortBy] = useState<'subject_asc' | 'class_asc' | 'questions_desc' | 'status'>('subject_asc');
   const [selectedTokenIds, setSelectedTokenIds] = useState<string[]>([]);
 
   const [questionSearch, setQuestionSearch] = useState('');
   const [questionTypeFilter, setQuestionTypeFilter] = useState('');
+  const [questionSemesterFilter, setQuestionSemesterFilter] = useState<'' | SemesterType>('');
+  const [questionAcademicYearFilter, setQuestionAcademicYearFilter] = useState('');
   const [questionSortBy, setQuestionSortBy] = useState<'newest' | 'oldest' | 'class' | 'type'>('class');
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
   const [expandedSubjects, setExpandedSubjects] = useState<Record<string, boolean>>({});
@@ -204,6 +251,8 @@ export function StaffDashboard({
     ids: string[];
     targetSubject: string;
     targetClasses: string[];
+    targetSemester?: '' | SemesterType;
+    targetAcademicYear?: string;
     sourceLabel?: string;
   } | null>(null);
   const [assignClassesModal, setAssignClassesModal] = useState<{
@@ -258,6 +307,8 @@ export function StaffDashboard({
   const deletedIdsSessionRef = useRef<Set<string>>(new Set());
   const onUserUpdatedRef = useRef(onUserUpdated);
   onUserUpdatedRef.current = onUserUpdated;
+  const onSettingsUpdatedRef = useRef(onSettingsUpdated);
+  onSettingsUpdatedRef.current = onSettingsUpdated;
   const onSessionExpiredRef = useRef(onSessionExpired);
   onSessionExpiredRef.current = onSessionExpired;
 
@@ -289,6 +340,7 @@ export function StaffDashboard({
         snapshot: PortableDatabaseSnapshot;
         classes: string[];
         subjects: string[];
+        settings?: AssessmentSettings;
       };
 
       let boot: StaffBootstrapPayload;
@@ -361,6 +413,10 @@ export function StaffDashboard({
       }
       if (Array.isArray(boot.subjects)) {
         setSubjectList(boot.subjects);
+      }
+      if (boot.settings) {
+        setSettings(boot.settings);
+        onSettingsUpdatedRef.current?.(boot.settings);
       }
 
       const vaultKey = boot.user.role === 'admin' ? 'school_admin' : `teacher_${boot.user.id}`;
@@ -639,6 +695,19 @@ export function StaffDashboard({
     return classList;
   }, [isAdmin, currentUser.classes, classList]);
 
+  const availableAcademicYears = useMemo(() => {
+    const set = new Set<string>(settings.academicYears || DEFAULT_ACADEMIC_YEARS);
+    if (settings.activeAcademicYear) set.add(settings.activeAcademicYear);
+    for (const q of questions) if (q.academicYear) set.add(q.academicYear);
+    for (const tk of tokens) if (tk.academicYear) set.add(tk.academicYear);
+    return Array.from(set).filter(Boolean);
+  }, [settings, questions, tokens]);
+
+  useEffect(() => {
+    setTokenSemester(settings.activeSemester);
+    setTokenAcademicYear(settings.activeAcademicYear);
+  }, [settings.activeSemester, settings.activeAcademicYear]);
+
   useEffect(() => {
     if (availableSubjects.length > 0 && !availableSubjects.includes(tokenSubject)) {
       setTokenSubject(availableSubjects[0]);
@@ -711,12 +780,16 @@ export function StaffDashboard({
     const q = tokenSearch.trim().toLowerCase();
     const list = tokens.filter((tk) => {
       const tkClasses = getTokenClasses(tk);
+      const tkSem = normalizeSemester(tk.semester || DEFAULT_SEMESTER);
+      const tkYear = tk.academicYear || DEFAULT_ACADEMIC_YEAR;
       if (tokenSubjectFilter && tk.subject !== tokenSubjectFilter) return false;
       if (tokenClassFilter && !tkClasses.includes(tokenClassFilter)) return false;
+      if (tokenSemesterFilter && tkSem !== tokenSemesterFilter) return false;
+      if (tokenAcademicYearFilter && tkYear !== tokenAcademicYearFilter) return false;
       if (tokenStatusFilter === 'active' && !tk.isActive) return false;
       if (tokenStatusFilter === 'inactive' && tk.isActive) return false;
       if (q) {
-        const hay = `${tk.token} ${tk.subject} ${tkClasses.join(' ')} ${tk.teacherName || ''}`.toLowerCase();
+        const hay = `${tk.token} ${tk.subject} ${tkClasses.join(' ')} ${tk.teacherName || ''} ${tkSem} ${tkYear}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -738,19 +811,23 @@ export function StaffDashboard({
       if (a.subject !== b.subject) return a.subject.localeCompare(b.subject);
       return ca.localeCompare(cb);
     });
-  }, [tokens, tokenSearch, tokenSubjectFilter, tokenClassFilter, tokenStatusFilter, tokenSortBy]);
+  }, [tokens, tokenSearch, tokenSubjectFilter, tokenClassFilter, tokenSemesterFilter, tokenAcademicYearFilter, tokenStatusFilter, tokenSortBy]);
 
   const filteredQuestions = useMemo(() => {
     const qText = questionSearch.trim().toLowerCase();
     const list = questions.filter((q) => {
       const qClasses = getQuestionClasses(q);
+      const qSem = normalizeSemester(q.semester || DEFAULT_SEMESTER);
+      const qYear = q.academicYear || DEFAULT_ACADEMIC_YEAR;
       if (filterTeacherId && q.teacherId !== filterTeacherId) return false;
       if (filterSubject && q.subject !== filterSubject) return false;
       if (filterClass && !qClasses.includes(filterClass)) return false;
       if (questionTypeFilter && q.type !== questionTypeFilter) return false;
+      if (questionSemesterFilter && qSem !== questionSemesterFilter) return false;
+      if (questionAcademicYearFilter && qYear !== questionAcademicYearFilter) return false;
       if (qText) {
         const plainPrompt = q.promptHtml.replace(/<[^>]+>/g, ' ').toLowerCase();
-        const hay = `${plainPrompt} ${q.subject} ${qClasses.join(' ')} ${q.teacherName || ''} ${QUESTION_TYPE_LABELS[q.type]}`.toLowerCase();
+        const hay = `${plainPrompt} ${q.subject} ${qClasses.join(' ')} ${q.teacherName || ''} ${QUESTION_TYPE_LABELS[q.type]} ${qSem} ${qYear}`.toLowerCase();
         if (!hay.includes(qText)) return false;
       }
       return true;
@@ -767,7 +844,7 @@ export function StaffDashboard({
       if (ca !== cb) return ca.localeCompare(cb);
       return a.createdAt.localeCompare(b.createdAt);
     });
-  }, [questions, filterTeacherId, filterSubject, filterClass, questionTypeFilter, questionSearch, questionSortBy]);
+  }, [questions, filterTeacherId, filterSubject, filterClass, questionTypeFilter, questionSemesterFilter, questionAcademicYearFilter, questionSearch, questionSortBy]);
 
   const questionsBySubject = useMemo(() => {
     const map = new Map<string, Question[]>();
@@ -942,6 +1019,33 @@ export function StaffDashboard({
     }
   };
 
+  const handleSaveSettings = async (nextPatch: Partial<AssessmentSettings>) => {
+    if (savingSettings) return;
+    setSavingSettings(true);
+    try {
+      const merged: AssessmentSettings = {
+        activeSemester: nextPatch.activeSemester ?? settings.activeSemester,
+        activeAcademicYear: nextPatch.activeAcademicYear ?? settings.activeAcademicYear,
+        academicYears: nextPatch.academicYears ?? availableAcademicYears,
+      };
+      const res = await apiFetch<{ settings: AssessmentSettings }>('/api/settings', token, {
+        method: 'PUT',
+        body: JSON.stringify(merged),
+      });
+      setSettings(res.settings);
+      onSettingsUpdatedRef.current?.(res.settings);
+      showToast(
+        'ok',
+        `Periode berjalan diatur ke ${getAssessmentTitle(res.settings.activeSemester)} · TA ${res.settings.activeAcademicYear}.`
+      );
+      await loadAllData();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Gagal menyimpan pengaturan semester & tahun ajaran.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
   const handleGenerateToken = async (e: React.FormEvent) => {
     e.preventDefault();
     if (tokenClasses.length === 0) {
@@ -956,12 +1060,14 @@ export function StaffDashboard({
           subject: tokenSubject,
           className: tokenClasses[0],
           targetClasses: tokenClasses,
+          semester: tokenSemester,
+          academicYear: tokenAcademicYear,
           durationMinutes: safeMinutes,
         }),
       });
       showToast(
         'ok',
-        `Token ${res.token.token} siap untuk ${tokenSubject} (Kelas ${tokenClasses.join(', ')}) · Durasi tes ${safeMinutes} menit. Token aktif sampai Anda klik Refresh.`
+        `Token ${res.token.token} siap untuk ${tokenSubject} (Kelas ${tokenClasses.join(', ')} · Sem ${tokenSemester} ${tokenAcademicYear}) · Durasi tes ${safeMinutes} menit.`
       );
       await loadAllData();
     } catch (err) {
@@ -1092,8 +1198,13 @@ export function StaffDashboard({
 
   const handleConfirmMoveQuestions = async () => {
     if (!moveQuestionsModal || bulkBusy) return;
-    if (!moveQuestionsModal.targetSubject && moveQuestionsModal.targetClasses.length === 0) {
-      showToast('err', 'Pilih minimal mata pelajaran tujuan atau kelas tujuan.');
+    if (
+      !moveQuestionsModal.targetSubject &&
+      moveQuestionsModal.targetClasses.length === 0 &&
+      !moveQuestionsModal.targetSemester &&
+      !moveQuestionsModal.targetAcademicYear
+    ) {
+      showToast('err', 'Pilih minimal mata pelajaran, kelas, semester, atau tahun ajaran tujuan.');
       return;
     }
     setBulkBusy(true);
@@ -1107,11 +1218,13 @@ export function StaffDashboard({
             moveQuestionsModal.targetClasses.length > 0
               ? moveQuestionsModal.targetClasses
               : undefined,
+          targetSemester: moveQuestionsModal.targetSemester || undefined,
+          targetAcademicYear: moveQuestionsModal.targetAcademicYear || undefined,
         }),
       });
       setSelectedQuestionIds((prev) => prev.filter((id) => !moveQuestionsModal.ids.includes(id)));
       setMoveQuestionsModal(null);
-      showToast('ok', `${res.updatedCount} soal berhasil diperbarui tujuan mapel/kelasnya.`);
+      showToast('ok', `${res.updatedCount} soal berhasil diperbarui tujuan mapel/kelas/periodenya.`);
       await loadAllData();
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Gagal memindahkan soal.');
@@ -1169,7 +1282,7 @@ export function StaffDashboard({
         'ok',
         mode === 'kick_cheat'
           ? `${studentName} dikeluarkan karena kecurangan dan masuk daftar Remedial.`
-          : `Jawaban ${studentName} langsung diselesaikan, disimpan ke Rekap, dan sertifikat diterbitkan.`
+          : `Jawaban ${studentName} langsung diselesaikan, disimpan ke Rekap, dan hasil asesmen diterbitkan.`
       );
       await loadAllData();
     } catch (err) {
@@ -1208,23 +1321,26 @@ export function StaffDashboard({
       {/* Gemini-Style Collapsible Left Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-50 lg:sticky lg:top-0 lg:h-screen bg-white border-r border-slate-200 flex flex-col justify-between transition-all duration-200 shrink-0 ${
-          mobileSidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'
-        } ${sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-64'}`}
+          mobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full lg:translate-x-0'
+        } ${sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-72'}`}
       >
         <div className="flex flex-col min-h-0 flex-1">
           <div
-            className={`h-14 border-b border-slate-200 px-3.5 flex items-center ${
-              sidebarCollapsed ? 'lg:justify-center' : 'justify-between'
+            className={`min-h-[68px] border-b-2 border-[#F5B800] bg-gradient-to-r from-[#0B3B8C] via-[#1E3A8A] to-[#4A3880] px-3.5 py-2.5 flex items-center text-white ${
+              sidebarCollapsed ? 'lg:justify-center' : 'justify-between gap-2'
             }`}
           >
             {!sidebarCollapsed && (
-              <div className="min-w-0 pr-2">
-                <p className="font-display text-sm font-bold tracking-tight text-slate-900 truncate">
-                  SMAN 1 Batudaa Pantai
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {isAdmin ? 'Admin & Operator' : 'Guru Mata Pelajaran'}
-                </p>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <DualLogoMark size="xs" surface="dark" />
+                <div className="min-w-0">
+                  <p className="font-display text-sm font-bold tracking-tight text-white truncate">
+                    SMAN 1 Batudaa Pantai
+                  </p>
+                  <p className="text-[11px] font-semibold text-[#FDE047] truncate">
+                    {isAdmin ? 'Admin & Operator' : 'Guru Mata Pelajaran'}
+                  </p>
+                </div>
               </div>
             )}
 
@@ -1233,7 +1349,7 @@ export function StaffDashboard({
               onClick={() => setSidebarCollapsed((v) => !v)}
               title={sidebarCollapsed ? 'Perluas bilah menu' : 'Minimize bilah menu'}
               aria-label={sidebarCollapsed ? 'Perluas bilah menu' : 'Minimize bilah menu'}
-              className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0"
+              className="hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-lg text-white/90 hover:bg-white/15 hover:text-white cursor-pointer shrink-0"
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="h-4 w-4" />
@@ -1246,7 +1362,7 @@ export function StaffDashboard({
               type="button"
               onClick={() => setMobileSidebarOpen(false)}
               aria-label="Tutup bilah menu"
-              className="lg:hidden inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg text-white/90 hover:bg-white/15"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1254,7 +1370,7 @@ export function StaffDashboard({
 
           <nav className="p-2.5 space-y-1 overflow-y-auto flex-1">
             {!sidebarCollapsed && (
-              <p className="px-3 pt-1 pb-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              <p className="px-3 pt-1 pb-1.5 text-xs font-bold tracking-wider text-slate-600 uppercase">
                 Menu Utama
               </p>
             )}
@@ -1269,14 +1385,14 @@ export function StaffDashboard({
                     setMobileSidebarOpen(false);
                   }}
                   title={sidebarCollapsed ? item.label : undefined}
-                  className={`w-full flex items-center gap-3 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                  className={`w-full flex items-center gap-3 rounded-xl text-base font-medium transition-colors cursor-pointer ${
                     sidebarCollapsed
-                      ? 'lg:justify-center lg:px-0 lg:h-10 px-3 py-2.5'
-                      : 'px-3 py-2.5'
+                      ? 'lg:justify-center lg:px-0 lg:h-11 px-3.5 py-2.5'
+                      : 'px-3.5 py-2.5'
                   } ${
                     isActive
-                      ? 'bg-slate-900 text-white font-semibold'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-[#0B3B8C] text-white font-semibold border-l-4 border-[#F5B800]'
+                      : 'text-slate-800 hover:bg-blue-50/70 hover:text-[#0B3B8C]'
                   }`}
                 >
                   <span className="shrink-0 relative">
@@ -1297,13 +1413,13 @@ export function StaffDashboard({
         </div>
 
         {/* Sidebar Bottom Profile & Actions */}
-        <div className="border-t border-slate-200 p-2.5 space-y-1.5">
+        <div className="border-t border-slate-200 p-2.5 space-y-2">
           {!sidebarCollapsed && (
-            <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 mb-1">
-              <p className="text-xs font-semibold text-slate-900 truncate">
+            <div className="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 mb-1">
+              <p className="text-sm font-bold text-slate-900 truncate">
                 {currentUser.fullName}
               </p>
-              <p className="text-[11px] text-slate-500 truncate">
+              <p className="text-xs font-medium text-slate-700 truncate">
                 {isAdmin ? 'Admin / Pengembang' : `Guru · ${currentUser.subjects.join(', ')}`}
               </p>
             </div>
@@ -1316,8 +1432,8 @@ export function StaffDashboard({
               setMobileSidebarOpen(false);
             }}
             title="Cadangkan & Pulihkan Data Lintas Pembaruan / Deploy"
-            className={`w-full flex items-center gap-2.5 rounded-xl border border-sky-200 bg-sky-50 text-xs font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer ${
-              sidebarCollapsed ? 'lg:justify-center lg:px-0 lg:h-10 px-3 py-2' : 'px-3 py-2'
+            className={`w-full flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50 text-sm font-semibold text-[#0B3B8C] hover:bg-blue-100 cursor-pointer ${
+              sidebarCollapsed ? 'lg:justify-center lg:px-0 lg:h-11 px-3 py-2.5' : 'px-3 py-2.5'
             }`}
           >
             <Database className="h-4 w-4 shrink-0" />
@@ -1326,7 +1442,7 @@ export function StaffDashboard({
             </span>
             {pendingVaultMissingCount > 0 && (
               <span
-                className={`h-2 w-2 rounded-full bg-amber-500 shrink-0 ${
+                className={`h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0 ${
                   sidebarCollapsed ? 'lg:hidden' : 'ml-auto'
                 }`}
               />
@@ -1337,8 +1453,8 @@ export function StaffDashboard({
             type="button"
             onClick={onLogout}
             title="Keluar Portal"
-            className={`w-full flex items-center gap-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer ${
-              sidebarCollapsed ? 'lg:justify-center lg:px-0 lg:h-10 px-3 py-2' : 'px-3 py-2'
+            className={`w-full flex items-center gap-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer ${
+              sidebarCollapsed ? 'lg:justify-center lg:px-0 lg:h-11 px-3 py-2.5' : 'px-3 py-2.5'
             }`}
           >
             <LogOut className="h-4 w-4 shrink-0" />
@@ -1351,36 +1467,41 @@ export function StaffDashboard({
 
       {/* Main Content Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="min-h-[64px] bg-white border-b-2 border-[#0B3B8C]/15 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
               aria-label="Buka menu navigasi"
-              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
+              className="lg:hidden inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 text-slate-800 hover:bg-slate-100"
             >
-              <Menu className="h-4 w-4" />
+              <Menu className="h-5 w-5" />
             </button>
-            <span className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">
-              {navItems.find((n) => n.id === activeTab)?.label || 'Dasbor Staf'}
-            </span>
+            <div className="min-w-0">
+              <span className="font-display text-base sm:text-lg font-bold text-slate-900 truncate block">
+                {navItems.find((n) => n.id === activeTab)?.label || 'Dasbor Staf'}
+              </span>
+              <span className="text-xs sm:text-sm font-semibold text-[#0B3B8C] truncate block">
+                {getAssessmentTitle(settings.activeSemester)} · TA {settings.activeAcademicYear}
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
             <div className="hidden sm:block text-right">
-              <p className="text-xs font-semibold text-slate-900 truncate max-w-[200px]">
+              <p className="text-sm font-bold text-slate-900 truncate max-w-[240px]">
                 {currentUser.fullName}
               </p>
-              <p className="text-[11px] text-slate-500 truncate max-w-[220px]">
+              <p className="text-xs font-medium text-slate-700 truncate max-w-[260px]">
                 {isAdmin ? 'Admin / Pengembang' : `Guru · ${currentUser.subjects.join(', ')}`}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setBackupModalOpen(true)}
-              className="lg:hidden inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800"
+              className="lg:hidden inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs sm:text-sm font-semibold text-[#0B3B8C]"
             >
-              <Database className="h-3.5 w-3.5" /> Backup
+              <Database className="h-4 w-4" /> Backup
             </button>
           </div>
         </header>
@@ -1388,19 +1509,19 @@ export function StaffDashboard({
       {/* Serverless Temporary Storage Notice (shown on Vercel only when Upstash Redis is not yet connected) */}
       {serverMeta?.isServerless && serverMeta?.hasPersistentStorage === false && (
         <div className="max-w-7xl mx-auto w-full px-6 pt-4">
-          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950 flex flex-wrap items-center justify-between gap-3">
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="font-bold">
                 Vercel masih memakai penyimpanan sementara (/tmp) — Database Cloud belum terhubung
               </p>
-              <p className="text-xs text-amber-900">
+              <p className="text-xs sm:text-sm text-amber-900">
                 Tanpa database cloud, data yang baru dihapus atau ditambah bisa muncul kembali saat server Vercel berpindah kontainer. Hubungkan Upstash Redis gratis (2 klik di Vercel Storage) agar penghapusan &amp; perubahan permanen.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setBackupModalOpen(true)}
-              className="rounded-lg bg-amber-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-900 shrink-0 cursor-pointer"
+              className="rounded-lg bg-amber-800 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-amber-900 shrink-0 cursor-pointer"
             >
               Lihat Panduan Hubungkan
             </button>
@@ -1430,9 +1551,9 @@ export function StaffDashboard({
       {/* Active Token Quick Bar (Manual Refresh — No Auto-Expiry Timer) */}
       {tokens.some((tk) => tk.isActive) && (
         <div className="max-w-7xl mx-auto w-full px-6 pt-4">
-          <div className="bg-slate-900 text-white rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-sky-300 shrink-0">
-              <KeyRound className="h-3.5 w-3.5" />
+          <div className="bg-slate-900 text-white rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-sky-300 shrink-0">
+              <KeyRound className="h-4 w-4" />
               <span>Token Aktif (Segarkan manual oleh Admin/Guru):</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1449,12 +1570,12 @@ export function StaffDashboard({
                         showToast('ok', `Token ${tk.token} (${tk.subject} · ${classLabel}) disalin.`);
                       }}
                       title="Klik untuk menyalin token"
-                      className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-sky-500 px-2.5 py-1 text-xs cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-sky-500 px-3 py-1.5 text-sm cursor-pointer transition-colors"
                     >
-                      <span className="text-slate-300">
+                      <span className="text-slate-200">
                         {tk.subject} ({classLabel})
                       </span>
-                      <span className="font-mono font-bold tracking-wider text-white">
+                      <span className="font-mono font-bold tracking-wider text-white text-base">
                         {tk.token}
                       </span>
                     </button>
@@ -1464,9 +1585,9 @@ export function StaffDashboard({
                 type="button"
                 disabled={regeneratingAllTokens}
                 onClick={handleRegenerateAllTokens}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-sm font-semibold text-white cursor-pointer disabled:opacity-60"
               >
-                <RefreshCw className={`h-3 w-3 ${regeneratingAllTokens ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-4 w-4 ${regeneratingAllTokens ? 'animate-spin' : ''}`} />
                 Refresh Token
               </button>
             </div>
@@ -1478,8 +1599,8 @@ export function StaffDashboard({
       {!isAdmin && (
         <div className="max-w-7xl mx-auto w-full px-6 pt-4">
           <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-semibold text-slate-900">Ruang Lingkup Tugas (Sinkron Admin):</span>
+            <div className="text-sm text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-bold text-slate-900">Ruang Lingkup Tugas (Sinkron Admin):</span>
               <span>Mapel: <strong className="text-slate-900">{currentUser.subjects.join(', ') || 'Belum ditentukan'}</strong></span>
               <span aria-hidden="true">·</span>
               <span>Kelas: <strong className="text-slate-900">{currentUser.classes.join(', ') || 'Belum ditentukan'}</strong></span>
@@ -1488,16 +1609,16 @@ export function StaffDashboard({
               <button
                 type="button"
                 onClick={() => openManageModal('subjects')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
               >
-                <FolderKanban className="h-3.5 w-3.5 text-sky-700" /> Kelola Kelas &amp; Mata Pelajaran
+                <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas &amp; Mata Pelajaran
               </button>
               <button
                 type="button"
                 onClick={loadAllData}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 hover:underline"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-sky-800 hover:underline"
               >
-                <RefreshCw className="h-3.5 w-3.5" /> Segarkan Data
+                <RefreshCw className="h-4 w-4" /> Segarkan Data
               </button>
             </div>
           </div>
@@ -1505,6 +1626,104 @@ export function StaffDashboard({
       )}
 
       <main className="flex-1 max-w-7xl mx-auto w-full p-6 space-y-6">
+        {/* ACTIVE SEMESTER & ACADEMIC YEAR CONTROL BAR */}
+        <section className="bg-white border-2 border-[#0B3B8C]/20 rounded-xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <span className="h-10 w-10 rounded-xl bg-gradient-to-br from-[#0B3B8C] to-[#4A3880] text-[#F5B800] flex items-center justify-center shrink-0">
+              <Calendar className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold uppercase tracking-wider text-[#4A3880]">
+                Periode Asesmen Berjalan
+              </p>
+              <p className="font-display text-base sm:text-lg font-bold text-slate-900">
+                {getAssessmentTitle(settings.activeSemester)} · Tahun Ajaran {settings.activeAcademicYear}
+              </p>
+              <p className="text-xs sm:text-sm text-slate-600">
+                Semua soal yang sudah ada tersimpan di Semester Ganjil. Ganti ke Semester Genap saat mulai mengunggah &amp; menjalankan Asesmen Sumatif Akhir Tahun.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div>
+              <label className="sr-only" htmlFor="active-semester-select">Semester Berjalan</label>
+              <select
+                id="active-semester-select"
+                disabled={savingSettings}
+                value={settings.activeSemester}
+                onChange={(e) => handleSaveSettings({ activeSemester: normalizeSemester(e.target.value) })}
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm sm:text-base font-semibold text-slate-900 cursor-pointer disabled:opacity-60"
+              >
+                <option value="Ganjil">Semester Ganjil (ASAS)</option>
+                <option value="Genap">Semester Genap (ASAT)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="sr-only" htmlFor="active-year-select">Tahun Ajaran Berjalan</label>
+              <select
+                id="active-year-select"
+                disabled={savingSettings}
+                value={settings.activeAcademicYear}
+                onChange={(e) => handleSaveSettings({ activeAcademicYear: e.target.value })}
+                className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm sm:text-base font-semibold text-slate-900 cursor-pointer disabled:opacity-60"
+              >
+                {availableAcademicYears.map((y) => (
+                  <option key={y} value={y}>
+                    TA {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {showAddAcademicYear ? (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newAcademicYearInput}
+                  onChange={(e) => setNewAcademicYearInput(e.target.value)}
+                  placeholder="cth: 2027/2028"
+                  className="w-32 rounded-lg border border-slate-300 px-2.5 py-2 text-sm text-slate-900 bg-white"
+                />
+                <button
+                  type="button"
+                  disabled={savingSettings}
+                  onClick={() => {
+                    const yr = newAcademicYearInput.trim();
+                    if (!yr) return;
+                    const nextYears = Array.from(new Set([...availableAcademicYears, yr]));
+                    handleSaveSettings({ activeAcademicYear: yr, academicYears: nextYears });
+                    setNewAcademicYearInput('');
+                    setShowAddAcademicYear(false);
+                  }}
+                  className="rounded-lg bg-[#0B3B8C] px-3 py-2 text-sm font-semibold text-white hover:bg-[#082D6B] cursor-pointer"
+                >
+                  Simpan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddAcademicYear(false);
+                    setNewAcademicYearInput('');
+                  }}
+                  className="rounded-lg border border-slate-300 px-2.5 py-2 text-sm text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowAddAcademicYear(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+              >
+                <Plus className="h-4 w-4 text-[#0B3B8C]" /> Tahun Ajaran
+              </button>
+            )}
+          </div>
+        </section>
+
         {/* 1. DATA GURU (ADMIN ONLY) */}
         {activeTab === 'teachers' && isAdmin && (() => {
           const visibleIds = filteredSortedTeachers.map((t) => t.id);
@@ -1513,8 +1732,8 @@ export function StaffDashboard({
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h1 className="font-display text-2xl font-bold text-slate-900">Manajemen Data Guru</h1>
-                  <p className="text-sm text-slate-500">
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">Manajemen Data Guru</h1>
+                  <p className="text-sm sm:text-base text-slate-700 mt-1">
                     Tetapkan lebih dari 1 mata pelajaran dan lebih dari 1 kelas per guru, aktif/nonaktif akun, atau reset password ke Guru123.
                   </p>
                 </div>
@@ -1522,14 +1741,14 @@ export function StaffDashboard({
                   <button
                     type="button"
                     onClick={() => openManageModal('classes')}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas ({classList.length})
                   </button>
                   <button
                     type="button"
                     onClick={() => openManageModal('subjects')}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     <BookOpen className="h-4 w-4 text-sky-700" /> Kelola Mata Pelajaran ({subjectList.length})
                   </button>
@@ -1547,19 +1766,19 @@ export function StaffDashboard({
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="relative flex-1 min-w-[200px]">
-                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={teacherSearch}
                       onChange={(e) => setTeacherSearch(e.target.value)}
                       placeholder="Cari nama guru atau username..."
-                      className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2 text-xs sm:text-sm"
+                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900"
                     />
                   </div>
                   <select
                     value={teacherSubjectFilter}
                     onChange={(e) => setTeacherSubjectFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="">Semua Mapel</option>
                     {availableSubjects.map((s) => (
@@ -1569,7 +1788,7 @@ export function StaffDashboard({
                   <select
                     value={teacherClassFilter}
                     onChange={(e) => setTeacherClassFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="">Semua Kelas</option>
                     {availableClasses.map((c) => (
@@ -1579,7 +1798,7 @@ export function StaffDashboard({
                   <select
                     value={teacherStatusFilter}
                     onChange={(e) => setTeacherStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="all">Semua Status</option>
                     <option value="active">Aktif</option>
@@ -1588,7 +1807,7 @@ export function StaffDashboard({
                   <select
                     value={teacherSortBy}
                     onChange={(e) => setTeacherSortBy(e.target.value as 'name_asc' | 'name_desc' | 'status')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="name_asc">Urut: Nama A–Z</option>
                     <option value="name_desc">Urut: Nama Z–A</option>
@@ -1597,15 +1816,15 @@ export function StaffDashboard({
                 </div>
 
                 {selectedTeacherIds.length > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2">
-                    <span className="text-xs font-semibold text-red-900">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5">
+                    <span className="text-sm font-semibold text-red-900">
                       {selectedTeacherIds.length} guru dipilih
                     </span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setSelectedTeacherIds([])}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
                       >
                         Batal Pilih
                       </button>
@@ -1618,9 +1837,9 @@ export function StaffDashboard({
                             label: `${selectedTeacherIds.length} akun guru beserta soal & tokennya`,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-red-800"
                       >
-                        <Trash2 className="h-3.5 w-3.5" /> Hapus Terpilih ({selectedTeacherIds.length})
+                        <Trash2 className="h-4 w-4" /> Hapus Terpilih ({selectedTeacherIds.length})
                       </button>
                     </div>
                   </div>
@@ -1629,8 +1848,8 @@ export function StaffDashboard({
 
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                  <table className="w-full text-sm sm:text-base">
+                    <thead className="bg-slate-50 text-xs sm:text-sm font-bold text-slate-700 border-b border-slate-200">
                       <tr>
                         <th className="px-3 py-3 w-10 text-center">
                           <input
@@ -1676,28 +1895,28 @@ export function StaffDashboard({
                               />
                             </td>
                             <td className="px-4 py-3 font-semibold text-slate-900">{t.fullName}</td>
-                            <td className="px-4 py-3 font-mono text-xs text-slate-700">{t.username}</td>
-                            <td className="px-4 py-3 text-xs text-slate-700">
+                            <td className="px-4 py-3 font-mono text-sm text-slate-800">{t.username}</td>
+                            <td className="px-4 py-3 text-sm text-slate-800">
                               {t.subjects.join(' · ') || '-'}
                             </td>
-                            <td className="px-4 py-3 text-xs text-slate-700">
+                            <td className="px-4 py-3 text-sm text-slate-800">
                               {t.classes.join(' · ') || '-'}
                             </td>
                             <td className="px-4 py-3">
                               <button
                                 type="button"
                                 onClick={() => handleToggleActive(t)}
-                                className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                                className={`inline-flex items-center gap-1 text-sm font-semibold ${
                                   t.isActive ? 'text-emerald-700' : 'text-red-700'
                                 }`}
                               >
                                 {t.isActive ? (
                                   <>
-                                    <UserCheck className="h-3.5 w-3.5" /> Aktif
+                                    <UserCheck className="h-4 w-4" /> Aktif
                                   </>
                                 ) : (
                                   <>
-                                    <UserX className="h-3.5 w-3.5" /> Nonaktif
+                                    <UserX className="h-4 w-4" /> Nonaktif
                                   </>
                                 )}
                               </button>
@@ -1707,7 +1926,7 @@ export function StaffDashboard({
                                 <button
                                   type="button"
                                   onClick={() => openEditUserModal(t)}
-                                  className="px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                  className="px-3 py-1.5 rounded border border-slate-300 text-xs sm:text-sm font-medium text-slate-800 hover:bg-slate-100"
                                 >
                                   Edit
                                 </button>
@@ -1715,18 +1934,18 @@ export function StaffDashboard({
                                   type="button"
                                   onClick={() => handleResetPassword(t)}
                                   title="Reset Password ke Guru123"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-slate-300 text-xs sm:text-sm font-medium text-slate-800 hover:bg-slate-100"
                                 >
-                                  <RotateCcw className="h-3 w-3" /> Guru123
+                                  <RotateCcw className="h-3.5 w-3.5" /> Guru123
                                 </button>
                                 <button
                                   type="button"
                                   disabled={Boolean(deletingIds[t.id])}
                                   onClick={() => handleDeleteUser(t)}
-                                  className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                                  className="p-2 rounded border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50"
                                   title="Hapus Guru"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <Trash2 className="h-4 w-4" />
                                 </button>
                               </div>
                             </td>
@@ -1735,7 +1954,7 @@ export function StaffDashboard({
                       })}
                       {filteredSortedTeachers.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
+                          <td colSpan={7} className="px-4 py-10 text-center text-base text-slate-600">
                             Tidak ada data guru sesuai filter atau pencarian.
                           </td>
                         </tr>
@@ -1756,8 +1975,8 @@ export function StaffDashboard({
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h1 className="font-display text-2xl font-bold text-slate-900">Data Murid Per Kelas &amp; Pindah Kelas</h1>
-                  <p className="text-sm text-slate-500">
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">Data Murid Per Kelas &amp; Pindah Kelas</h1>
+                  <p className="text-sm sm:text-base text-slate-700 mt-1">
                     Kelola akun murid SMAN 1 Batudaa Pantai ({students.length} murid), pindahkan kelas siswa, atau hapus massal.
                   </p>
                 </div>
@@ -1789,19 +2008,19 @@ export function StaffDashboard({
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="relative flex-1 min-w-[200px]">
-                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={studentSearch}
                       onChange={(e) => setStudentSearch(e.target.value)}
                       placeholder="Cari nama murid, kelas, atau username..."
-                      className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2 text-xs sm:text-sm"
+                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900"
                     />
                   </div>
                   <select
                     value={studentClassFilter}
                     onChange={(e) => setStudentClassFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="">Semua Kelas ({students.length} Murid)</option>
                     {availableClasses.map((c) => (
@@ -1813,7 +2032,7 @@ export function StaffDashboard({
                   <select
                     value={studentStatusFilter}
                     onChange={(e) => setStudentStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="all">Semua Status</option>
                     <option value="active">Aktif</option>
@@ -1824,7 +2043,7 @@ export function StaffDashboard({
                     onChange={(e) =>
                       setStudentSortBy(e.target.value as 'name_asc' | 'name_desc' | 'class' | 'username')
                     }
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="class">Urut: Kelas lalu Nama</option>
                     <option value="name_asc">Urut: Nama A–Z</option>
@@ -1844,9 +2063,9 @@ export function StaffDashboard({
                         downloadStudentLoginCardsPdf(list, scope);
                         showToast('ok', `Kartu login PDF untuk ${list.length} murid berhasil diunduh.`);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-800"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-sky-800"
                     >
-                      <CreditCard className="h-3.5 w-3.5" /> Kartu Login PDF ({filteredSortedStudents.length})
+                      <CreditCard className="h-4 w-4" /> Kartu Login PDF ({filteredSortedStudents.length})
                     </button>
                     <button
                       type="button"
@@ -1860,9 +2079,9 @@ export function StaffDashboard({
                         downloadStudentAccountsExcel(list, scope);
                         showToast('ok', `File Excel akun untuk ${list.length} murid berhasil diunduh.`);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-800"
                     >
-                      <FileSpreadsheet className="h-3.5 w-3.5" /> Excel Akun ({filteredSortedStudents.length})
+                      <FileSpreadsheet className="h-4 w-4" /> Excel Akun ({filteredSortedStudents.length})
                     </button>
                     <button
                       type="button"
@@ -1875,23 +2094,23 @@ export function StaffDashboard({
                         navigator.clipboard?.writeText(tsv);
                         showToast('ok', `${list.length} akun murid disalin ke clipboard (siap tempel ke Excel).`);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50"
                     >
-                      <Copy className="h-3.5 w-3.5" /> Salin ({filteredSortedStudents.length})
+                      <Copy className="h-4 w-4" /> Salin ({filteredSortedStudents.length})
                     </button>
                   </div>
                 </div>
 
                 {selectedStudentIds.length > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2">
-                    <span className="text-xs font-semibold text-sky-950">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5">
+                    <span className="text-sm font-semibold text-sky-950">
                       {selectedStudentIds.length} murid dipilih
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setSelectedStudentIds([])}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
                       >
                         Batal Pilih
                       </button>
@@ -1907,9 +2126,9 @@ export function StaffDashboard({
                           downloadStudentLoginCardsPdf(picked, `${picked.length} Murid Terpilih`);
                           showToast('ok', `Kartu login PDF untuk ${picked.length} murid terpilih berhasil diunduh.`);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-semibold text-sky-900 hover:bg-sky-100"
                       >
-                        <CreditCard className="h-3.5 w-3.5" /> Kartu PDF ({selectedStudentIds.length})
+                        <CreditCard className="h-4 w-4" /> Kartu PDF ({selectedStudentIds.length})
                       </button>
                       <button
                         type="button"
@@ -1923,9 +2142,9 @@ export function StaffDashboard({
                           downloadStudentAccountsExcel(picked, `${picked.length} Murid Terpilih`);
                           showToast('ok', `Excel akun untuk ${picked.length} murid terpilih berhasil diunduh.`);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-semibold text-emerald-900 hover:bg-emerald-50"
                       >
-                        <FileSpreadsheet className="h-3.5 w-3.5" /> Excel ({selectedStudentIds.length})
+                        <FileSpreadsheet className="h-4 w-4" /> Excel ({selectedStudentIds.length})
                       </button>
                       <button
                         type="button"
@@ -1935,9 +2154,9 @@ export function StaffDashboard({
                             targetClass: availableClasses[0] || DEFAULT_CLASSES[0] || 'XA',
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-sky-800"
                       >
-                        <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah Kelas ({selectedStudentIds.length})
+                        <ArrowRightLeft className="h-4 w-4" /> Pindah Kelas ({selectedStudentIds.length})
                       </button>
                       <button
                         type="button"
@@ -1948,9 +2167,9 @@ export function StaffDashboard({
                             label: `${selectedStudentIds.length} data murid`,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-red-800"
                       >
-                        <Trash2 className="h-3.5 w-3.5" /> Hapus Terpilih ({selectedStudentIds.length})
+                        <Trash2 className="h-4 w-4" /> Hapus Terpilih ({selectedStudentIds.length})
                       </button>
                     </div>
                   </div>
@@ -1959,8 +2178,8 @@ export function StaffDashboard({
 
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                  <table className="w-full text-sm sm:text-base">
+                    <thead className="bg-slate-50 text-xs sm:text-sm font-bold text-slate-700 border-b border-slate-200">
                       <tr>
                         <th className="px-3 py-3 w-10 text-center">
                           <input
@@ -2007,42 +2226,42 @@ export function StaffDashboard({
                             </td>
                             <td className="px-4 py-3 font-semibold text-slate-900">{s.fullName}</td>
                             <td className="px-4 py-3">
-                              <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-xs font-semibold text-slate-800">
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded bg-slate-100 text-xs sm:text-sm font-semibold text-slate-900">
                                 {s.classes.join(', ') || '-'}
                               </span>
                             </td>
                             <td className="px-4 py-3">
                               <div className="inline-flex items-center gap-2">
-                                <span className="font-mono text-xs font-bold text-slate-900">{s.username}</span>
+                                <span className="font-mono text-sm font-bold text-slate-900">{s.username}</span>
                                 <button
                                   type="button"
                                   onClick={() => {
                                     navigator.clipboard?.writeText(s.username);
                                     showToast('ok', `Username ${s.username} disalin.`);
                                   }}
-                                  className="text-slate-400 hover:text-slate-700"
+                                  className="text-slate-600 hover:text-slate-900"
                                   title="Salin Username"
                                 >
-                                  <Copy className="h-3.5 w-3.5" />
+                                  <Copy className="h-4 w-4" />
                                 </button>
                               </div>
                             </td>
-                            <td className="px-4 py-3 font-mono text-xs text-slate-500">Murid123</td>
+                            <td className="px-4 py-3 font-mono text-sm text-slate-700">Murid123</td>
                             <td className="px-4 py-3">
                               <button
                                 type="button"
                                 onClick={() => handleToggleActive(s)}
-                                className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                                className={`inline-flex items-center gap-1 text-sm font-semibold ${
                                   s.isActive ? 'text-emerald-700' : 'text-red-700'
                                 }`}
                               >
                                 {s.isActive ? (
                                   <>
-                                    <UserCheck className="h-3.5 w-3.5" /> Aktif
+                                    <UserCheck className="h-4 w-4" /> Aktif
                                   </>
                                 ) : (
                                   <>
-                                    <UserX className="h-3.5 w-3.5" /> Nonaktif
+                                    <UserX className="h-4 w-4" /> Nonaktif
                                   </>
                                 )}
                               </button>
@@ -2062,33 +2281,33 @@ export function StaffDashboard({
                                       singleName: s.fullName,
                                     })
                                   }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-sky-200 bg-sky-50 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-sky-200 bg-sky-50 text-xs sm:text-sm font-medium text-sky-900 hover:bg-sky-100"
                                   title="Pindah Kelas Murid"
                                 >
-                                  <ArrowRightLeft className="h-3 w-3" /> Pindah Kelas
+                                  <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah Kelas
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => openEditUserModal(s)}
-                                  className="px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                  className="px-2.5 py-1.5 rounded border border-slate-300 text-xs sm:text-sm font-medium text-slate-800 hover:bg-slate-100"
                                 >
                                   Edit
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleResetPassword(s)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 text-xs sm:text-sm font-medium text-slate-800 hover:bg-slate-100"
                                 >
-                                  <RotateCcw className="h-3 w-3" /> Murid123
+                                  <RotateCcw className="h-3.5 w-3.5" /> Murid123
                                 </button>
                                 <button
                                   type="button"
                                   disabled={Boolean(deletingIds[s.id])}
                                   onClick={() => handleDeleteUser(s)}
-                                  className="p-1.5 rounded border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                                  className="p-2 rounded border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-50"
                                   title="Hapus Murid"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <Trash2 className="h-4 w-4" />
                                 </button>
                               </div>
                             </td>
@@ -2097,7 +2316,7 @@ export function StaffDashboard({
                       })}
                       {filteredSortedStudents.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
+                          <td colSpan={7} className="px-4 py-10 text-center text-base text-slate-600">
                             Tidak ada data murid sesuai filter atau pencarian.
                           </td>
                         </tr>
@@ -2118,10 +2337,10 @@ export function StaffDashboard({
             <section className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h1 className="font-display text-2xl font-bold text-slate-900">
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
                     Token Akses &amp; Durasi Tes Mata Pelajaran
                   </h1>
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm sm:text-base text-slate-700 mt-1">
                     Token <strong>tidak kedaluwarsa otomatis</strong> dan tetap aktif sampai Anda klik tombol <strong>Refresh Token</strong> secara manual. Durasi tes berlaku untuk timer pengerjaan siswa.
                   </p>
                 </div>
@@ -2130,14 +2349,14 @@ export function StaffDashboard({
                     type="button"
                     disabled={regeneratingAllTokens || tokens.length === 0}
                     onClick={handleRegenerateAllTokens}
-                    className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     <RefreshCw className={`h-4 w-4 ${regeneratingAllTokens ? 'animate-spin' : ''}`} /> Refresh Semua Token
                   </button>
                   <button
                     type="button"
                     onClick={() => openManageModal('subjects')}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     <FolderKanban className="h-4 w-4 text-sky-700" /> Kelola Kelas &amp; Mapel
                   </button>
@@ -2148,12 +2367,12 @@ export function StaffDashboard({
                 onSubmit={handleGenerateToken}
                 className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-end gap-4"
               >
-                <div className="w-full sm:w-56">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Mata Pelajaran</label>
+                <div className="w-full sm:w-52">
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">Mata Pelajaran</label>
                   <select
                     value={tokenSubject}
                     onChange={(e) => setTokenSubject(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white text-slate-900"
                   >
                     {availableSubjects.map((s) => (
                       <option key={s} value={s}>
@@ -2162,9 +2381,34 @@ export function StaffDashboard({
                     ))}
                   </select>
                 </div>
+                <div className="w-full sm:w-44">
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">Semester</label>
+                  <select
+                    value={tokenSemester}
+                    onChange={(e) => setTokenSemester(normalizeSemester(e.target.value))}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white text-slate-900"
+                  >
+                    <option value="Ganjil">Ganjil (ASAS)</option>
+                    <option value="Genap">Genap (ASAT)</option>
+                  </select>
+                </div>
+                <div className="w-full sm:w-40">
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">Tahun Ajaran</label>
+                  <select
+                    value={tokenAcademicYear}
+                    onChange={(e) => setTokenAcademicYear(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white text-slate-900"
+                  >
+                    {availableAcademicYears.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div className="flex-1 min-w-[230px]">
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="block text-xs font-semibold text-slate-700">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-sm font-semibold text-slate-800">
                       Kelas yang Dapat Memakai Token (Pilih 1 atau lebih)
                     </label>
                     <button
@@ -2174,7 +2418,7 @@ export function StaffDashboard({
                           tokenClasses.length === availableClasses.length ? [availableClasses[0]].filter(Boolean) : [...availableClasses]
                         )
                       }
-                      className="text-[11px] font-semibold text-sky-700 hover:underline"
+                      className="text-xs sm:text-sm font-semibold text-sky-800 hover:underline"
                     >
                       {tokenClasses.length === availableClasses.length ? 'Pilih 1 Saja' : 'Pilih Semua'}
                     </button>
@@ -2195,10 +2439,10 @@ export function StaffDashboard({
                               return [...prev, c];
                             });
                           }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                          className={`px-3.5 py-2 rounded-lg text-sm font-semibold border transition-colors ${
                             active
-                              ? 'bg-slate-900 border-slate-900 text-white'
-                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                              ? 'bg-[#0B3B8C] border-[#0B3B8C] text-white'
+                              : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
                           }`}
                         >
                           {active ? `✓ ${c}` : c}
@@ -2208,7 +2452,7 @@ export function StaffDashboard({
                   </div>
                 </div>
                 <div className="w-40">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                     Durasi Tes (Menit)
                   </label>
                   <input
@@ -2218,12 +2462,12 @@ export function StaffDashboard({
                     required
                     value={tokenDurationMinutes}
                     onChange={(e) => setTokenDurationMinutes(Number(e.target.value) || 60)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums bg-white"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base font-mono tabular-nums bg-white text-slate-900"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#0B3B8C] px-5 py-2.5 text-sm sm:text-base font-semibold text-white hover:bg-[#082D6B] whitespace-nowrap shrink-0"
                 >
                   <KeyRound className="h-4 w-4" /> Buat / Perbarui Token
                 </button>
@@ -2233,19 +2477,19 @@ export function StaffDashboard({
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="relative flex-1 min-w-[200px]">
-                    <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={tokenSearch}
                       onChange={(e) => setTokenSearch(e.target.value)}
                       placeholder="Cari kode token, mapel, atau kelas..."
-                      className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2 text-xs sm:text-sm"
+                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900"
                     />
                   </div>
                   <select
                     value={tokenSubjectFilter}
                     onChange={(e) => setTokenSubjectFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="">Semua Mapel</option>
                     {availableSubjects.map((s) => (
@@ -2255,7 +2499,7 @@ export function StaffDashboard({
                   <select
                     value={tokenClassFilter}
                     onChange={(e) => setTokenClassFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="">Semua Kelas</option>
                     {availableClasses.map((c) => (
@@ -2263,9 +2507,28 @@ export function StaffDashboard({
                     ))}
                   </select>
                   <select
+                    value={tokenSemesterFilter}
+                    onChange={(e) => setTokenSemesterFilter(e.target.value as '' | SemesterType)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                  >
+                    <option value="">Semua Semester</option>
+                    <option value="Ganjil">Semester Ganjil</option>
+                    <option value="Genap">Semester Genap</option>
+                  </select>
+                  <select
+                    value={tokenAcademicYearFilter}
+                    onChange={(e) => setTokenAcademicYearFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                  >
+                    <option value="">Semua Tahun Ajaran</option>
+                    {availableAcademicYears.map((y) => (
+                      <option key={y} value={y}>TA {y}</option>
+                    ))}
+                  </select>
+                  <select
                     value={tokenStatusFilter}
                     onChange={(e) => setTokenStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="all">Semua Status</option>
                     <option value="active">Aktif</option>
@@ -2278,7 +2541,7 @@ export function StaffDashboard({
                         e.target.value as 'subject_asc' | 'class_asc' | 'questions_desc' | 'status'
                       )
                     }
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
                   >
                     <option value="subject_asc">Urut: Mapel A–Z</option>
                     <option value="class_asc">Urut: Kelas</option>
@@ -2286,7 +2549,7 @@ export function StaffDashboard({
                     <option value="status">Urut: Status Aktif</option>
                   </select>
                   {visibleIds.length > 0 && (
-                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 px-2">
+                    <label className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-800 px-2">
                       <input
                         type="checkbox"
                         checked={allSelected}
@@ -2305,15 +2568,15 @@ export function StaffDashboard({
                 </div>
 
                 {selectedTokenIds.length > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2">
-                    <span className="text-xs font-semibold text-red-900">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5">
+                    <span className="text-sm font-semibold text-red-900">
                       {selectedTokenIds.length} token dipilih
                     </span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setSelectedTokenIds([])}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
                       >
                         Batal Pilih
                       </button>
@@ -2326,9 +2589,9 @@ export function StaffDashboard({
                             label: `${selectedTokenIds.length} token ujian`,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-red-800"
                       >
-                        <Trash2 className="h-3.5 w-3.5" /> Hapus Terpilih ({selectedTokenIds.length})
+                        <Trash2 className="h-4 w-4" /> Hapus Terpilih ({selectedTokenIds.length})
                       </button>
                     </div>
                   </div>
@@ -2362,13 +2625,18 @@ export function StaffDashboard({
                               );
                             }}
                             aria-label={`Pilih token ${tk.token}`}
-                            className="mt-1 rounded border-slate-300"
+                            className="mt-1.5 rounded border-slate-300"
                           />
                           <div className="min-w-0">
-                            <p className="text-xs font-medium text-slate-500">
+                            <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                              <span className="inline-flex items-center rounded bg-[#0B3B8C]/10 px-2 py-0.5 text-xs font-bold text-[#0B3B8C]">
+                                Sem {tk.semester || DEFAULT_SEMESTER} · {tk.academicYear || DEFAULT_ACADEMIC_YEAR}
+                              </span>
+                            </div>
+                            <p className="text-sm font-semibold text-slate-700">
                               {tk.subject} · Kelas {tkClasses.join(', ')}
                             </p>
-                            <p className="font-mono text-3xl font-bold tracking-wider text-slate-900 mt-1">
+                            <p className="font-mono text-3xl sm:text-4xl font-bold tracking-wider text-slate-900 mt-1">
                               {tk.token}
                             </p>
                           </div>
@@ -2379,16 +2647,16 @@ export function StaffDashboard({
                             navigator.clipboard?.writeText(tk.token);
                             showToast('ok', `Token ${tk.token} disalin.`);
                           }}
-                          className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 shrink-0"
+                          className="p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
                           title="Salin Token"
                         >
                           <Copy className="h-4 w-4" />
                         </button>
                       </div>
 
-                      <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs space-y-1.5">
+                      <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-sm space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-600">Kelas Pemakai Token</span>
+                          <span className="text-slate-700 font-medium">Kelas Pemakai Token</span>
                           {!isEditingClasses && (
                             <button
                               type="button"
@@ -2396,15 +2664,15 @@ export function StaffDashboard({
                                 setEditingTokenClassesId(tk.id);
                                 setEditingTokenClassesValues(tkClasses);
                               }}
-                              className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:underline"
+                              className="inline-flex items-center gap-1.5 font-semibold text-sky-800 hover:underline"
                               title="Pilih 1 atau lebih kelas untuk token ini"
                             >
-                              {tkClasses.join(', ')} <Edit3 className="h-3 w-3 text-slate-400" />
+                              {tkClasses.join(', ')} <Edit3 className="h-3.5 w-3.5 text-slate-600" />
                             </button>
                           )}
                         </div>
                         {isEditingClasses && (
-                          <div className="pt-1 space-y-2 border-t border-slate-200/80">
+                          <div className="pt-1.5 space-y-2 border-t border-slate-200/80">
                             <div className="flex flex-wrap gap-1.5">
                               {availableClasses.map((c) => {
                                 const selected = editingTokenClassesValues.includes(c);
@@ -2421,10 +2689,10 @@ export function StaffDashboard({
                                           : [...prev, c]
                                       )
                                     }
-                                    className={`px-2 py-1 rounded text-[11px] font-semibold border ${
+                                    className={`px-2.5 py-1 rounded text-xs font-semibold border ${
                                       selected
                                         ? 'bg-slate-900 border-slate-900 text-white'
-                                        : 'bg-white border-slate-300 text-slate-700'
+                                        : 'bg-white border-slate-300 text-slate-800'
                                     }`}
                                   >
                                     {selected ? `✓ ${c}` : c}
@@ -2432,11 +2700,11 @@ export function StaffDashboard({
                                 );
                               })}
                             </div>
-                            <div className="flex items-center justify-end gap-1.5">
+                            <div className="flex items-center justify-end gap-2">
                               <button
                                 type="button"
                                 onClick={() => setEditingTokenClassesId(null)}
-                                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700"
+                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
                               >
                                 Batal
                               </button>
@@ -2462,7 +2730,7 @@ export function StaffDashboard({
                                     );
                                   }
                                 }}
-                                className="rounded bg-sky-700 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-800"
+                                className="rounded bg-sky-700 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-800"
                               >
                                 Simpan Kelas
                               </button>
@@ -2470,26 +2738,26 @@ export function StaffDashboard({
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between pt-1 border-t border-slate-200/80">
-                          <span className="text-slate-600">Mode Token</span>
-                          <span className={tk.isActive ? 'font-semibold text-emerald-700' : 'font-semibold text-slate-500'}>
+                        <div className="flex items-center justify-between pt-1.5 border-t border-slate-200/80">
+                          <span className="text-slate-700 font-medium">Mode Token</span>
+                          <span className={tk.isActive ? 'font-semibold text-emerald-800' : 'font-semibold text-slate-600'}>
                             {tk.isActive ? 'Aktif · Tanpa Timer' : 'Nonaktif'}
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80">
-                          <span className="text-slate-600">Durasi Pengerjaan Siswa</span>
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80">
+                          <span className="text-slate-700 font-medium">Durasi Pengerjaan Siswa</span>
                           {isEditingDur ? (
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                               <input
                                 type="number"
                                 min={1}
                                 max={300}
                                 value={editingTokenDurValue}
                                 onChange={(e) => setEditingTokenDurValue(Number(e.target.value) || 60)}
-                                className="w-16 rounded border border-sky-400 px-1.5 py-0.5 text-xs font-mono bg-white"
+                                className="w-16 rounded border border-sky-400 px-2 py-1 text-sm font-mono bg-white"
                               />
-                              <span className="text-[11px] text-slate-500">mnt</span>
+                              <span className="text-xs font-medium text-slate-700">mnt</span>
                               <button
                                 type="button"
                                 onClick={async () => {
@@ -2509,7 +2777,7 @@ export function StaffDashboard({
                                     showToast('err', err instanceof Error ? err.message : 'Gagal mengubah durasi tes.');
                                   }
                                 }}
-                                className="rounded bg-sky-700 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-sky-800"
+                                className="rounded bg-sky-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-800"
                               >
                                 Simpan
                               </button>
@@ -2521,20 +2789,20 @@ export function StaffDashboard({
                                 setEditingTokenDurId(tk.id);
                                 setEditingTokenDurValue(tk.durationMinutes || 60);
                               }}
-                              className="inline-flex items-center gap-1 font-mono font-bold text-slate-900 hover:text-sky-700"
+                              className="inline-flex items-center gap-1.5 font-mono font-bold text-slate-900 hover:text-sky-700"
                               title="Klik untuk ubah durasi tes"
                             >
-                              {tk.durationMinutes || 60} Menit <Edit3 className="h-3 w-3 text-slate-400" />
+                              {tk.durationMinutes || 60} Menit <Edit3 className="h-3.5 w-3.5 text-slate-600" />
                             </button>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between text-xs border-t border-slate-100 pt-2.5">
-                        <span className="text-slate-600">
-                          Bank Soal: <strong className="font-mono">{tk.questionCount ?? 0}</strong> butir
+                      <div className="flex items-center justify-between text-sm border-t border-slate-200 pt-3">
+                        <span className="text-slate-700">
+                          Bank Soal: <strong className="font-mono text-slate-900">{tk.questionCount ?? 0}</strong> butir
                         </span>
-                        <span className={tk.isActive ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
+                        <span className={tk.isActive ? 'font-semibold text-emerald-800' : 'font-semibold text-red-700'}>
                           {tk.isActive ? 'Siap Digunakan' : 'Nonaktif'}
                         </span>
                       </div>
@@ -2546,7 +2814,7 @@ export function StaffDashboard({
                             await apiFetch(`/api/tokens/${tk.id}/toggle`, token, { method: 'PUT' });
                             loadAllData();
                           }}
-                          className="flex-1 rounded-lg border border-slate-300 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          className="flex-1 rounded-lg border border-slate-300 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
                         >
                           {tk.isActive ? 'Nonaktifkan' : 'Aktifkan'}
                         </button>
@@ -2560,16 +2828,16 @@ export function StaffDashboard({
                             );
                             loadAllData();
                           }}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white hover:bg-slate-800"
                         >
-                          <RefreshCw className="h-3 w-3" /> Refresh Token
+                          <RefreshCw className="h-3.5 w-3.5" /> Refresh Token
                         </button>
                       </div>
                     </div>
                   );
                 })}
                 {filteredSortedTokens.length === 0 && (
-                  <div className="col-span-full bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
+                  <div className="col-span-full bg-white border border-slate-200 rounded-xl p-10 text-center text-base text-slate-700">
                     Tidak ada token sesuai filter atau pencarian.
                   </div>
                 )}
@@ -2583,10 +2851,10 @@ export function StaffDashboard({
           <section className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h1 className="font-display text-2xl font-bold text-slate-900">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
                   {isAdmin ? 'Data Soal Guru Per Mata Pelajaran' : 'Bank Soal Per Mata Pelajaran'}
                 </h1>
-                <p className="text-sm text-slate-500">
+                <p className="text-sm sm:text-base text-slate-700 mt-0.5">
                   Soal dikelompokkan berdasarkan mata pelajaran. Klik mata pelajaran untuk melihat, mengedit, menghapus massal, atau memindahkan soal ke mata pelajaran dan kelas lain.
                 </p>
               </div>
@@ -2594,7 +2862,7 @@ export function StaffDashboard({
                 <button
                   type="button"
                   onClick={() => setWordModalOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm sm:text-base font-semibold text-slate-900 hover:bg-slate-50 whitespace-nowrap shrink-0"
                 >
                   <FileUp className="h-4 w-4 text-sky-700" /> Impor Word (.docx)
                 </button>
@@ -2604,7 +2872,7 @@ export function StaffDashboard({
                     setEditingQuestion(null);
                     setQModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm sm:text-base font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
                   <Plus className="h-4 w-4" /> Tambah Soal Manual
                 </button>
@@ -2615,20 +2883,20 @@ export function StaffDashboard({
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <div className="relative flex-1 min-w-[200px]">
-                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={questionSearch}
                     onChange={(e) => setQuestionSearch(e.target.value)}
                     placeholder="Cari isi soal, mapel, atau kelas..."
-                    className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2 text-xs sm:text-sm"
+                    className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900"
                   />
                 </div>
                 {isAdmin && (
                   <select
                     value={filterTeacherId}
                     onChange={(e) => setFilterTeacherId(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
                   >
                     <option value="">Semua Guru</option>
                     {teachers.map((t) => (
@@ -2641,7 +2909,7 @@ export function StaffDashboard({
                 <select
                   value={filterSubject}
                   onChange={(e) => setFilterSubject(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
                 >
                   <option value="">Semua Mata Pelajaran</option>
                   {availableSubjects.map((s) => (
@@ -2653,7 +2921,7 @@ export function StaffDashboard({
                 <select
                   value={filterClass}
                   onChange={(e) => setFilterClass(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
                 >
                   <option value="">Semua Kelas</option>
                   {availableClasses.map((c) => (
@@ -2665,7 +2933,7 @@ export function StaffDashboard({
                 <select
                   value={questionTypeFilter}
                   onChange={(e) => setQuestionTypeFilter(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
                 >
                   <option value="">Semua Tipe</option>
                   {Object.entries(QUESTION_TYPE_LABELS).map(([k, label]) => (
@@ -2675,33 +2943,54 @@ export function StaffDashboard({
                   ))}
                 </select>
                 <select
+                  value={questionSemesterFilter}
+                  onChange={(e) => setQuestionSemesterFilter(e.target.value as '' | SemesterType)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                >
+                  <option value="">Semua Semester</option>
+                  <option value="Ganjil">Semester Ganjil</option>
+                  <option value="Genap">Semester Genap</option>
+                </select>
+                <select
+                  value={questionAcademicYearFilter}
+                  onChange={(e) => setQuestionAcademicYearFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                >
+                  <option value="">Semua Tahun Ajaran</option>
+                  {availableAcademicYears.map((y) => (
+                    <option key={y} value={y}>
+                      TA {y}
+                    </option>
+                  ))}
+                </select>
+                <select
                   value={questionSortBy}
                   onChange={(e) =>
                     setQuestionSortBy(e.target.value as 'newest' | 'oldest' | 'class' | 'type')
                   }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm bg-white"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
                 >
                   <option value="class">Urut: Kelas</option>
                   <option value="newest">Urut: Terbaru</option>
                   <option value="oldest">Urut: Terlama</option>
                   <option value="type">Urut: Tipe Soal</option>
                 </select>
-                <span className="text-xs text-slate-500 ml-auto">
+                <span className="text-sm text-slate-700 ml-auto">
                   Total: <strong className="font-mono text-slate-900">{filteredQuestions.length}</strong> soal ·{' '}
                   <strong className="font-mono text-slate-900">{questionsBySubject.length}</strong> mapel
                 </span>
               </div>
 
               {selectedQuestionIds.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2">
-                  <span className="text-xs font-semibold text-sky-950">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5">
+                  <span className="text-sm font-semibold text-sky-950">
                     {selectedQuestionIds.length} soal dipilih
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setSelectedQuestionIds([])}
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
                     >
                       Batal Pilih
                     </button>
@@ -2714,9 +3003,9 @@ export function StaffDashboard({
                           sourceLabel: `${selectedQuestionIds.length} soal terpilih`,
                         })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-800"
                     >
-                      <Users className="h-3.5 w-3.5" /> Pilih Kelas Diberikan ({selectedQuestionIds.length})
+                      <Users className="h-4 w-4" /> Pilih Kelas Diberikan ({selectedQuestionIds.length})
                     </button>
                     <button
                       type="button"
@@ -2728,9 +3017,9 @@ export function StaffDashboard({
                           sourceLabel: `${selectedQuestionIds.length} soal terpilih`,
                         })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-sky-800"
                     >
-                      <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah Mapel / Kelas ({selectedQuestionIds.length})
+                      <ArrowRightLeft className="h-4 w-4" /> Pindah Mapel / Kelas ({selectedQuestionIds.length})
                     </button>
                     <button
                       type="button"
@@ -2741,9 +3030,9 @@ export function StaffDashboard({
                           label: `${selectedQuestionIds.length} butir soal`,
                         })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-red-800"
                     >
-                      <Trash2 className="h-3.5 w-3.5" /> Hapus Terpilih ({selectedQuestionIds.length})
+                      <Trash2 className="h-4 w-4" /> Hapus Terpilih ({selectedQuestionIds.length})
                     </button>
                   </div>
                 </div>
@@ -2777,20 +3066,20 @@ export function StaffDashboard({
                         </span>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="font-display text-base sm:text-lg font-bold text-slate-900">
+                            <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900">
                               {group.subject}
                             </h3>
-                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-xs font-mono font-bold">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded bg-sky-100 text-sky-900 text-sm font-mono font-bold">
                               {group.items.length} Soal
                             </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-600">
+                          <div className="flex flex-wrap items-center gap-2 mt-1.5 text-sm text-slate-700">
                             {group.classBreakdown.map((cb) => (
                               <span
                                 key={cb.className}
-                                className="inline-flex items-center gap-1 rounded bg-white border border-slate-200 px-2 py-0.5 font-medium"
+                                className="inline-flex items-center gap-1 rounded bg-white border border-slate-200 px-2.5 py-0.5 font-medium"
                               >
-                                Kelas <strong>{cb.className}</strong>: <span className="font-mono">{cb.count}</span>
+                                Kelas <strong className="text-slate-900">{cb.className}</strong>: <span className="font-mono">{cb.count}</span>
                               </span>
                             ))}
                           </div>
@@ -2798,7 +3087,7 @@ export function StaffDashboard({
                       </button>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                        <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={allSubjectSelected}
@@ -2842,9 +3131,9 @@ export function StaffDashboard({
                                   : `Seluruh ${group.items.length} soal di mapel ${group.subject}`,
                             });
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-100"
                         >
-                          <Users className="h-3.5 w-3.5" /> Pilih Kelas Diberikan
+                          <Users className="h-4 w-4" /> Pilih Kelas Diberikan
                         </button>
 
                         <button
@@ -2861,9 +3150,9 @@ export function StaffDashboard({
                                   : `Seluruh ${group.items.length} soal di mapel ${group.subject}`,
                             })
                           }
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-semibold text-sky-900 hover:bg-sky-100"
                         >
-                          <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah Mapel / Kelas
+                          <ArrowRightLeft className="h-4 w-4" /> Pindah Mapel / Kelas
                         </button>
 
                         <button
@@ -2874,7 +3163,7 @@ export function StaffDashboard({
                               [group.subject]: !isExpanded,
                             }))
                           }
-                          className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                          className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-slate-800"
                         >
                           {isExpanded ? 'Tutup Soal' : `Lihat Soal (${group.items.length})`}
                         </button>
@@ -2894,7 +3183,7 @@ export function StaffDashboard({
                               }`}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                                <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
                                   <input
                                     type="checkbox"
                                     checked={isChecked}
@@ -2922,16 +3211,20 @@ export function StaffDashboard({
                                   <span className="font-semibold text-slate-800">
                                     {q.subject} / Kelas {qClasses.join(', ')}
                                   </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="inline-flex items-center rounded bg-[#0B3B8C]/10 px-2 py-0.5 text-xs font-bold text-[#0B3B8C]">
+                                    Sem {q.semester || DEFAULT_SEMESTER} · {q.academicYear || DEFAULT_ACADEMIC_YEAR}
+                                  </span>
                                   {q.source === 'word' && (
                                     <>
                                       <span aria-hidden="true">·</span>
-                                      <span className="text-slate-500">Impor Word</span>
+                                      <span className="text-slate-600">Impor Word</span>
                                     </>
                                   )}
                                   {isAdmin && q.teacherName && (
                                     <>
                                       <span aria-hidden="true">·</span>
-                                      <span>Oleh: {q.teacherName}</span>
+                                      <span className="text-slate-700">Oleh: {q.teacherName}</span>
                                     </>
                                   )}
                                 </div>
@@ -2946,9 +3239,9 @@ export function StaffDashboard({
                                         sourceLabel: `Soal #${idx + 1} (${q.subject})`,
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-sm font-medium text-emerald-900 hover:bg-emerald-100"
                                   >
-                                    <Users className="h-3.5 w-3.5" /> Pilih Kelas
+                                    <Users className="h-4 w-4" /> Pilih Kelas
                                   </button>
                                   <button
                                     type="button"
@@ -2961,9 +3254,9 @@ export function StaffDashboard({
                                         sourceLabel: `Soal #${idx + 1} (${q.subject} · Kelas ${qClasses.join(', ')})`,
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sm font-medium text-sky-900 hover:bg-sky-100"
                                   >
-                                    <ArrowRightLeft className="h-3.5 w-3.5" /> Pindah
+                                    <ArrowRightLeft className="h-4 w-4" /> Pindah
                                   </button>
                                   <button
                                     type="button"
@@ -2971,17 +3264,17 @@ export function StaffDashboard({
                                       setEditingQuestion(q);
                                       setQModalOpen(true);
                                     }}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-sm font-medium text-slate-800 hover:bg-slate-50"
                                   >
-                                    <Edit3 className="h-3.5 w-3.5" /> Edit
+                                    <Edit3 className="h-4 w-4" /> Edit
                                   </button>
                                   <button
                                     type="button"
                                     disabled={Boolean(deletingIds[q.id])}
                                     onClick={() => handleDeleteQuestion(q.id)}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" /> {deletingIds[q.id] ? 'Menghapus...' : 'Hapus'}
+                                    <Trash2 className="h-4 w-4" /> {deletingIds[q.id] ? 'Menghapus...' : 'Hapus'}
                                   </button>
                                 </div>
                               </div>
@@ -2989,24 +3282,24 @@ export function StaffDashboard({
                               <RichQuestionRenderer
                                 html={q.promptHtml}
                                 chartConfig={q.chartConfig}
-                                className="text-sm"
+                                className="text-base text-slate-900"
                               />
 
                               {(q.type === 'PG' || q.type === 'PGK') && (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2">
                                   {q.options.map((o) => {
                                     const isKey = q.correctKeys.includes(o.id);
                                     return (
                                       <div
                                         key={o.id}
-                                        className={`rounded-lg border px-3 py-2 text-xs flex items-start gap-2 ${
+                                        className={`rounded-lg border px-3.5 py-2.5 text-sm flex items-start gap-2 ${
                                           isKey
                                             ? 'border-emerald-300 bg-emerald-50 text-emerald-950 font-medium'
-                                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                                            : 'border-slate-200 bg-slate-50 text-slate-800'
                                         }`}
                                       >
                                         <span className="font-mono font-bold">{o.id}.</span>
-                                        <RichQuestionRenderer html={o.textHtml} className="text-xs" />
+                                        <RichQuestionRenderer html={o.textHtml} className="text-sm" />
                                       </div>
                                     );
                                   })}
@@ -3014,17 +3307,17 @@ export function StaffDashboard({
                               )}
 
                               {q.type === 'BS' && (
-                                <div className="rounded-lg border border-slate-200 overflow-hidden text-xs">
+                                <div className="rounded-lg border border-slate-200 overflow-hidden text-sm">
                                   {q.bsStatements.map((s, si) => (
                                     <div
                                       key={s.id}
-                                      className="px-3 py-2 border-b last:border-b-0 border-slate-100 flex items-center justify-between gap-2"
+                                      className="px-3.5 py-2.5 border-b last:border-b-0 border-slate-100 flex items-center justify-between gap-2"
                                     >
-                                      <div className="flex items-start gap-1.5">
-                                        <span className="font-mono font-semibold text-slate-500 shrink-0">P{si + 1}.</span>
-                                        <RichQuestionRenderer html={s.textHtml} className="text-xs" />
+                                      <div className="flex items-start gap-2">
+                                        <span className="font-mono font-semibold text-slate-600 shrink-0">P{si + 1}.</span>
+                                        <RichQuestionRenderer html={s.textHtml} className="text-sm" />
                                       </div>
-                                      <span className="font-semibold text-emerald-700 shrink-0">
+                                      <span className="font-semibold text-emerald-800 shrink-0">
                                         Kunci: {s.correct ? 'Benar' : 'Salah'}
                                       </span>
                                     </div>
@@ -3033,18 +3326,18 @@ export function StaffDashboard({
                               )}
 
                               {q.type === 'MENJODOHKAN' && (
-                                <div className="rounded-lg border border-slate-200 p-3 text-xs space-y-1.5 bg-slate-50">
+                                <div className="rounded-lg border border-slate-200 p-3.5 text-sm space-y-2 bg-slate-50">
                                   {q.matchingStatements.map((ms, mi) => {
                                     const opt = q.options.find((o) => o.id === ms.correctOptionId);
                                     return (
                                       <div key={ms.id} className="flex flex-wrap items-center justify-between gap-2">
-                                        <div className="font-medium flex items-start gap-1.5">
-                                          <span className="font-mono text-slate-500">P{mi + 1}.</span>
-                                          <RichQuestionRenderer html={ms.textHtml} className="text-xs" />
+                                        <div className="font-medium flex items-start gap-2">
+                                          <span className="font-mono text-slate-600">P{mi + 1}.</span>
+                                          <RichQuestionRenderer html={ms.textHtml} className="text-sm" />
                                         </div>
-                                        <div className="text-sky-800 font-semibold flex items-center gap-1">
+                                        <div className="text-sky-800 font-semibold flex items-center gap-1.5">
                                           <span>→</span>
-                                          <RichQuestionRenderer html={opt ? opt.textHtml : ms.correctOptionId} className="text-xs" />
+                                          <RichQuestionRenderer html={opt ? opt.textHtml : ms.correctOptionId} className="text-sm" />
                                         </div>
                                       </div>
                                     );
@@ -3053,15 +3346,15 @@ export function StaffDashboard({
                               )}
 
                               {q.type === 'ISIAN' && (
-                                <p className="text-xs text-slate-600">
+                                <p className="text-sm text-slate-700">
                                   Kunci Isian Singkat:{' '}
                                   <span className="font-mono font-semibold text-slate-900">{q.shortAnswerKey}</span>
                                 </p>
                               )}
 
                               {q.type === 'URAIAN' && (
-                                <p className="text-xs text-slate-600">
-                                  Kata Kunci Rubrik:{' '}
+                                <p className="text-sm text-slate-700">
+                                  Kunci / Pedoman Jawaban Uraian:{' '}
                                   <span className="font-mono text-slate-900">{q.essayKeywords || '(Penilaian manual guru)'}</span>
                                 </p>
                               )}
@@ -3076,10 +3369,10 @@ export function StaffDashboard({
 
               {questionsBySubject.length === 0 && (
                 <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
-                  <p className="text-sm font-medium text-slate-700">
+                  <p className="text-base font-medium text-slate-800">
                     Belum ada soal untuk filter atau pencarian ini.
                   </p>
-                  <p className="text-xs text-slate-500 mt-1">
+                  <p className="text-sm text-slate-600 mt-1">
                     Tambahkan soal manual atau impor langsung dari dokumen Word (.docx).
                   </p>
                 </div>
@@ -3104,6 +3397,8 @@ export function StaffDashboard({
             lastSyncedAt={lastMonitorSyncAt}
             onForceFinishAttempt={handleForceFinishAttempt}
             busyAttemptIds={busyAttemptIds}
+            activeSemester={settings.activeSemester}
+            activeAcademicYear={settings.activeAcademicYear}
           />
         )}
 
@@ -3125,6 +3420,11 @@ export function StaffDashboard({
             filterClass={rekapFilterClass}
             onFilterSubjectChange={setRekapFilterSubject}
             onFilterClassChange={setRekapFilterClass}
+            filterSemester={rekapFilterSemester}
+            filterAcademicYear={rekapFilterAcademicYear}
+            onFilterSemesterChange={setRekapFilterSemester}
+            onFilterAcademicYearChange={setRekapFilterAcademicYear}
+            assessmentSettings={settings}
             onRefresh={loadAllData}
           />
         )}
@@ -3134,17 +3434,17 @@ export function StaffDashboard({
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h1 className="font-display text-2xl font-bold text-slate-900">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
                   Pemeriksaan Sinkronisasi (Admin &gt; Guru &gt; Siswa)
                 </h1>
-                <p className="text-sm text-slate-500">
+                <p className="text-sm sm:text-base text-slate-700 mt-0.5">
                   Memastikan mata pelajaran, kelas, token, bank soal, dan akun siswa terhubung tanpa celah.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={loadAllData}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm sm:text-base font-semibold text-slate-800 hover:bg-slate-50"
               >
                 <RefreshCw className="h-4 w-4" /> Periksa Ulang
               </button>
@@ -3152,13 +3452,13 @@ export function StaffDashboard({
 
             {diagnostics.healthy && diagnostics.issues.length === 0 ? (
               <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-6 flex items-center gap-4">
-                <CheckCircle2 className="h-8 w-8 text-emerald-600 shrink-0" />
+                <CheckCircle2 className="h-8 w-8 text-emerald-700 shrink-0" />
                 <div>
-                  <h3 className="font-display text-base font-bold text-emerald-950">
+                  <h3 className="font-display text-base sm:text-lg font-bold text-emerald-950">
                     Seluruh Portal Admin &gt; Guru &gt; Siswa Tersinkronisasi Sempurna
                   </h3>
-                  <p className="text-sm text-emerald-800 mt-0.5">
-                    Semua guru memiliki mapel &amp; kelas, token aktif memiliki soal di Bank Soal, dan seluruh murid siap mengikuti asesmen TKA.
+                  <p className="text-sm sm:text-base text-emerald-900 mt-0.5">
+                    Semua guru memiliki mapel &amp; kelas, token aktif memiliki soal di Bank Soal, dan seluruh murid siap mengikuti asesmen sumatif.
                   </p>
                 </div>
               </div>
@@ -3174,11 +3474,11 @@ export function StaffDashboard({
                     }`}
                   >
                     <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
-                    <div className="text-sm">
+                    <div className="text-sm sm:text-base">
                       <p className="font-bold">{issue.area}</p>
                       <p className="mt-0.5">{issue.message}</p>
                       {issue.fixAction && (
-                        <p className="text-xs opacity-80 mt-1">Tindakan: {issue.fixAction}</p>
+                        <p className="text-sm opacity-90 mt-1">Tindakan: {issue.fixAction}</p>
                       )}
                     </div>
                   </div>
@@ -3194,7 +3494,7 @@ export function StaffDashboard({
       {userModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 space-y-5 max-h-[90vh] overflow-y-auto">
-            <h3 className="font-display text-lg font-bold text-slate-900">
+            <h3 className="font-display text-xl font-bold text-slate-900">
               {editingUser
                 ? `Edit Data ${userModalRole === 'teacher' ? 'Guru' : 'Murid'}`
                 : `Tambah ${userModalRole === 'teacher' ? 'Guru' : 'Murid'} Baru`}
@@ -3202,19 +3502,19 @@ export function StaffDashboard({
 
             <form onSubmit={handleSaveUser} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap</label>
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">Nama Lengkap</label>
                 <input
                   type="text"
                   required
                   value={formFullName}
                   onChange={(e) => setFormFullName(e.target.value)}
                   placeholder="Nama lengkap beserta gelar / nama siswa"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                   Username {userModalRole === 'student' && '(Otomatis Acak / Bisa Diubah)'}
                 </label>
                 <div className="flex gap-2">
@@ -3224,7 +3524,7 @@ export function StaffDashboard({
                     value={formUsername}
                     onChange={(e) => setFormUsername(e.target.value)}
                     placeholder={userModalRole === 'teacher' ? 'cth: guru_ekonomi' : 'cth: SBP-4821'}
-                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-base font-mono text-slate-900"
                   />
                   {userModalRole === 'student' && (
                     <button
@@ -3236,7 +3536,7 @@ export function StaffDashboard({
                         );
                         setFormUsername(res.username);
                       }}
-                      className="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-slate-800 hover:bg-slate-50"
                     >
                       Acak
                     </button>
@@ -3246,10 +3546,10 @@ export function StaffDashboard({
 
               {userModalRole === 'teacher' && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  <label className="block text-sm font-semibold text-slate-800 mb-2">
                     Mata Pelajaran yang Diajar (Boleh lebih dari 1)
                   </label>
-                  <div className="flex flex-wrap gap-1.5 mb-2">
+                  <div className="flex flex-wrap gap-2 mb-2.5">
                     {Array.from(new Set([...subjectList, ...formSubjects])).map((subj) => {
                       const active = formSubjects.includes(subj);
                       return (
@@ -3263,10 +3563,10 @@ export function StaffDashboard({
                                 : [...formSubjects, subj]
                             )
                           }
-                          className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                          className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
                             active
                               ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
                           }`}
                         >
                           {subj}
@@ -3280,7 +3580,7 @@ export function StaffDashboard({
                       value={customSubjectInput}
                       onChange={(e) => setCustomSubjectInput(e.target.value)}
                       placeholder="Tambah mata pelajaran lain..."
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                     />
                     <button
                       type="button"
@@ -3291,7 +3591,7 @@ export function StaffDashboard({
                           setCustomSubjectInput('');
                         }
                       }}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold"
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-slate-800"
                     >
                       Tambah
                     </button>
@@ -3300,12 +3600,12 @@ export function StaffDashboard({
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label className="block text-sm font-semibold text-slate-800 mb-2">
                   {userModalRole === 'teacher'
                     ? 'Kelas yang Diajar (Boleh lebih dari 1)'
                     : 'Kelas Murid'}
                 </label>
-                <div className="flex flex-wrap gap-1.5 mb-2">
+                <div className="flex flex-wrap gap-2 mb-2.5">
                   {Array.from(new Set([...classList, ...formClasses])).map((cls) => {
                     const active = formClasses.includes(cls);
                     return (
@@ -3323,10 +3623,10 @@ export function StaffDashboard({
                             );
                           }
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                        className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
                           active
                             ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
                         }`}
                       >
                         {cls}
@@ -3340,7 +3640,7 @@ export function StaffDashboard({
                     value={customClassInput}
                     onChange={(e) => setCustomClassInput(e.target.value)}
                     placeholder="Tambah nama kelas lain (cth: XI-F1)..."
-                    className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                   />
                   <button
                     type="button"
@@ -3357,7 +3657,7 @@ export function StaffDashboard({
                         setCustomClassInput('');
                       }
                     }}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold"
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-slate-800"
                   >
                     Tambah
                   </button>
@@ -3368,14 +3668,14 @@ export function StaffDashboard({
                 <button
                   type="button"
                   onClick={() => setUserModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700"
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-sm sm:text-base font-medium text-slate-800"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={formSubmitting}
-                  className="px-5 py-2 rounded-lg bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  className="px-5 py-2 rounded-lg bg-slate-900 text-sm sm:text-base font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
                 >
                   {formSubmitting ? 'Menyimpan...' : 'Simpan'}
                 </button>
@@ -3394,6 +3694,9 @@ export function StaffDashboard({
         initialQuestion={editingQuestion}
         allowedSubjects={availableSubjects}
         allowedClasses={availableClasses}
+        defaultSemester={settings.activeSemester}
+        defaultAcademicYear={settings.activeAcademicYear}
+        academicYears={availableAcademicYears}
       />
 
       {/* WORD IMPORT MODAL */}
@@ -3403,6 +3706,9 @@ export function StaffDashboard({
         onImportConfirm={handleBulkWordImport}
         allowedSubjects={availableSubjects}
         allowedClasses={availableClasses}
+        defaultSemester={settings.activeSemester}
+        defaultAcademicYear={settings.activeAcademicYear}
+        academicYears={availableAcademicYears}
       />
 
       {/* BULK STUDENT EXCEL COPY-PASTE MODAL */}
@@ -3423,10 +3729,10 @@ export function StaffDashboard({
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
-                <h3 className="font-display text-lg font-bold text-slate-900">
+                <h3 className="font-display text-xl font-bold text-slate-900">
                   Kelola Kelas &amp; Mata Pelajaran (Tambah, Ubah &amp; Hapus)
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-sm text-slate-700 mt-1">
                   Perubahan nama kelas atau mata pelajaran otomatis memperbarui data guru, murid, bank soal, token, dan riwayat nilai terkait.
                 </p>
               </div>
@@ -3439,7 +3745,7 @@ export function StaffDashboard({
                   setEditingSubjectTarget(null);
                   setConfirmDeleteSubject(null);
                 }}
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -3449,10 +3755,10 @@ export function StaffDashboard({
               <button
                 type="button"
                 onClick={() => setManageTab('classes')}
-                className={`pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+                className={`pb-2.5 text-base font-semibold border-b-2 transition-colors cursor-pointer ${
                   manageTab === 'classes'
                     ? 'border-slate-900 text-slate-900'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Daftar Kelas ({classList.length})
@@ -3460,10 +3766,10 @@ export function StaffDashboard({
               <button
                 type="button"
                 onClick={() => setManageTab('subjects')}
-                className={`pb-2.5 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+                className={`pb-2.5 text-base font-semibold border-b-2 transition-colors cursor-pointer ${
                   manageTab === 'subjects'
                     ? 'border-slate-900 text-slate-900'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Daftar Mata Pelajaran ({subjectList.length})
@@ -3499,12 +3805,12 @@ export function StaffDashboard({
                     value={newClassNameInput}
                     onChange={(e) => setNewClassNameInput(e.target.value)}
                     placeholder="Tambah kelas baru (cth: XII-IPA-2)..."
-                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-base text-slate-900"
                   />
                   <button
                     type="submit"
                     disabled={classSubmitting || !newClassNameInput.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm sm:text-base font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                   >
                     <Plus className="h-4 w-4" /> Tambah
                   </button>
@@ -3525,7 +3831,7 @@ export function StaffDashboard({
                               type="text"
                               value={editingClassValue}
                               onChange={(e) => setEditingClassValue(e.target.value)}
-                              className="flex-1 min-w-[160px] rounded-lg border border-sky-400 px-3 py-1.5 text-sm font-semibold"
+                              className="flex-1 min-w-[160px] rounded-lg border border-sky-400 px-3 py-1.5 text-base font-semibold text-slate-900"
                             />
                             <button
                               type="button"
@@ -3546,14 +3852,14 @@ export function StaffDashboard({
                                   setClassSubmitting(false);
                                 }
                               }}
-                              className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+                              className="rounded-lg bg-sky-700 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
                             >
                               Simpan
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingClassTarget(null)}
-                              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+                              className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-sm font-medium text-slate-800"
                             >
                               Batal
                             </button>
@@ -3561,15 +3867,15 @@ export function StaffDashboard({
                         ) : (
                           <>
                             <div>
-                              <p className="text-sm font-bold text-slate-900">{cls}</p>
-                              <p className="text-[11px] text-slate-500">
+                              <p className="text-base font-bold text-slate-900">{cls}</p>
+                              <p className="text-xs sm:text-sm text-slate-600">
                                 {studentCnt} murid · {questionCnt} soal terdaftar
                               </p>
                             </div>
 
                             {isDeleting ? (
-                              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
-                                <span className="text-[11px] font-medium text-red-900">
+                              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                                <span className="text-xs sm:text-sm font-medium text-red-900">
                                   Hapus kelas ini beserta token &amp; soalnya?
                                 </span>
                                 <button
@@ -3594,14 +3900,14 @@ export function StaffDashboard({
                                       setClassSubmitting(false);
                                     }
                                   }}
-                                  className="rounded bg-red-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-800"
+                                  className="rounded bg-red-700 px-3 py-1 text-xs sm:text-sm font-semibold text-white hover:bg-red-800"
                                 >
                                   Ya, Hapus
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteClass(null)}
-                                  className="text-xs font-medium text-slate-700 px-1.5"
+                                  className="text-xs sm:text-sm font-medium text-slate-800 px-2"
                                 >
                                   Batal
                                 </button>
@@ -3615,9 +3921,9 @@ export function StaffDashboard({
                                     setEditingClassTarget(cls);
                                     setEditingClassValue(cls);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
                                 >
-                                  <Edit3 className="h-3.5 w-3.5" /> Ubah
+                                  <Edit3 className="h-4 w-4" /> Ubah
                                 </button>
                                 <button
                                   type="button"
@@ -3625,9 +3931,9 @@ export function StaffDashboard({
                                     setEditingClassTarget(null);
                                     setConfirmDeleteClass(cls);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" /> Hapus
+                                  <Trash2 className="h-4 w-4" /> Hapus
                                 </button>
                               </div>
                             )}
@@ -3637,7 +3943,7 @@ export function StaffDashboard({
                     );
                   })}
                   {classList.length === 0 && (
-                    <p className="p-6 text-center text-sm text-slate-500">
+                    <p className="p-6 text-center text-base text-slate-600">
                       Belum ada daftar kelas. Tambahkan kelas baru di atas.
                     </p>
                   )}
@@ -3672,12 +3978,12 @@ export function StaffDashboard({
                     value={newSubjectNameInput}
                     onChange={(e) => setNewSubjectNameInput(e.target.value)}
                     placeholder="Tambah mata pelajaran baru (cth: Sosiologi)..."
-                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+                    className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 text-base text-slate-900"
                   />
                   <button
                     type="submit"
                     disabled={subjectSubmitting || !newSubjectNameInput.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm sm:text-base font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                   >
                     <Plus className="h-4 w-4" /> Tambah
                   </button>
@@ -3698,7 +4004,7 @@ export function StaffDashboard({
                               type="text"
                               value={editingSubjectValue}
                               onChange={(e) => setEditingSubjectValue(e.target.value)}
-                              className="flex-1 min-w-[160px] rounded-lg border border-sky-400 px-3 py-1.5 text-sm font-semibold"
+                              className="flex-1 min-w-[160px] rounded-lg border border-sky-400 px-3 py-1.5 text-base font-semibold text-slate-900"
                             />
                             <button
                               type="button"
@@ -3719,14 +4025,14 @@ export function StaffDashboard({
                                   setSubjectSubmitting(false);
                                 }
                               }}
-                              className="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+                              className="rounded-lg bg-sky-700 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
                             >
                               Simpan
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingSubjectTarget(null)}
-                              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700"
+                              className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-sm font-medium text-slate-800"
                             >
                               Batal
                             </button>
@@ -3734,16 +4040,16 @@ export function StaffDashboard({
                         ) : (
                           <>
                             <div>
-                              <p className="text-sm font-bold text-slate-900">{subj}</p>
-                              <p className="text-[11px] text-slate-500">
+                              <p className="text-base font-bold text-slate-900">{subj}</p>
+                              <p className="text-xs sm:text-sm text-slate-600">
                                 {isAdmin ? `${teacherCnt} guru · ` : ''}
                                 {questionCnt} soal terdaftar
                               </p>
                             </div>
 
                             {isDeleting ? (
-                              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
-                                <span className="text-[11px] font-medium text-red-900">
+                              <div className="flex items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                                <span className="text-xs sm:text-sm font-medium text-red-900">
                                   Hapus mata pelajaran ini beserta token &amp; soalnya?
                                 </span>
                                 <button
@@ -3767,14 +4073,14 @@ export function StaffDashboard({
                                       setSubjectSubmitting(false);
                                     }
                                   }}
-                                  className="rounded bg-red-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-800"
+                                  className="rounded bg-red-700 px-3 py-1 text-xs sm:text-sm font-semibold text-white hover:bg-red-800"
                                 >
                                   Ya, Hapus
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteSubject(null)}
-                                  className="text-xs font-medium text-slate-700 px-1.5"
+                                  className="text-xs sm:text-sm font-medium text-slate-800 px-2"
                                 >
                                   Batal
                                 </button>
@@ -3788,9 +4094,9 @@ export function StaffDashboard({
                                     setEditingSubjectTarget(subj);
                                     setEditingSubjectValue(subj);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
                                 >
-                                  <Edit3 className="h-3.5 w-3.5" /> Ubah
+                                  <Edit3 className="h-4 w-4" /> Ubah
                                 </button>
                                 <button
                                   type="button"
@@ -3798,9 +4104,9 @@ export function StaffDashboard({
                                     setEditingSubjectTarget(null);
                                     setConfirmDeleteSubject(subj);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" /> Hapus
+                                  <Trash2 className="h-4 w-4" /> Hapus
                                 </button>
                               </div>
                             )}
@@ -3810,7 +4116,7 @@ export function StaffDashboard({
                     );
                   })}
                   {subjectList.length === 0 && (
-                    <p className="p-6 text-center text-sm text-slate-500">
+                    <p className="p-6 text-center text-base text-slate-600">
                       Belum ada daftar mata pelajaran. Tambahkan mata pelajaran baru di atas.
                     </p>
                   )}
@@ -3827,17 +4133,17 @@ export function StaffDashboard({
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
-                <h3 className="font-display text-lg font-bold text-slate-900">
+                <h3 className="font-display text-xl font-bold text-slate-900">
                   Penyimpanan Permanen &amp; Backup Data
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-sm text-slate-700 mt-1">
                   Data di Opsi Pengembang otomatis tersimpan ke paket Deploy, dan dicadangkan otomatis di browser ini agar tetap aman setiap kali ada pembaruan.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setBackupModalOpen(false)}
-                className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                className="text-sm font-semibold text-slate-700 hover:text-slate-900 px-2 py-1 rounded-lg hover:bg-slate-100"
               >
                 Tutup
               </button>
@@ -3846,31 +4152,31 @@ export function StaffDashboard({
             {latestSnapshot && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="font-mono text-lg font-bold text-slate-900">{latestSnapshot.users.length}</p>
-                  <p className="text-[11px] text-slate-500">Guru &amp; Murid</p>
+                  <p className="font-mono text-xl font-bold text-slate-900">{latestSnapshot.users.length}</p>
+                  <p className="text-xs sm:text-sm font-medium text-slate-700">Guru &amp; Murid</p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="font-mono text-lg font-bold text-slate-900">{latestSnapshot.questions.length}</p>
-                  <p className="text-[11px] text-slate-500">Butir Soal</p>
+                  <p className="font-mono text-xl font-bold text-slate-900">{latestSnapshot.questions.length}</p>
+                  <p className="text-xs sm:text-sm font-medium text-slate-700">Butir Soal</p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="font-mono text-lg font-bold text-slate-900">{latestSnapshot.tokens.length}</p>
-                  <p className="text-[11px] text-slate-500">Token Mapel</p>
+                  <p className="font-mono text-xl font-bold text-slate-900">{latestSnapshot.tokens.length}</p>
+                  <p className="text-xs sm:text-sm font-medium text-slate-700">Token Mapel</p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="font-mono text-lg font-bold text-slate-900">{latestSnapshot.examAttempts.length}</p>
-                  <p className="text-[11px] text-slate-500">Riwayat Ujian</p>
+                  <p className="font-mono text-xl font-bold text-slate-900">{latestSnapshot.examAttempts.length}</p>
+                  <p className="text-xs sm:text-sm font-medium text-slate-700">Riwayat Ujian</p>
                 </div>
               </div>
             )}
 
             {pendingVaultEntry && pendingVaultMissingCount > 0 && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
-                <div className="text-xs text-amber-950">
+                <div className="text-sm text-amber-950">
                   <p className="font-bold">
                     Ditemukan {pendingVaultMissingCount} data tersimpan di browser ini dari versi sebelumnya!
                   </p>
-                  <p className="mt-1 text-amber-800">
+                  <p className="mt-1 text-amber-900">
                     Klik tombol di bawah untuk menggabungkan data tersebut ke server yang aktif sekarang tanpa menghapus data baru.
                   </p>
                 </div>
@@ -3895,9 +4201,9 @@ export function StaffDashboard({
                         setRestoringBackup(false);
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" /> Pulihkan {pendingVaultMissingCount} Data Sekarang
+                    <RotateCcw className="h-4 w-4" /> Pulihkan {pendingVaultMissingCount} Data Sekarang
                   </button>
                   <button
                     type="button"
@@ -3905,7 +4211,7 @@ export function StaffDashboard({
                       setPendingVaultEntry(null);
                       setPendingVaultMissingCount(0);
                     }}
-                    className="text-xs font-semibold text-amber-900 hover:underline px-2 py-1"
+                    className="text-sm font-semibold text-amber-900 hover:underline px-2 py-1"
                   >
                     Abaikan
                   </button>
@@ -3914,8 +4220,8 @@ export function StaffDashboard({
             )}
 
             <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-              <p className="text-xs font-bold text-slate-800">Transfer / Cadangkan File (.json)</p>
-              <p className="text-xs text-slate-500">
+              <p className="text-sm sm:text-base font-bold text-slate-900">Transfer / Cadangkan File (.json)</p>
+              <p className="text-sm text-slate-700">
                 Gunakan file backup ini untuk memindahkan seluruh data (Guru, Murid, Soal, Token, dan Nilai) antara mode Pengembang dan aplikasi Deploy, atau menyimpannya sebagai arsip aman.
               </p>
 
@@ -3932,13 +4238,13 @@ export function StaffDashboard({
                       showToast('ok', 'File backup (.json) berhasil diunduh.');
                     }
                   }}
-                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" /> Unduh Backup (.json)
+                  <Download className="h-4 w-4" /> Unduh Backup (.json)
                 </button>
 
-                <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
-                  <Upload className="h-3.5 w-3.5" />
+                <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer">
+                  <Upload className="h-4 w-4" />
                   {restoringBackup ? 'Memulihkan...' : 'Pulihkan dari File (.json)'}
                   <input
                     type="file"
@@ -3976,7 +4282,7 @@ export function StaffDashboard({
                 </label>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-slate-600 pt-1">
+              <label className="flex items-center gap-2 text-sm text-slate-700 pt-1">
                 <input
                   type="checkbox"
                   checked={overwriteOnManualImport}
@@ -3990,13 +4296,13 @@ export function StaffDashboard({
             {isAdmin && serverMeta && (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-slate-900">
+                  <p className="text-sm font-bold text-slate-900">
                     Status Hosting &amp; Konfigurasi Vercel
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`text-[11px] font-semibold ${
-                        serverMeta.hasPersistentStorage ? 'text-emerald-700' : 'text-amber-700'
+                      className={`text-xs sm:text-sm font-semibold ${
+                        serverMeta.hasPersistentStorage ? 'text-emerald-800' : 'text-amber-800'
                       }`}
                     >
                       {serverMeta.hasPersistentStorage
@@ -4005,10 +4311,10 @@ export function StaffDashboard({
                           : 'Disk Lokal Aktif (Permanen)'
                         : 'Database Cloud Belum Terhubung'}
                     </span>
-                    <span className="text-slate-300">·</span>
+                    <span className="text-slate-400">·</span>
                     <span
-                      className={`text-[11px] font-semibold ${
-                        serverMeta.hasSessionSecret ? 'text-emerald-700' : 'text-amber-700'
+                      className={`text-xs sm:text-sm font-semibold ${
+                        serverMeta.hasSessionSecret ? 'text-emerald-800' : 'text-amber-800'
                       }`}
                     >
                       {serverMeta.hasSessionSecret
@@ -4018,7 +4324,7 @@ export function StaffDashboard({
                   </div>
                 </div>
 
-                <p className="text-xs text-slate-600">
+                <p className="text-sm text-slate-700">
                   Mode server:{' '}
                   <strong className="text-slate-900">
                     {serverMeta.isServerless
@@ -4030,7 +4336,7 @@ export function StaffDashboard({
                 </p>
 
                 {serverMeta.isServerless && !serverMeta.hasPersistentStorage && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-950 space-y-1.5 leading-relaxed">
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs sm:text-sm text-amber-950 space-y-1.5 leading-relaxed">
                     <p className="font-bold">Cara Membuat Hapus &amp; Edit Data Permanen di Vercel (Gratis, Tanpa Coding):</p>
                     <ol className="list-decimal pl-4 space-y-1">
                       <li>
@@ -4064,21 +4370,21 @@ export function StaffDashboard({
                       navigator.clipboard?.writeText(secret);
                       showToast('ok', 'Kunci acak SESSION_SECRET dibuat dan disalin ke clipboard.');
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-100 cursor-pointer"
                   >
-                    <Copy className="h-3.5 w-3.5" /> Buat &amp; Salin Kunci SESSION_SECRET Acak
+                    <Copy className="h-4 w-4" /> Buat &amp; Salin Kunci SESSION_SECRET Acak
                   </button>
 
                   {generatedSessionSecret && (
-                    <div className="rounded-lg border border-slate-300 bg-white p-2.5 text-[11px] font-mono text-slate-800 break-all">
+                    <div className="rounded-lg border border-slate-300 bg-white p-3 text-xs sm:text-sm font-mono text-slate-900 break-all">
                       {generatedSessionSecret}
                     </div>
                   )}
 
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
                     Untuk kunci sesi Vercel: buka Dashboard Vercel proyek Anda → <strong>Settings</strong> →{' '}
                     <strong>Environment Variables</strong> → tambahkan Name{' '}
-                    <span className="font-mono text-slate-800">SESSION_SECRET</span> dengan Value kunci acak di atas, lalu lakukan <strong>Redeploy</strong>.
+                    <span className="font-mono text-slate-900">SESSION_SECRET</span> dengan Value kunci acak di atas, lalu lakukan <strong>Redeploy</strong>.
                   </p>
                 </div>
               </div>
@@ -4090,18 +4396,18 @@ export function StaffDashboard({
       {bulkDeleteModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4">
-            <h3 className="font-display text-lg font-bold text-slate-900">
+            <h3 className="font-display text-xl font-bold text-slate-900">
               Konfirmasi Hapus Massal
             </h3>
-            <p className="text-sm text-slate-600">
-              Anda akan menghapus <strong>{bulkDeleteModal.label}</strong> secara permanen. Tindakan ini tidak dapat dibatalkan.
+            <p className="text-base text-slate-700">
+              Anda akan menghapus <strong className="text-slate-900">{bulkDeleteModal.label}</strong> secara permanen. Tindakan ini tidak dapat dibatalkan.
             </p>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 disabled={bulkBusy}
                 onClick={() => setBulkDeleteModal(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm sm:text-base font-medium text-slate-800 hover:bg-slate-50"
               >
                 Batal
               </button>
@@ -4109,7 +4415,7 @@ export function StaffDashboard({
                 type="button"
                 disabled={bulkBusy}
                 onClick={handleConfirmBulkDelete}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-700 text-sm sm:text-base font-semibold text-white hover:bg-red-800 disabled:opacity-60"
               >
                 <Trash2 className="h-4 w-4" />
                 {bulkBusy ? 'Menghapus...' : 'Ya, Hapus Permanen'}
@@ -4123,16 +4429,16 @@ export function StaffDashboard({
       {moveStudentsModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4">
-            <h3 className="font-display text-lg font-bold text-slate-900">
+            <h3 className="font-display text-xl font-bold text-slate-900">
               Pindah Kelas Murid
             </h3>
-            <p className="text-sm text-slate-600">
+            <p className="text-base text-slate-700">
               {moveStudentsModal.singleName
                 ? `Pindahkan murid ${moveStudentsModal.singleName} ke kelas tujuan:`
                 : `Pindahkan ${moveStudentsModal.ids.length} murid terpilih ke kelas tujuan:`}
             </p>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                 Kelas Tujuan
               </label>
               <select
@@ -4142,7 +4448,7 @@ export function StaffDashboard({
                     prev ? { ...prev, targetClass: e.target.value } : null
                   )
                 }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900 bg-white"
               >
                 {availableClasses.map((c) => (
                   <option key={c} value={c}>
@@ -4156,7 +4462,7 @@ export function StaffDashboard({
                 type="button"
                 disabled={bulkBusy}
                 onClick={() => setMoveStudentsModal(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm sm:text-base font-medium text-slate-800 hover:bg-slate-50"
               >
                 Batal
               </button>
@@ -4164,7 +4470,7 @@ export function StaffDashboard({
                 type="button"
                 disabled={bulkBusy || !moveStudentsModal.targetClass}
                 onClick={handleConfirmMoveStudents}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 text-sm sm:text-base font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
               >
                 <ArrowRightLeft className="h-4 w-4" />
                 {bulkBusy ? 'Memindahkan...' : 'Pindahkan Sekarang'}
@@ -4178,16 +4484,16 @@ export function StaffDashboard({
       {moveQuestionsModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4">
-            <h3 className="font-display text-lg font-bold text-slate-900">
+            <h3 className="font-display text-xl font-bold text-slate-900">
               Pindah Mata Pelajaran &amp; Kelas Soal
             </h3>
-            <p className="text-sm text-slate-600">
+            <p className="text-base text-slate-700">
               Target yang dipindahkan:{' '}
-              <strong>{moveQuestionsModal.sourceLabel || `${moveQuestionsModal.ids.length} soal`}</strong>.
+              <strong className="text-slate-900">{moveQuestionsModal.sourceLabel || `${moveQuestionsModal.ids.length} soal`}</strong>.
             </p>
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                   Mata Pelajaran Tujuan
                 </label>
                 <select
@@ -4197,7 +4503,7 @@ export function StaffDashboard({
                       prev ? { ...prev, targetSubject: e.target.value } : null
                     )
                   }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900 bg-white"
                 >
                   <option value="">(Pertahankan Mata Pelajaran Saat Ini)</option>
                   {availableSubjects.map((s) => (
@@ -4208,8 +4514,8 @@ export function StaffDashboard({
                 </select>
               </div>
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-sm font-semibold text-slate-800">
                     Kelas Tujuan (Opsional · Bisa Pilih 1 atau Lebih)
                   </label>
                   {moveQuestionsModal.targetClasses.length > 0 && (
@@ -4220,13 +4526,13 @@ export function StaffDashboard({
                           prev ? { ...prev, targetClasses: [] } : null
                         )
                       }
-                      className="text-[11px] font-medium text-slate-500 hover:underline"
+                      className="text-xs sm:text-sm font-medium text-slate-700 hover:underline"
                     >
                       Pertahankan Kelas Saat Ini
                     </button>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   {availableClasses.map((c) => {
                     const selected = moveQuestionsModal.targetClasses.includes(c);
                     return (
@@ -4245,10 +4551,10 @@ export function StaffDashboard({
                             };
                           })
                         }
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                        className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition-colors ${
                           selected
                             ? 'bg-sky-700 border-sky-700 text-white'
-                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                            : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
                         }`}
                       >
                         {selected ? `✓ Kelas ${c}` : `Kelas ${c}`}
@@ -4256,11 +4562,52 @@ export function StaffDashboard({
                     );
                   })}
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-xs sm:text-sm text-slate-600 mt-1.5">
                   {moveQuestionsModal.targetClasses.length === 0
                     ? 'Tidak dipilih = kelas masing-masing soal saat ini tetap dipertahankan.'
                     : `Soal akan diberikan ke kelas: ${moveQuestionsModal.targetClasses.join(', ')}.`}
                 </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                    Semester Tujuan (Opsional)
+                  </label>
+                  <select
+                    value={moveQuestionsModal.targetSemester || ''}
+                    onChange={(e) =>
+                      setMoveQuestionsModal((prev) =>
+                        prev ? { ...prev, targetSemester: e.target.value as '' | SemesterType } : null
+                      )
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                  >
+                    <option value="">(Pertahankan Semester Saat Ini)</option>
+                    <option value="Ganjil">Semester Ganjil (ASAS)</option>
+                    <option value="Genap">Semester Genap (ASAT)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                    Tahun Ajaran Tujuan (Opsional)
+                  </label>
+                  <select
+                    value={moveQuestionsModal.targetAcademicYear || ''}
+                    onChange={(e) =>
+                      setMoveQuestionsModal((prev) =>
+                        prev ? { ...prev, targetAcademicYear: e.target.value } : null
+                      )
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                  >
+                    <option value="">(Pertahankan Tahun Ajaran Saat Ini)</option>
+                    {availableAcademicYears.map((y) => (
+                      <option key={y} value={y}>
+                        TA {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
@@ -4268,7 +4615,7 @@ export function StaffDashboard({
                 type="button"
                 disabled={bulkBusy}
                 onClick={() => setMoveQuestionsModal(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm sm:text-base font-medium text-slate-800 hover:bg-slate-50"
               >
                 Batal
               </button>
@@ -4277,10 +4624,12 @@ export function StaffDashboard({
                 disabled={
                   bulkBusy ||
                   (!moveQuestionsModal.targetSubject &&
-                    moveQuestionsModal.targetClasses.length === 0)
+                    moveQuestionsModal.targetClasses.length === 0 &&
+                    !moveQuestionsModal.targetSemester &&
+                    !moveQuestionsModal.targetAcademicYear)
                 }
                 onClick={handleConfirmMoveQuestions}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-700 text-sm font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0B3B8C] text-sm sm:text-base font-semibold text-white hover:bg-[#082D6B] disabled:opacity-60"
               >
                 <ArrowRightLeft className="h-4 w-4" />
                 {bulkBusy ? 'Memindahkan...' : 'Pindahkan Soal'}
@@ -4294,17 +4643,17 @@ export function StaffDashboard({
       {assignClassesModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4">
-            <h3 className="font-display text-lg font-bold text-slate-900">
+            <h3 className="font-display text-xl font-bold text-slate-900">
               Pilih Kelas yang Diberikan Soal
             </h3>
-            <p className="text-sm text-slate-600">
+            <p className="text-base text-slate-700">
               Atur kelas penerima untuk{' '}
-              <strong>{assignClassesModal.sourceLabel || `${assignClassesModal.ids.length} soal`}</strong>.
+              <strong className="text-slate-900">{assignClassesModal.sourceLabel || `${assignClassesModal.ids.length} soal`}</strong>.
               Anda dapat memilih lebih dari 1 kelas (misalnya XA dan XB untuk token Kelas X yang sama).
             </p>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
+                <label className="text-sm font-semibold text-slate-800">
                   Pilih Kelas Penerima Soal (Minimal 1)
                 </label>
                 <button
@@ -4322,7 +4671,7 @@ export function StaffDashboard({
                         : null
                     )
                   }
-                  className="text-[11px] font-semibold text-sky-700 hover:underline"
+                  className="text-xs sm:text-sm font-semibold text-sky-700 hover:underline"
                 >
                   {assignClassesModal.targetClasses.length === availableClasses.length
                     ? 'Pilih 1 Saja'
@@ -4349,10 +4698,10 @@ export function StaffDashboard({
                           };
                         })
                       }
-                      className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                      className={`px-3.5 py-2 rounded-lg text-sm font-semibold border transition-colors ${
                         selected
                           ? 'bg-emerald-700 border-emerald-700 text-white'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                          : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
                       }`}
                     >
                       {selected ? `✓ Kelas ${c}` : `Kelas ${c}`}
@@ -4366,7 +4715,7 @@ export function StaffDashboard({
                 type="button"
                 disabled={bulkBusy}
                 onClick={() => setAssignClassesModal(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm sm:text-base font-medium text-slate-800 hover:bg-slate-50"
               >
                 Batal
               </button>
@@ -4374,7 +4723,7 @@ export function StaffDashboard({
                 type="button"
                 disabled={bulkBusy || assignClassesModal.targetClasses.length === 0}
                 onClick={handleConfirmAssignClasses}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 text-sm sm:text-base font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
               >
                 <CheckCircle2 className="h-4 w-4" />
                 {bulkBusy ? 'Menyimpan...' : 'Simpan Kelas Soal'}

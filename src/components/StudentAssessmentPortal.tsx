@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Award,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -15,21 +14,30 @@ import {
   LogOut,
   RotateCcw,
   ShieldAlert,
-  ShieldCheck,
   Wifi,
   X,
 } from 'lucide-react';
 import type {
+  AssessmentSettings,
   BSStatement,
   ExamAttempt,
   MatchingStatement,
   QuestionChartConfig,
   QuestionOption,
   QuestionType,
+  SemesterType,
   StudentAnswerRecord,
   UserAccount,
 } from '../types';
-import { DEFAULT_CLASSES, QUESTION_TYPE_LABELS } from '../types';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  DEFAULT_CLASSES,
+  DEFAULT_SEMESTER,
+  QUESTION_TYPE_LABELS,
+  getAssessmentResultTitle,
+  getAssessmentShortTitle,
+  getAssessmentTitle,
+} from '../types';
 import { ApiError, apiFetch, detectDeviceType, useRealtimeWebSocket } from '../utils/api';
 import {
   computeGradePredicate,
@@ -38,6 +46,7 @@ import {
   downloadStudentResultPdf,
   formatAttemptDurationUsed,
 } from '../utils/exportPdfAndSheet';
+import { DualLogoMark } from './DualLogoMark';
 import { RichQuestionRenderer } from './RichQuestionRenderer';
 
 interface StudentQuestionView {
@@ -56,12 +65,16 @@ interface StudentQuestionView {
 interface CompletedSubjectGroup {
   subject: string;
   className: string;
+  semester?: SemesterType;
+  academicYear?: string;
   attempts: ExamAttempt[];
 }
 
 interface StudentAssessmentPortalProps {
   token: string;
   currentUser: UserAccount;
+  assessmentSettings?: AssessmentSettings;
+  onSettingsUpdated?: (settings: AssessmentSettings) => void;
   onLogout: () => void;
   onSessionExpired?: (reason?: string) => void;
 }
@@ -76,12 +89,19 @@ function formatSeconds(sec: number): string {
 export function StudentAssessmentPortal({
   token,
   currentUser,
+  assessmentSettings,
+  onSettingsUpdated,
   onLogout,
   onSessionExpired,
 }: StudentAssessmentPortalProps) {
   const [phase, setPhase] = useState<'loading' | 'entry' | 'exam' | 'result'>('loading');
   const onSessionExpiredRef = useRef(onSessionExpired);
   onSessionExpiredRef.current = onSessionExpired;
+  const onSettingsUpdatedRef = useRef(onSettingsUpdated);
+  onSettingsUpdatedRef.current = onSettingsUpdated;
+
+  const activeSemester = assessmentSettings?.activeSemester || DEFAULT_SEMESTER;
+  const activeAcademicYear = assessmentSettings?.activeAcademicYear || DEFAULT_ACADEMIC_YEAR;
 
   // Entry Form State
   const defaultUserClass = currentUser.classes[0] || DEFAULT_CLASSES[0] || 'XA';
@@ -91,7 +111,6 @@ export function StudentAssessmentPortal({
   const [tokenCode, setTokenCode] = useState('');
   const [entryError, setEntryError] = useState('');
   const [submittingEntry, setSubmittingEntry] = useState(false);
-  const [entryLogoFailed, setEntryLogoFailed] = useState(false);
 
   const [serverClasses, setServerClasses] = useState<string[]>(DEFAULT_CLASSES);
   const [remedialEntryNotice, setRemedialEntryNotice] = useState<{
@@ -173,8 +192,20 @@ export function StudentAssessmentPortal({
   indexRef.current = currentIndex;
   isOnlineRef.current = isOnline;
 
-  // Keep WebSocket connected for real-time online presence
-  useRealtimeWebSocket(token, () => {});
+  // Keep WebSocket connected for real-time online presence & period updates
+  useRealtimeWebSocket(token, (evt) => {
+    if (evt.type === 'sync:updated' && evt.area === 'settings') {
+      apiFetch<{ settings: AssessmentSettings }>('/api/settings/public', null)
+        .then((res) => {
+          if (res.settings && onSettingsUpdatedRef.current) {
+            onSettingsUpdatedRef.current(res.settings);
+          }
+        })
+        .catch(() => {
+          // ignore
+        });
+    }
+  });
 
   const saveDraftLocally = useCallback(
     (
@@ -312,12 +343,16 @@ export function StudentAssessmentPortal({
             completedGroups?: CompletedSubjectGroup[];
             questions?: StudentQuestionView[];
             availableClasses?: string[];
+            settings?: AssessmentSettings;
           }>('/api/exam/active', token),
           apiFetch<{ classes: string[] }>('/api/classes', token).catch(() => ({
             classes: DEFAULT_CLASSES,
           })),
         ]);
         if (!active) return;
+        if (res.settings && onSettingsUpdatedRef.current) {
+          onSettingsUpdatedRef.current(res.settings);
+        }
         const dynamicClasses =
           clsRes.classes && clsRes.classes.length > 0
             ? clsRes.classes
@@ -1130,7 +1165,7 @@ export function StudentAssessmentPortal({
   if (phase === 'loading') {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <p className="text-sm font-medium text-slate-600">Memuat data asesmen siswa...</p>
+        <p className="text-base font-semibold text-slate-700">Memuat data asesmen siswa...</p>
       </div>
     );
   }
@@ -1141,17 +1176,29 @@ export function StudentAssessmentPortal({
       currentUser.classes && currentUser.classes.length > 0
         ? currentUser.classes
         : serverClasses;
+    const dynamicTitle = getAssessmentTitle(activeSemester);
 
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-4">
-          <div className="max-w-6xl mx-auto flex items-center justify-between gap-6">
-            <span className="font-display text-lg font-bold text-slate-900">
-              SMAN 1 Batudaa Pantai
-            </span>
-            <div className="flex items-center gap-3 text-xs text-slate-600">
+      <div className="min-h-screen bg-[#F4F7FC] flex flex-col">
+        <header className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white border-b-4 border-[#F5B800] px-4 sm:px-6 py-3.5 shadow-sm">
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <DualLogoMark size="sm" surface="dark" />
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                  Provinsi Gorontalo
+                </p>
+                <span className="font-display text-lg sm:text-xl font-bold text-white">
+                  SMAN 1 Batudaa Pantai
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-sm text-blue-100">
+              <span className="rounded-lg bg-white/10 border border-white/20 px-3 py-1.5 font-semibold text-white">
+                Semester {activeSemester} · TA {activeAcademicYear}
+              </span>
               <span>
-                Akun: <strong className="font-mono text-slate-900">{currentUser.username}</strong>
+                Akun: <strong className="font-mono text-amber-200">{currentUser.username}</strong>
               </span>
               {completedGroups.length > 0 && (
                 <button
@@ -1166,17 +1213,17 @@ export function StudentAssessmentPortal({
                     setWindowBlurred(false);
                     setPhase('result');
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B800] px-3.5 py-2 font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
                 >
-                  <FileText className="h-3.5 w-3.5" /> Lihat Nilai &amp; PDF ({completedGroups.length})
+                  <FileText className="h-4 w-4" /> Lihat Hasil &amp; PDF ({completedGroups.length})
                 </button>
               )}
               <button
                 type="button"
                 onClick={onLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3.5 py-2 font-semibold text-white hover:bg-white/20 cursor-pointer"
               >
-                <LogOut className="h-3.5 w-3.5" /> Keluar
+                <LogOut className="h-4 w-4" /> Keluar
               </button>
             </div>
           </div>
@@ -1185,73 +1232,69 @@ export function StudentAssessmentPortal({
         <main className="flex-1 flex items-center justify-center p-6 md:p-10">
           <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
             {/* Institutional Brief Card */}
-            <section className="lg:col-span-6 bg-slate-900 text-white rounded-2xl p-8 md:p-10 flex flex-col justify-between">
+            <section className="lg:col-span-6 bg-gradient-to-br from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white rounded-2xl border-b-4 border-[#F5B800] shadow-lg p-8 md:p-10 flex flex-col justify-between">
               <div>
-                <div className="flex items-center gap-4 mb-8">
-                  {!entryLogoFailed ? (
-                    <img
-                      src="/src/assets/images/school_emblem_batudaa_1796278720127.jpg"
-                      alt="Logo SMAN 1 Batudaa Pantai"
-                      referrerPolicy="no-referrer"
-                      onError={() => setEntryLogoFailed(true)}
-                      className="h-16 w-16 rounded-xl object-cover bg-white p-1 shrink-0"
-                    />
-                  ) : (
-                    <div className="h-16 w-16 rounded-xl bg-sky-600 flex items-center justify-center shrink-0">
-                      <ShieldCheck className="h-8 w-8 text-white" />
-                    </div>
-                  )}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-7">
+                  <DualLogoMark size="lg" surface="dark" />
                   <div>
-                    <p className="text-xs font-medium tracking-wide text-sky-300">
-                      Kabupaten Gorontalo · Media Asesmen Digital
+                    <p className="text-sm font-bold tracking-wide text-amber-300">
+                      Provinsi Gorontalo · SMAN 1 Batudaa Pantai
                     </p>
-                    <h1 className="font-display text-2xl md:text-3xl font-bold tracking-tight text-white">
-                      Media Asesmen Interaktif TKA
+                    <h1 className="font-display text-2xl md:text-3xl font-extrabold tracking-tight text-white mt-0.5 leading-snug">
+                      {dynamicTitle}
                     </h1>
+                    <p className="text-sm font-semibold text-blue-100 mt-1">
+                      Tahun Ajaran {activeAcademicYear}
+                    </p>
                   </div>
                 </div>
 
-                <p className="text-slate-300 text-base leading-relaxed max-w-xl mb-8">
-                  Platform evaluasi akademik terpadu SMAN 1 Batudaa Pantai dengan format soal Tes Kemampuan Akademik (TKA), pemantauan peserta secara langsung di seluruh perangkat dan papan interaktif digital, serta rekap nilai permanen.
+                <p className="text-blue-50 text-base md:text-lg leading-relaxed max-w-xl mb-8">
+                  Platform evaluasi akademik terpadu SMAN 1 Batudaa Pantai untuk pelaksanaan {dynamicTitle} dengan pemantauan peserta secara langsung dan rekap hasil nilai permanen.
                 </p>
 
-                <div className="border-t border-slate-800 pt-6">
+                <div className="border-t border-white/20 pt-6">
                   <div>
-                    <p className="text-sm font-semibold text-white">Peserta Didik</p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      Soal &amp; opsi acak, lanjut otomatis saat terputus, remedial, &amp; kartu PDF.
+                    <p className="text-base font-bold text-amber-300">Peserta Didik</p>
+                    <p className="text-sm text-blue-100 mt-1">
+                      Soal &amp; opsi acak, lanjut otomatis saat terputus, remedial, &amp; dokumen hasil PDF resmi.
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="mt-8 pt-5 border-t border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-400">
-                <span>6 Bentuk Soal TKA</span>
-                <span aria-hidden="true">·</span>
+              <div className="mt-8 pt-5 border-t border-white/20 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-blue-100">
+                <span>6 Bentuk Soal Asesmen</span>
+                <span className="text-amber-300" aria-hidden="true">·</span>
                 <span>Anti Copy-Paste &amp; Screenshot</span>
-                <span aria-hidden="true">·</span>
+                <span className="text-amber-300" aria-hidden="true">·</span>
                 <span>Batas 3x Keluar Tab</span>
-                <span aria-hidden="true">·</span>
-                <span>Canva Sheet Export</span>
+                <span className="text-amber-300" aria-hidden="true">·</span>
+                <span>Hasil Asesmen Resmi</span>
               </div>
             </section>
 
             {/* Right Student Data & Token Entry Card */}
-            <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 flex flex-col justify-center">
-              <div>
-                <p className="text-xs font-semibold text-sky-700">Portal Peserta Didik · TKA</p>
-                <h2 className="font-display text-2xl font-bold text-slate-900 mt-1">
-                  {remedialEntryNotice
-                    ? `Masuk Kembali dengan Token — Status Remedial ${remedialEntryNotice.nextRemedialNum}`
-                    : 'Pengisian Data & Token Mata Pelajaran'}
-                </h2>
-                <p className="text-sm text-slate-500 mt-1">
-                  Masukkan token terbaru yang diberikan Guru atau Admin mata pelajaran.
-                </p>
+            <section className="lg:col-span-6 bg-white border border-blue-200/80 shadow-lg rounded-2xl p-6 sm:p-8 space-y-5 flex flex-col justify-center">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+                <div>
+                  <p className="text-sm font-bold text-[#4A3880]">
+                    Portal Peserta Didik · Semester {activeSemester} ({activeAcademicYear})
+                  </p>
+                  <h2 className="font-display text-2xl font-bold text-[#0B3B8C] mt-1">
+                    {remedialEntryNotice
+                      ? `Masuk Kembali dengan Token — Status Remedial ${remedialEntryNotice.nextRemedialNum}`
+                      : 'Pengisian Data & Token Mata Pelajaran'}
+                  </h2>
+                  <p className="text-base text-slate-700 mt-1">
+                    Masukkan token terbaru yang diberikan Guru atau Admin mata pelajaran.
+                  </p>
+                </div>
+                <DualLogoMark size="sm" surface="light" />
               </div>
 
               {remedialEntryNotice && (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 space-y-1">
                   <p className="font-bold">
                     Rekap {remedialEntryNotice.attemptLabel} ({remedialEntryNotice.subject} · Skor:{' '}
                     {remedialEntryNotice.score.toFixed(1)}) Sudah Tersimpan
@@ -1264,30 +1307,30 @@ export function StudentAssessmentPortal({
               )}
 
               {entryError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-base font-medium text-red-900">
                   {entryError}
                 </div>
               )}
 
               <form onSubmit={handleEnterExam} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap</label>
+                  <label className="block text-sm font-bold text-slate-800 mb-1.5">Nama Lengkap</label>
                   <input
                     type="text"
                     required
                     value={studentName}
                     onChange={(e) => setStudentName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm"
+                    className="w-full rounded-lg border-2 border-slate-300 px-3.5 py-3 text-base font-medium text-slate-900 focus:border-[#0052CC] focus:outline-none"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Kelas</label>
+                    <label className="block text-sm font-bold text-slate-800 mb-1.5">Kelas</label>
                     <select
                       value={className}
                       onChange={(e) => setClassName(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
+                      className="w-full rounded-lg border-2 border-slate-300 px-3.5 py-3 text-base font-medium text-slate-900 bg-white focus:border-[#0052CC] focus:outline-none"
                     >
                       {classOptions.map((c) => (
                         <option key={c} value={c}>
@@ -1297,24 +1340,24 @@ export function StudentAssessmentPortal({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor Absen</label>
+                    <label className="block text-sm font-bold text-slate-800 mb-1.5">Nomor Absen</label>
                     <input
                       type="text"
                       required
                       value={absentNumber}
                       onChange={(e) => setAbsentNumber(e.target.value)}
                       placeholder="Contoh: 07"
-                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm font-mono"
+                      className="w-full rounded-lg border-2 border-slate-300 px-3.5 py-3 text-base font-mono font-semibold text-slate-900 focus:border-[#0052CC] focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-sm font-bold text-slate-800 mb-1.5">
                     Token Mata Pelajaran
                   </label>
                   <div className="relative">
-                    <KeyRound className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <KeyRound className="h-5 w-5 text-[#0B3B8C] absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       required
@@ -1323,13 +1366,13 @@ export function StudentAssessmentPortal({
                         setTokenCode(e.target.value.replace(/[\s\u200B-\u200D\uFEFF-]+/g, '').toUpperCase())
                       }
                       placeholder="Masukkan 6 digit token dari Guru / Admin"
-                      className="w-full rounded-lg border border-slate-300 pl-10 pr-4 py-2.5 text-sm font-mono uppercase tracking-widest"
+                      className="w-full rounded-lg border-2 border-slate-300 pl-11 pr-4 py-3 text-lg font-mono font-bold uppercase tracking-widest text-slate-900 focus:border-[#0052CC] focus:outline-none"
                     />
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 space-y-1">
-                  <p className="font-semibold text-slate-800">Ketentuan Pelaksanaan Asesmen TKA:</p>
+                <div className="rounded-xl bg-blue-50/60 border border-blue-200 p-4 text-sm text-slate-800 space-y-1.5 leading-relaxed">
+                  <p className="font-bold text-[#0B3B8C]">Ketentuan Pelaksanaan {dynamicTitle}:</p>
                   <p>• Soal dan pilihan jawaban diacak berbeda untuk setiap peserta didik.</p>
                   <p>• Durasi waktu tes berlaku untuk keseluruhan soal sesuai pengaturan Guru/Admin.</p>
                   <p>• Menyetel Wi-Fi / data yang terputus lewat Panel Pengaturan Cepat (Quick Settings) atau Pengaturan Ponsel (izin Setel Wi-Fi 45 detik) tidak dianggap pelanggaran.</p>
@@ -1340,9 +1383,9 @@ export function StudentAssessmentPortal({
                 <button
                   type="submit"
                   disabled={submittingEntry}
-                  className="w-full rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                  className="w-full rounded-lg bg-[#0B3B8C] hover:bg-[#0052CC] border-b-2 border-[#F5B800] px-5 py-3.5 text-base font-bold text-white disabled:opacity-60 cursor-pointer transition-colors"
                 >
-                  {submittingEntry ? 'Memeriksa Token...' : 'Mulai Mengerjakan Soal TKA'}
+                  {submittingEntry ? 'Memeriksa Token...' : 'Mulai Mengerjakan Soal'}
                 </button>
               </form>
             </section>
@@ -1352,22 +1395,38 @@ export function StudentAssessmentPortal({
     );
   }
 
-  // ---------- PHASE 3: SERTIFIKAT & TRANSKRIP NILAI TERPADU (TERSEDIA SAAT LOGIN KEMBALI) ----------
+  // ---------- PHASE 3: HASIL ASESMEN & TRANSKRIP NILAI TERPADU (TERSEDIA SAAT LOGIN KEMBALI) ----------
   if (phase === 'result' && attempt) {
     const activeGroup =
       completedGroups.find(
+        (g) =>
+          g.subject === attempt.subject &&
+          g.className === attempt.className &&
+          (g.semester || DEFAULT_SEMESTER) === (attempt.semester || DEFAULT_SEMESTER) &&
+          (g.academicYear || DEFAULT_ACADEMIC_YEAR) === (attempt.academicYear || DEFAULT_ACADEMIC_YEAR)
+      ) ||
+      completedGroups.find(
         (g) => g.subject === attempt.subject && g.className === attempt.className
-      ) || null;
+      ) ||
+      null;
     const displayAttempts = activeGroup ? activeGroup.attempts : allAttempts;
     const sortedAttempts = [...displayAttempts].sort((a, b) => a.attemptNumber - b.attemptNumber);
     const latestAttempt = sortedAttempts[sortedAttempts.length - 1] || attempt;
+
+    const resultSemester = latestAttempt.semester || activeSemester;
+    const resultAcademicYear = latestAttempt.academicYear || activeAcademicYear;
+    const resultTitle = getAssessmentResultTitle(resultSemester);
+    const assessmentTitle = getAssessmentTitle(resultSemester);
 
     const isPassed = latestAttempt.score >= 70;
     const isTerminatedCheat = latestAttempt.status === 'terminated_cheat';
     const canRemedial = isTerminatedCheat && latestAttempt.attemptNumber < 4;
     const predicate = computeGradePredicate(latestAttempt.score);
     const latestCompletion = describeAttemptCompletion(latestAttempt);
-    const certNumber = `SERT-TKA/${new Date().getFullYear()}/${latestAttempt.id.slice(-6).toUpperCase()}`;
+    const docPrefix = resultSemester === 'Genap' ? 'ASAT' : 'ASAS';
+    const docNumber = `HASIL-${docPrefix}/${resultAcademicYear.replace(/\//g, '-')}/${latestAttempt.id
+      .slice(-6)
+      .toUpperCase()}`;
 
     const transcriptGroups: CompletedSubjectGroup[] =
       completedGroups.length > 0
@@ -1376,6 +1435,8 @@ export function StudentAssessmentPortal({
             {
               subject: latestAttempt.subject,
               className: latestAttempt.className,
+              semester: resultSemester,
+              academicYear: resultAcademicYear,
               attempts: sortedAttempts,
             },
           ];
@@ -1395,14 +1456,22 @@ export function StudentAssessmentPortal({
       transcriptGroups.length > 0 ? transcriptStats.sum / transcriptGroups.length : 0;
 
     return (
-      <div className="min-h-screen bg-slate-100 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-6 py-4 sticky top-0 z-20">
+      <div className="min-h-screen bg-[#F4F7FC] flex flex-col">
+        <header className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white border-b-4 border-[#F5B800] px-4 sm:px-6 py-3.5 sticky top-0 z-20 shadow-sm">
           <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">
-            <span className="font-display text-lg font-bold text-slate-900">
-              {isTerminatedCheat
-                ? 'SMAN 1 Batudaa Pantai — Status Remedial TKA'
-                : 'SMAN 1 Batudaa Pantai — Sertifikat & Transkrip TKA'}
-            </span>
+            <div className="flex items-center gap-3 min-w-0">
+              <DualLogoMark size="sm" surface="dark" />
+              <div className="min-w-0">
+                <span className="font-display text-base sm:text-xl font-bold text-white block truncate">
+                  {isTerminatedCheat
+                    ? 'SMAN 1 Batudaa Pantai — Status Remedial Asesmen'
+                    : `SMAN 1 Batudaa Pantai — ${resultTitle}`}
+                </span>
+                <p className="text-xs font-semibold text-amber-200">
+                  Tahun Ajaran {resultAcademicYear}
+                </p>
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-2.5">
               {!isTerminatedCheat && (
                 <button
@@ -1415,12 +1484,13 @@ export function StudentAssessmentPortal({
                       latestAttempt.absentNumber,
                       latestAttempt.subject,
                       sortedAttempts,
-                      transcriptGroups
+                      transcriptGroups,
+                      { semester: resultSemester, academicYear: resultAcademicYear }
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B800] px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
                 >
-                  <FileText className="h-3.5 w-3.5" /> Unduh Sertifikat &amp; Transkrip (PDF)
+                  <FileText className="h-4 w-4" /> Unduh Hasil Asesmen (PDF)
                 </button>
               )}
               <button
@@ -1433,16 +1503,16 @@ export function StudentAssessmentPortal({
                   setWindowBlurred(false);
                   setPhase('entry');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/20 cursor-pointer"
               >
-                <KeyRound className="h-3.5 w-3.5" /> Masuk dengan Token
+                <KeyRound className="h-4 w-4" /> Masuk dengan Token
               </button>
               <button
                 type="button"
                 onClick={onLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/20 cursor-pointer"
               >
-                <LogOut className="h-3.5 w-3.5" /> Kembali ke Halaman Login
+                <LogOut className="h-4 w-4" /> Kembali ke Halaman Login
               </button>
             </div>
           </div>
@@ -1451,15 +1521,20 @@ export function StudentAssessmentPortal({
         <main className="flex-1 max-w-5xl mx-auto w-full p-4 sm:p-6 space-y-5">
           {/* Subject switcher if student has finished multiple subjects */}
           {completedGroups.length > 1 && (
-            <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-slate-600 px-1">Fokus Mapel Sertifikat:</span>
+            <div className="bg-white border border-blue-200 rounded-xl p-3.5 flex flex-wrap items-center gap-2">
+              <span className="text-sm font-bold text-[#0B3B8C] px-1">Fokus Mapel Hasil Asesmen:</span>
               {completedGroups.map((grp) => {
                 const latestGrpAtt = grp.attempts[grp.attempts.length - 1];
+                const grpSem = grp.semester || latestGrpAtt?.semester || DEFAULT_SEMESTER;
+                const grpYear = grp.academicYear || latestGrpAtt?.academicYear || DEFAULT_ACADEMIC_YEAR;
                 const isSelected =
-                  grp.subject === latestAttempt.subject && grp.className === latestAttempt.className;
+                  grp.subject === latestAttempt.subject &&
+                  grp.className === latestAttempt.className &&
+                  grpSem === resultSemester &&
+                  grpYear === resultAcademicYear;
                 return (
                   <button
-                    key={`${grp.subject}::${grp.className}`}
+                    key={`${grp.subject}::${grp.className}::${grpSem}::${grpYear}`}
                     type="button"
                     onClick={() => {
                       if (latestGrpAtt) {
@@ -1467,13 +1542,13 @@ export function StudentAssessmentPortal({
                         setAllAttempts(grp.attempts);
                       }
                     }}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`rounded-lg border px-3.5 py-2 text-sm font-semibold transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-[#0B3B8C] text-white border-[#0B3B8C]'
+                        : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-blue-50'
                     }`}
                   >
-                    {grp.subject} ({grp.className}) ·{' '}
+                    {grp.subject} ({grp.className}) · Sem {grpSem} ·{' '}
                     <span className="font-mono">{latestGrpAtt?.score.toFixed(1)}</span>
                   </button>
                 );
@@ -1482,45 +1557,45 @@ export function StudentAssessmentPortal({
           )}
 
           {navigationNotice && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-950">
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
               {navigationNotice}
             </div>
           )}
 
-          {/* TERMINATED CHEAT / REMEDIAL LOCK SCREEN (NO CERTIFICATE DISPLAYED PER RULE #12) */}
+          {/* TERMINATED CHEAT / REMEDIAL LOCK SCREEN */}
           {isTerminatedCheat ? (
             <section className="bg-white border-2 border-red-300 rounded-2xl p-6 sm:p-8 space-y-6">
               <div className="flex flex-col items-center text-center space-y-2 border-b border-red-100 pb-6">
                 <div className="h-14 w-14 rounded-2xl bg-red-100 text-red-700 flex items-center justify-center">
                   <ShieldAlert className="h-7 w-7" />
                 </div>
-                <p className="text-xs font-bold tracking-wider text-red-700 uppercase">
-                  Asesmen Dihentikan Paksa · Sertifikat Tidak Diterbitkan
+                <p className="text-sm font-bold tracking-wider text-red-700 uppercase">
+                  Asesmen Dihentikan Paksa · Dokumen Hasil Tidak Diterbitkan
                 </p>
-                <h1 className="font-display text-2xl font-bold text-slate-900">
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
                   {latestCompletion.label}
                 </h1>
-                <p className="text-sm text-slate-600 max-w-2xl">
-                  {latestCompletion.detail} Sesuai aturan sekolah, peserta didik yang dihentikan karena kecurangan tidak menerima sertifikat dan wajib mengikuti ujian ulang (Remedial).
+                <p className="text-base text-slate-700 max-w-2xl leading-relaxed">
+                  {latestCompletion.detail} Sesuai aturan sekolah, peserta didik yang dihentikan karena kecurangan tidak menerima dokumen hasil asesmen dan wajib mengikuti ujian ulang (Remedial).
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-slate-500">Peserta &amp; Kelas</p>
-                  <p className="font-bold text-slate-900 mt-1">
+                  <p className="text-slate-600 font-medium">Peserta &amp; Kelas</p>
+                  <p className="font-bold text-slate-900 mt-1 text-base">
                     {latestAttempt.studentName} ({latestAttempt.className})
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-slate-500">Mata Pelajaran &amp; Tahap</p>
-                  <p className="font-bold text-slate-900 mt-1">
+                  <p className="text-slate-600 font-medium">Mata Pelajaran &amp; Tahap</p>
+                  <p className="font-bold text-slate-900 mt-1 text-base">
                     {latestAttempt.subject} · {latestAttempt.attemptLabel}
                   </p>
                 </div>
                 <div className="rounded-xl border border-red-200 bg-red-50 p-4">
-                  <p className="text-red-700">Pelanggaran Tercatat</p>
-                  <p className="font-mono font-bold text-red-900 mt-1">
+                  <p className="text-red-800 font-medium">Pelanggaran Tercatat</p>
+                  <p className="font-mono font-bold text-red-900 mt-1 text-base">
                     {latestAttempt.cheatCount}/3 · Terjawab {countAttemptAnswered(latestAttempt)}/{latestAttempt.questionOrder.length}
                   </p>
                 </div>
@@ -1531,9 +1606,9 @@ export function StudentAssessmentPortal({
                   <button
                     type="button"
                     onClick={() => handleStartRemedial(latestAttempt.subject, latestAttempt.className)}
-                    className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-6 py-3 text-sm font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                    className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-6 py-3.5 text-base font-bold text-white hover:bg-amber-700 cursor-pointer"
                   >
-                    <RotateCcw className="h-4 w-4" /> Kerjakan Remedial Sekarang (Tahap {latestAttempt.attemptNumber})
+                    <RotateCcw className="h-5 w-5" /> Kerjakan Remedial Sekarang (Tahap {latestAttempt.attemptNumber})
                   </button>
                   <button
                     type="button"
@@ -1551,97 +1626,103 @@ export function StudentAssessmentPortal({
                       });
                       setPhase('entry');
                     }}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3.5 text-base font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
                   >
-                    <KeyRound className="h-4 w-4" /> Atau Masuk dengan Token Baru
+                    <KeyRound className="h-5 w-5" /> Atau Masuk dengan Token Baru
                   </button>
                 </div>
               ) : (
-                <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-center text-xs font-semibold text-red-900">
+                <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-center text-sm font-bold text-red-900">
                   Batas maksimal Remedial 1, 2, dan 3 telah tercapai. Hubungi Guru mata pelajaran atau Admin sekolah.
                 </div>
               )}
             </section>
           ) : (
-          /* COMBINED CERTIFICATE & ACADEMIC TRANSCRIPT DOCUMENT (SHOWN FOR ALL COMPLETED NORMAL / TIMEOUT / TEACHER-FINISHED EXAMS) */
-          <article className="bg-white border-2 border-slate-900 rounded-2xl p-2 shadow-xs">
-            <div className="border border-slate-300 rounded-xl overflow-hidden">
-              {/* Institutional Certificate Masthead */}
-              <div className="bg-slate-900 text-white px-6 py-6 text-center space-y-1.5 border-b border-slate-800">
-                <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-white/10 border border-white/20 text-amber-300 mb-1">
-                  <Award className="h-6 w-6" />
+          /* OFFICIAL ASSESSMENT RESULT & TRANSCRIPT DOCUMENT */
+          <article className="bg-white border-2 border-[#0B3B8C] rounded-2xl p-2 shadow-sm">
+            <div className="border-2 border-[#F5B800] rounded-xl overflow-hidden">
+              {/* Institutional Assessment Result Masthead */}
+              <div className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white px-6 py-6 text-center space-y-2 border-b-4 border-[#F5B800]">
+                <div className="flex justify-center mb-1">
+                  <DualLogoMark size="lg" surface="dark" />
                 </div>
-                <p className="text-[11px] font-semibold tracking-widest text-sky-300 uppercase">
+                <p className="text-xs sm:text-sm font-bold tracking-widest text-amber-300 uppercase">
                   Pemerintah Provinsi Gorontalo · Dinas Pendidikan dan Kebudayaan
                 </p>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
                   SMAN 1 BATUDAA PANTAI
                 </h1>
-                <p className="text-xs sm:text-sm font-medium text-slate-200 tracking-wide uppercase">
-                  Sertifikat Kelulusan &amp; Transkrip Nilai Asesmen Interaktif TKA
+                <p className="text-base sm:text-lg font-bold text-blue-50 tracking-wide uppercase">
+                  {resultTitle}
                 </p>
-                <p className="text-[11px] font-mono text-slate-400">
-                  Nomor Sertifikat: {certNumber}
+                <p className="text-xs sm:text-sm font-mono text-amber-200">
+                  Tahun Ajaran {resultAcademicYear} · Nomor Dokumen: {docNumber}
                 </p>
               </div>
 
               <div className="p-6 sm:p-8 space-y-7">
-                {/* Certificate Citation & Identity Grid */}
+                {/* Assessment Citation & Identity Grid */}
                 <div className="space-y-4">
-                  <p className="text-center text-xs sm:text-sm italic text-slate-600">
-                    Sertifikat dan transkrip akademik ini diberikan secara resmi kepada peserta didik di bawah ini atas penyelesaian dan capaian hasil Tes Kemampuan Akademik (TKA):
+                  <p className="text-center text-sm sm:text-base italic text-slate-700">
+                    Laporan resmi capaian hasil dan transkrip akademik ini diberikan kepada peserta didik di bawah ini atas penyelesaian {assessmentTitle} Tahun Ajaran {resultAcademicYear}:
                   </p>
 
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
                     {/* Student Identity */}
-                    <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-slate-50 p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="lg:col-span-7 rounded-xl border border-blue-200 bg-slate-50 p-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
                       <div>
-                        <p className="text-slate-500">Nama Lengkap Peserta</p>
-                        <p className="font-display text-base font-bold text-slate-900 mt-0.5">
+                        <p className="text-slate-600 font-medium">Nama Lengkap Peserta</p>
+                        <p className="font-display text-lg font-bold text-slate-900 mt-0.5">
                           {latestAttempt.studentName}
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-500">Username / ID Peserta</p>
-                        <p className="font-mono text-sm font-semibold text-slate-900 mt-0.5">
+                        <p className="text-slate-600 font-medium">Username / ID Peserta</p>
+                        <p className="font-mono text-base font-bold text-slate-900 mt-0.5">
                           {latestAttempt.studentUsername}
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-500">Kelas &amp; Nomor Absen</p>
-                        <p className="font-semibold text-slate-900 mt-0.5">
+                        <p className="text-slate-600 font-medium">Kelas &amp; Nomor Absen</p>
+                        <p className="font-bold text-slate-900 mt-0.5">
                           {latestAttempt.className} · Absen {latestAttempt.absentNumber}
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-500">Mata Pelajaran Fokus</p>
-                        <p className="font-semibold text-slate-900 mt-0.5">
+                        <p className="text-slate-600 font-medium">Mata Pelajaran Fokus</p>
+                        <p className="font-bold text-slate-900 mt-0.5">
                           {latestAttempt.subject} ({latestAttempt.attemptLabel})
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-500">Status Penyelesaian</p>
+                        <p className="text-slate-600 font-medium">Periode Semester &amp; TA</p>
+                        <p className="font-bold text-[#0B3B8C] mt-0.5">
+                          Semester {resultSemester} · TA {resultAcademicYear}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-600 font-medium">Status Penyelesaian</p>
                         <p
-                          className={`font-semibold mt-0.5 ${
+                          className={`font-bold mt-0.5 ${
                             latestCompletion.tone === 'emerald'
-                              ? 'text-emerald-700'
+                              ? 'text-emerald-800'
                               : latestCompletion.tone === 'red'
                                 ? 'text-red-700'
-                                : 'text-amber-700'
+                                : 'text-amber-800'
                           }`}
                         >
                           {latestCompletion.label}
                         </p>
                       </div>
-                      <div>
-                        <p className="text-slate-500">Tanggal Penerbitan</p>
-                        <p className="font-medium text-slate-900 mt-0.5">
+                      <div className="sm:col-span-2">
+                        <p className="text-slate-600 font-medium">Tanggal Penerbitan</p>
+                        <p className="font-semibold text-slate-900 mt-0.5">
                           {new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}
                         </p>
                       </div>
                     </div>
 
-                    {/* Certificate Score & Predicate Seal */}
+                    {/* Score & Predicate Seal */}
                     <div
                       className={`lg:col-span-5 rounded-xl border p-5 flex flex-col justify-between text-center ${
                         isPassed
@@ -1649,7 +1730,7 @@ export function StudentAssessmentPortal({
                           : 'border-amber-300 bg-amber-50/70'
                       }`}
                     >
-                      <p className="text-[11px] font-bold tracking-wider text-slate-600 uppercase">
+                      <p className="text-xs sm:text-sm font-bold tracking-wider text-slate-700 uppercase">
                         Capaian Kompetensi ({latestAttempt.subject})
                       </p>
                       <div className="my-2">
@@ -1660,17 +1741,17 @@ export function StudentAssessmentPortal({
                         >
                           {latestAttempt.score.toFixed(1)}
                         </p>
-                        <p className="text-xs font-bold text-slate-800 mt-1">
+                        <p className="text-sm font-bold text-slate-900 mt-1">
                           Predikat: {predicate.letter} — {predicate.label}
                         </p>
                       </div>
                       <p
-                        className={`text-xs font-semibold ${
-                          isPassed ? 'text-emerald-800' : 'text-amber-900'
+                        className={`text-sm font-bold ${
+                          isPassed ? 'text-emerald-900' : 'text-amber-900'
                         }`}
                       >
                         {isPassed
-                          ? 'Dinyatakan TUNTAS / LULUS (KKM >= 70)'
+                          ? 'Dinyatakan TUNTAS (KKM >= 70)'
                           : 'Selesai Dikerjakan (< 70)'}
                       </p>
                     </div>
@@ -1688,17 +1769,18 @@ export function StudentAssessmentPortal({
                           latestAttempt.absentNumber,
                           latestAttempt.subject,
                           sortedAttempts,
-                          transcriptGroups
+                          transcriptGroups,
+                          { semester: resultSemester, academicYear: resultAcademicYear }
                         )
                       }
-                      className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#0B3B8C] hover:bg-[#0052CC] border-b-2 border-[#F5B800] px-5 py-3 text-sm font-bold text-white cursor-pointer"
                     >
-                      <FileText className="h-4 w-4" /> Unduh Sertifikat &amp; Transkrip Nilai (PDF)
+                      <FileText className="h-4 w-4" /> Unduh Hasil Asesmen &amp; Transkrip Nilai (PDF)
                     </button>
                     <button
                       type="button"
                       onClick={onLogout}
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
                     >
                       <LogOut className="h-4 w-4" /> Kembali ke Halaman Login
                     </button>
@@ -1708,28 +1790,28 @@ export function StudentAssessmentPortal({
                 {/* SECTION A: MULTI-SUBJECT ACADEMIC TRANSCRIPT */}
                 <section className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                    <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                    <h2 className="font-display text-base sm:text-lg font-bold text-[#0B3B8C]">
                       A. Transkrip Nilai Akademik Seluruh Mata Pelajaran
                     </h2>
-                    <span className="text-xs font-mono font-semibold text-slate-600">
+                    <span className="text-sm font-mono font-bold text-slate-700">
                       Rata-Rata Transkrip: {transcriptAverage.toFixed(2)} · Tuntas:{' '}
                       {transcriptStats.passed}/{transcriptGroups.length} Mapel
                     </span>
                   </div>
                   <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-xs sm:text-sm">
-                      <thead className="bg-slate-900 text-white text-xs font-semibold">
+                    <table className="w-full text-sm">
+                      <thead className="bg-[#0B3B8C] text-white text-sm font-semibold">
                         <tr>
-                          <th className="px-3 py-2.5 text-left">No</th>
-                          <th className="px-3 py-2.5 text-left">Mata Pelajaran</th>
-                          <th className="px-3 py-2.5 text-left">Kelas</th>
-                          <th className="px-3 py-2.5 text-right">Murni</th>
-                          <th className="px-3 py-2.5 text-right">Rem 1</th>
-                          <th className="px-3 py-2.5 text-right">Rem 2</th>
-                          <th className="px-3 py-2.5 text-right">Rem 3</th>
-                          <th className="px-3 py-2.5 text-right">Skor Akhir</th>
-                          <th className="px-3 py-2.5 text-center">Predikat</th>
-                          <th className="px-3 py-2.5 text-left">Ketuntasan &amp; Penyelesaian</th>
+                          <th className="px-3 py-3 text-left">No</th>
+                          <th className="px-3 py-3 text-left">Mata Pelajaran</th>
+                          <th className="px-3 py-3 text-left">Kelas</th>
+                          <th className="px-3 py-3 text-right">Murni</th>
+                          <th className="px-3 py-3 text-right">Rem 1</th>
+                          <th className="px-3 py-3 text-right">Rem 2</th>
+                          <th className="px-3 py-3 text-right">Rem 3</th>
+                          <th className="px-3 py-3 text-right">Skor Akhir</th>
+                          <th className="px-3 py-3 text-center">Predikat</th>
+                          <th className="px-3 py-3 text-left">Ketuntasan &amp; Penyelesaian</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
@@ -1745,41 +1827,46 @@ export function StudentAssessmentPortal({
                           const gScore = gLatest?.score ?? 0;
                           const gPred = computeGradePredicate(gScore);
                           const gComp = gLatest ? describeAttemptCompletion(gLatest) : null;
+                          const gSem = grp.semester || gLatest?.semester || DEFAULT_SEMESTER;
+                          const gYear = grp.academicYear || gLatest?.academicYear || DEFAULT_ACADEMIC_YEAR;
                           return (
-                            <tr key={`${grp.subject}::${grp.className}`} className="hover:bg-slate-50">
-                              <td className="px-3 py-2.5 font-mono text-slate-600">{idx + 1}</td>
-                              <td className="px-3 py-2.5 font-semibold text-slate-900">
-                                {grp.subject}
+                            <tr key={`${grp.subject}::${grp.className}::${gSem}::${gYear}`} className="hover:bg-slate-50">
+                              <td className="px-3 py-3 font-mono text-slate-700">{idx + 1}</td>
+                              <td className="px-3 py-3 font-bold text-slate-900">
+                                <p>{grp.subject}</p>
+                                <p className="text-xs font-normal text-slate-600">
+                                  Sem {gSem} · {gYear}
+                                </p>
                               </td>
-                              <td className="px-3 py-2.5 text-slate-700">{grp.className}</td>
-                              <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                              <td className="px-3 py-3 text-slate-800">{grp.className}</td>
+                              <td className="px-3 py-3 text-right font-mono tabular-nums">
                                 {murni ? murni.score.toFixed(1) : '-'}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                              <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-700">
                                 {rem1 ? rem1.score.toFixed(1) : '-'}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                              <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-700">
                                 {rem2 ? rem2.score.toFixed(1) : '-'}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-600">
+                              <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-700">
                                 {rem3 ? rem3.score.toFixed(1) : '-'}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900">
+                              <td className="px-3 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
                                 {gScore.toFixed(1)}
                               </td>
-                              <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-900">
+                              <td className="px-3 py-3 text-center font-mono font-bold text-slate-900">
                                 {gPred.letter}
                               </td>
-                              <td className="px-3 py-2.5 text-xs">
+                              <td className="px-3 py-3 text-sm">
                                 <p
-                                  className={`font-semibold ${
-                                    gScore >= 70 ? 'text-emerald-700' : 'text-amber-700'
+                                  className={`font-bold ${
+                                    gScore >= 70 ? 'text-emerald-800' : 'text-amber-800'
                                   }`}
                                 >
                                   {gScore >= 70 ? 'Tuntas (>=70)' : 'Selesai (<70)'}
                                 </p>
                                 {gComp && (
-                                  <p className="text-[11px] text-slate-500">{gComp.shortLabel}</p>
+                                  <p className="text-xs sm:text-sm text-slate-600">{gComp.shortLabel}</p>
                                 )}
                               </td>
                             </tr>
@@ -1793,20 +1880,20 @@ export function StudentAssessmentPortal({
                 {/* SECTION B: ATTEMPT HISTORY & COMPLETION MODE */}
                 <section className="space-y-2.5">
                   <div className="border-b border-slate-200 pb-2">
-                    <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                    <h2 className="font-display text-base sm:text-lg font-bold text-[#4A3880]">
                       B. Riwayat Pengerjaan &amp; Keterangan Penyelesaian — {latestAttempt.subject}
                     </h2>
                   </div>
                   <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-xs sm:text-sm">
-                      <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                    <table className="w-full text-sm">
+                      <thead className="bg-slate-50 text-sm font-bold text-slate-700 border-b border-slate-200">
                         <tr>
-                          <th className="px-3 py-2.5 text-left">Tahap</th>
-                          <th className="px-3 py-2.5 text-left">Waktu Selesai &amp; Durasi</th>
-                          <th className="px-3 py-2.5 text-right">Terjawab</th>
-                          <th className="px-3 py-2.5 text-right">Keluar Tab</th>
-                          <th className="px-3 py-2.5 text-right">Skor</th>
-                          <th className="px-3 py-2.5 text-left">Status Penyelesaian</th>
+                          <th className="px-3 py-3 text-left">Tahap</th>
+                          <th className="px-3 py-3 text-left">Waktu Selesai &amp; Durasi</th>
+                          <th className="px-3 py-3 text-right">Terjawab</th>
+                          <th className="px-3 py-3 text-right">Keluar Tab</th>
+                          <th className="px-3 py-3 text-right">Skor</th>
+                          <th className="px-3 py-3 text-left">Status Penyelesaian</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -1814,10 +1901,10 @@ export function StudentAssessmentPortal({
                           const comp = describeAttemptCompletion(a);
                           return (
                             <tr key={a.id}>
-                              <td className="px-3 py-2.5 font-semibold text-slate-900">
+                              <td className="px-3 py-3 font-bold text-slate-900">
                                 {a.attemptLabel}
                               </td>
-                              <td className="px-3 py-2.5 text-xs font-mono text-slate-600">
+                              <td className="px-3 py-3 text-sm font-mono text-slate-700">
                                 {a.finishedAt
                                   ? new Date(a.finishedAt).toLocaleString('id-ID', {
                                       dateStyle: 'short',
@@ -1826,25 +1913,25 @@ export function StudentAssessmentPortal({
                                   : 'Berlangsung'}{' '}
                                 · {formatAttemptDurationUsed(a)}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums">
+                              <td className="px-3 py-3 text-right font-mono text-sm tabular-nums">
                                 {countAttemptAnswered(a)}/{a.questionOrder.length}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums">
+                              <td className="px-3 py-3 text-right font-mono text-sm tabular-nums">
                                 {a.cheatCount}/3
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono font-bold tabular-nums text-slate-900">
+                              <td className="px-3 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
                                 {a.score.toFixed(2)}
                               </td>
-                              <td className="px-3 py-2.5 text-xs">
+                              <td className="px-3 py-3 text-sm">
                                 <span
-                                  className={`font-semibold ${
+                                  className={`font-bold ${
                                     comp.tone === 'emerald'
-                                      ? 'text-emerald-700'
+                                      ? 'text-emerald-800'
                                       : comp.tone === 'red'
                                         ? 'text-red-700'
                                         : comp.tone === 'amber'
-                                          ? 'text-amber-700'
-                                          : 'text-sky-700'
+                                          ? 'text-amber-800'
+                                          : 'text-sky-800'
                                   }`}
                                 >
                                   {comp.label}
@@ -1861,11 +1948,11 @@ export function StudentAssessmentPortal({
                 {/* SECTION C: QUESTION MASTERY SUMMARY + OFFICIAL SIGNATURE */}
                 <section className="space-y-4">
                   <div className="border-b border-slate-200 pb-2">
-                    <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                    <h2 className="font-display text-base sm:text-lg font-bold text-[#0B3B8C]">
                       C. Rincian Ketuntasan Butir Soal ({latestAttempt.attemptLabel})
                     </h2>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
                     {latestAttempt.questionOrder.map((qId, idx) => {
                       const rec = latestAttempt.answers[qId];
                       const ratio =
@@ -1877,17 +1964,17 @@ export function StudentAssessmentPortal({
                       return (
                         <div
                           key={qId}
-                          className={`rounded-lg border px-2.5 py-2 text-xs flex items-center justify-between ${
+                          className={`rounded-lg border px-3 py-2.5 text-sm flex items-center justify-between ${
                             isUnanswered
-                              ? 'border-slate-200 bg-slate-50 text-slate-500'
+                              ? 'border-slate-200 bg-slate-50 text-slate-600'
                               : pct >= 70
-                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                                 : pct > 0
-                                  ? 'border-amber-200 bg-amber-50 text-amber-800'
-                                  : 'border-red-200 bg-red-50 text-red-800'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                                  : 'border-red-200 bg-red-50 text-red-900'
                           }`}
                         >
-                          <span className="font-mono font-semibold">No. {idx + 1}</span>
+                          <span className="font-mono font-bold">No. {idx + 1}</span>
                           <span className="font-mono font-bold tabular-nums">
                             {isUnanswered ? 'Kosong' : `${pct}%`}
                           </span>
@@ -1897,13 +1984,13 @@ export function StudentAssessmentPortal({
                   </div>
 
                   {/* Institutional Validation Signature Block */}
-                  <div className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-xs text-slate-600">
+                  <div className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-sm text-slate-700">
                     <div className="space-y-1">
-                      <p className="font-semibold text-slate-800">
-                        Dokumen Sertifikat &amp; Transkrip Nilai Digital Sah
+                      <p className="font-bold text-slate-900">
+                        Dokumen {resultTitle} Digital Sah
                       </p>
                       <p>
-                        Dicetak melalui Sistem Asesmen TKA SMAN 1 Batudaa Pantai · No. {certNumber}
+                        Dicetak melalui Sistem Asesmen SMAN 1 Batudaa Pantai · No. {docNumber}
                       </p>
                     </div>
                     <div className="sm:text-right space-y-1">
@@ -1925,7 +2012,7 @@ export function StudentAssessmentPortal({
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
             >
               <LogOut className="h-4 w-4" /> Kembali ke Halaman Login
             </button>
@@ -1935,25 +2022,26 @@ export function StudentAssessmentPortal({
     );
   }
 
-  // ---------- PHASE 2: TKA EXAM ENGINE ----------
+  // ---------- PHASE 2: ASSESSMENT EXAM ENGINE ----------
   const progressPct =
     questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
   return (
     <div
-      className={`min-h-screen bg-slate-100 flex flex-col tka-exam-protected ${
+      className={`min-h-screen bg-[#F4F7FC] flex flex-col tka-exam-protected ${
         windowBlurred && phase === 'exam' ? 'blur-md' : ''
       }`}
     >
-      {/* TKA Exam Header (Per-Test Timer) */}
-      <header className="bg-slate-900 text-white px-5 py-3.5 sticky top-0 z-30 border-b border-slate-800">
+      {/* Exam Header (Per-Test Timer) */}
+      <header className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white px-4 sm:px-5 py-3 sticky top-0 z-30 border-b-4 border-[#F5B800]">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
+            <DualLogoMark size="xs" surface="dark" />
             <div>
-              <p className="font-display text-sm font-bold text-white leading-tight">
-                TKA · {attempt?.subject} ({attempt?.className})
+              <p className="font-display text-base font-bold text-white leading-tight">
+                {getAssessmentShortTitle(attempt?.semester || activeSemester)} · {attempt?.subject} ({attempt?.className})
               </p>
-              <p className="text-xs text-slate-300">
+              <p className="text-sm text-blue-100">
                 {attempt?.studentName} · Absen {attempt?.absentNumber} · {attempt?.attemptLabel}
               </p>
             </div>
@@ -1961,13 +2049,13 @@ export function StudentAssessmentPortal({
 
           {/* Progress Bar */}
           <div className="flex-1 max-w-xs hidden md:block">
-            <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+            <div className="flex items-center justify-between text-xs sm:text-sm text-slate-200 mb-1">
               <span>Progres Pengerjaan</span>
-              <span className="font-mono tabular-nums">
+              <span className="font-mono font-semibold tabular-nums">
                 {answeredCount}/{questions.length} ({progressPct}%)
               </span>
             </div>
-            <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
               <div
                 className="h-full bg-sky-400 transition-all"
                 style={{ width: `${progressPct}%` }}
@@ -1977,22 +2065,22 @@ export function StudentAssessmentPortal({
 
           <div className="flex items-center gap-4">
             <div className="text-right">
-              <p className="text-[10px] text-slate-400">Sisa Waktu Tes</p>
+              <p className="text-xs text-slate-300">Sisa Waktu Tes</p>
               <p
-                className={`font-mono text-sm font-bold tabular-nums flex items-center gap-1.5 ${
-                  remainingTestSec <= 60 ? 'text-red-400' : 'text-amber-300'
+                className={`font-mono text-base sm:text-lg font-bold tabular-nums flex items-center gap-1.5 ${
+                  remainingTestSec <= 60 ? 'text-red-300' : 'text-amber-300'
                 }`}
               >
-                <Clock className="h-3.5 w-3.5" />
+                <Clock className="h-4 w-4" />
                 {formatSeconds(remainingTestSec)}
               </p>
             </div>
 
             <div className="text-right">
-              <p className="text-[10px] text-slate-400">Keluar Tab</p>
+              <p className="text-xs text-slate-300">Keluar Tab</p>
               <p
-                className={`font-mono text-sm font-bold tabular-nums ${
-                  cheatCount > 0 ? 'text-red-400' : 'text-emerald-400'
+                className={`font-mono text-base sm:text-lg font-bold tabular-nums ${
+                  cheatCount > 0 ? 'text-red-300' : 'text-emerald-300'
                 }`}
               >
                 {cheatCount}/3
@@ -2003,13 +2091,13 @@ export function StudentAssessmentPortal({
               type="button"
               onClick={activateWifiSetupMode}
               title="Aktifkan izin sementara untuk menyetel Wi-Fi / Data melalui Pengaturan Cepat atau Pengaturan Ponsel"
-              className={`rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border cursor-pointer ${
+              className={`rounded-lg px-3 py-2 text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border cursor-pointer ${
                 wifiSetupRemainingSec > 0
-                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                  : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                  : 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
               }`}
             >
-              <Wifi className="h-3.5 w-3.5" />
+              <Wifi className="h-4 w-4" />
               {wifiSetupRemainingSec > 0 ? `Setel Wi-Fi (${wifiSetupRemainingSec}d)` : 'Setel Wi-Fi'}
             </button>
 
@@ -2017,7 +2105,7 @@ export function StudentAssessmentPortal({
               type="button"
               disabled={isFinishLockedByWaitTimer}
               onClick={attemptFinishFlow}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+              className={`rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                 isFinishLockedByWaitTimer
                   ? 'bg-slate-700 text-slate-200 cursor-not-allowed'
                   : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
@@ -2025,7 +2113,7 @@ export function StudentAssessmentPortal({
             >
               {isFinishLockedByWaitTimer ? (
                 <>
-                  <Lock className="h-3.5 w-3.5" /> Tunggu {formatSeconds(remainingWaitSeconds)}
+                  <Lock className="h-4 w-4" /> Tunggu {formatSeconds(remainingWaitSeconds)}
                 </>
               ) : (
                 'Selesaikan Tes'
@@ -2036,19 +2124,19 @@ export function StudentAssessmentPortal({
       </header>
 
       {/* Minimized Top-Right Floating Question Number Box */}
-      <div className="fixed top-[70px] right-4 z-30">
+      <div className="fixed top-[74px] right-4 z-30">
         <button
           type="button"
           onClick={() => setQuestionNavOpen(true)}
           title="Klik untuk membuka Daftar Nomor Soal"
-          className="rounded-xl border border-slate-300 bg-white/95 backdrop-blur-xs shadow-md px-3 py-2 flex items-center gap-2.5 hover:bg-slate-50 cursor-pointer transition-all"
+          className="rounded-xl border border-slate-300 bg-white/95 backdrop-blur-xs shadow-md px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-slate-50 cursor-pointer transition-all"
         >
-          <LayoutGrid className="h-4 w-4 text-sky-700 shrink-0" />
+          <LayoutGrid className="h-5 w-5 text-sky-700 shrink-0" />
           <div className="text-left leading-tight">
-            <p className="text-[11px] font-bold text-slate-900">
+            <p className="text-sm font-bold text-slate-900">
               No. {currentIndex + 1}/{questions.length}
             </p>
-            <p className="text-[10px] font-mono text-emerald-700 tabular-nums">
+            <p className="text-xs font-mono font-semibold text-emerald-800 tabular-nums">
               {answeredCount} terjawab
             </p>
           </div>
@@ -2056,13 +2144,13 @@ export function StudentAssessmentPortal({
       </div>
 
       {(!isOnline || hasUnsyncedDraft) && (
-        <div className="bg-amber-600 text-white text-xs font-semibold text-center py-2 px-4">
+        <div className="bg-amber-600 text-white text-sm font-semibold text-center py-2.5 px-4">
           Gangguan koneksi terdeteksi — Anda bebas menyetel Wi-Fi / Data melalui Pengaturan Cepat atau Pengaturan Ponsel tanpa dianggap pelanggaran. Jawaban &amp; sisa waktu tetap tersimpan aman di perangkat.
         </div>
       )}
 
       {wifiSetupRemainingSec > 0 && (
-        <div className="bg-sky-700 text-white text-xs font-medium py-2 px-4">
+        <div className="bg-sky-700 text-white text-sm font-medium py-2.5 px-4">
           <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
             <span>
               <strong>Mode Setel Wi-Fi Aktif ({wifiSetupRemainingSec} detik):</strong> Silakan buka Panel Pengaturan Cepat (Quick Settings) atau Pengaturan Ponsel untuk menyetel Wi-Fi/Data. Membuka aplikasi lain tetap dianggap pelanggaran.
@@ -2073,7 +2161,7 @@ export function StudentAssessmentPortal({
                 wifiSetupUntilRef.current = 0;
                 setWifiSetupRemainingSec(0);
               }}
-              className="underline text-[11px] font-semibold shrink-0 cursor-pointer"
+              className="underline text-sm font-bold shrink-0 cursor-pointer"
             >
               Selesai
             </button>
@@ -2082,25 +2170,25 @@ export function StudentAssessmentPortal({
       )}
 
       {networkSafeNotice && (
-        <div className="bg-emerald-700 text-white text-xs font-semibold text-center py-2 px-4">
+        <div className="bg-emerald-700 text-white text-sm font-semibold text-center py-2.5 px-4">
           {networkSafeNotice}
         </div>
       )}
 
       {cheatBanner && (
-        <div className="bg-red-700 text-white text-xs font-semibold text-center py-2 px-4">
+        <div className="bg-red-700 text-white text-sm font-semibold text-center py-2.5 px-4">
           {cheatBanner}
         </div>
       )}
 
       {navigationNotice && (
-        <div className="bg-amber-100 border-b border-amber-300 text-amber-950 text-xs font-semibold py-2.5 px-4">
+        <div className="bg-amber-100 border-b border-amber-300 text-amber-950 text-sm font-semibold py-2.5 px-4">
           <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
             <span>{navigationNotice}</span>
             <button
               type="button"
               onClick={() => setNavigationNotice('')}
-              className="underline text-[11px] shrink-0"
+              className="underline text-sm font-bold shrink-0 cursor-pointer"
             >
               Tutup
             </button>
@@ -2109,14 +2197,14 @@ export function StudentAssessmentPortal({
       )}
 
       {isFinishLockedByWaitTimer && (
-        <div className="bg-sky-50 border-b border-sky-200 text-sky-950 text-xs py-2 px-4">
+        <div className="bg-sky-50 border-b border-sky-200 text-sky-950 text-sm py-2.5 px-4">
           <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
             <span>
               Semua soal terjawab. Durasi tes:{' '}
               <strong>{Math.round(testDurationSec / 60)} menit</strong> — tombol Selesaikan Tes aktif setelah{' '}
               <strong>{formatSeconds(minWaitSeconds)}</strong> waktu pengerjaan.
             </span>
-            <span className="font-mono font-bold text-sky-800">
+            <span className="font-mono font-bold text-sky-900">
               Aktif dalam: {formatSeconds(remainingWaitSeconds)}
             </span>
           </div>
@@ -2124,33 +2212,33 @@ export function StudentAssessmentPortal({
       )}
 
       {/* TKA Full-Width Question Stage */}
-      <main className="flex-1 max-w-5xl mx-auto w-full p-4 md:p-6 pt-14 md:pt-8">
+      <main className="flex-1 max-w-5xl mx-auto w-full p-4 md:p-6 pt-16 md:pt-8">
         <section className="bg-white border border-slate-200 rounded-2xl p-6 md:p-8 space-y-6">
           {currentQuestion && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono font-bold text-slate-900 text-sm">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-mono font-bold text-slate-900 text-base">
                     SOAL NO. {currentIndex + 1} DARI {questions.length}
                   </span>
-                  <span className="text-slate-300" aria-hidden="true">
+                  <span className="text-slate-400" aria-hidden="true">
                     ·
                   </span>
                   {currentQuestion.type === 'PGK' ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1 text-sm font-bold text-indigo-900">
                       PILIHAN GANDA KOMPLEKS · LEBIH DARI 1 JAWABAN (3 OPSI)
                     </span>
                   ) : currentQuestion.type === 'PG' ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800">
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-3 py-1 text-sm font-bold text-sky-900">
                       PILIHAN GANDA BIASA · PILIH 1 JAWABAN
                     </span>
                   ) : (
-                    <span className="font-semibold text-sky-800">
+                    <span className="font-bold text-sky-900">
                       {QUESTION_TYPE_LABELS[currentQuestion.type]}
                     </span>
                   )}
                 </div>
-                <span className="font-mono text-xs text-slate-500 tabular-nums">
+                <span className="font-mono text-sm text-slate-700 tabular-nums">
                   Sisa waktu tes: <strong className="text-slate-900">{formatSeconds(remainingTestSec)}</strong>
                 </span>
               </div>
@@ -2159,19 +2247,19 @@ export function StudentAssessmentPortal({
               <RichQuestionRenderer
                 html={currentQuestion.promptHtml}
                 chartConfig={currentQuestion.chartConfig}
-                className="text-base"
+                className="text-base sm:text-lg"
               />
 
               {/* Answer Input Widgets by Question Type */}
               <div className="pt-4 border-t border-slate-100">
                 {/* a. Pilihan Ganda (5 options, 1 answer — Radio style) */}
                 {currentQuestion.type === 'PG' && (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between text-xs text-slate-600 pb-1">
-                      <span className="font-semibold text-sky-900">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between text-sm text-slate-700 pb-1">
+                      <span className="font-bold text-sky-900">
                         Pilih <strong>1 jawaban</strong> yang paling benar:
                       </span>
-                      <span className="font-mono text-slate-500">
+                      <span className="font-mono text-slate-700">
                         Pilihan Anda:{' '}
                         <strong className="text-slate-900">
                           {currentAnswer?.selectedKeys?.[0]
@@ -2195,19 +2283,19 @@ export function StudentAssessmentPortal({
                           className={`w-full text-left rounded-xl border p-4 flex items-start gap-3.5 transition-colors cursor-pointer ${
                             selected
                               ? 'border-sky-600 bg-sky-50 text-slate-900'
-                              : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+                              : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-900'
                           }`}
                         >
                           <span
-                            className={`h-7 w-7 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 border-2 ${
+                            className={`h-8 w-8 rounded-full font-mono text-sm font-bold flex items-center justify-center shrink-0 border-2 ${
                               selected
                                 ? 'bg-sky-700 border-sky-700 text-white'
-                                : 'bg-white border-slate-300 text-slate-700'
+                                : 'bg-white border-slate-400 text-slate-800'
                             }`}
                           >
                             {labelLetter}
                           </span>
-                          <RichQuestionRenderer html={opt.textHtml} className="text-sm pt-0.5" />
+                          <RichQuestionRenderer html={opt.textHtml} className="text-base pt-0.5" />
                         </button>
                       );
                     })}
@@ -2220,12 +2308,12 @@ export function StudentAssessmentPortal({
                   const reachedMax = currentKeys.length >= 3;
                   return (
                     <div className="space-y-3">
-                      <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                        <div className="text-xs text-indigo-950">
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-sm text-indigo-950">
                           <p className="font-bold">
                             PILIHAN GANDA KOMPLEKS (Lebih dari 1 Jawaban)
                           </p>
-                          <p className="text-indigo-800 mt-0.5">
+                          <p className="text-indigo-900 mt-0.5">
                             Centang <strong>tepat 3 opsi jawaban</strong> yang benar di bawah ini.
                             {reachedMax
                               ? ' (Maksimal 3 opsi tercapai — klik opsi tercentang untuk mengganti)'
@@ -2236,16 +2324,16 @@ export function StudentAssessmentPortal({
                           {[0, 1, 2].map((slot) => (
                             <span
                               key={slot}
-                              className={`h-6 px-2 rounded border text-[11px] font-mono font-bold flex items-center justify-center ${
+                              className={`h-7 px-2.5 rounded border text-xs font-mono font-bold flex items-center justify-center ${
                                 slot < currentKeys.length
                                   ? 'bg-indigo-700 border-indigo-700 text-white'
-                                  : 'bg-white border-indigo-300 text-indigo-400'
+                                  : 'bg-white border-indigo-300 text-indigo-500'
                               }`}
                             >
                               {slot < currentKeys.length ? '✓' : slot + 1}
                             </span>
                           ))}
-                          <span className="ml-1 font-mono text-xs font-bold text-indigo-950">
+                          <span className="ml-1 font-mono text-sm font-bold text-indigo-950">
                             {currentKeys.length}/3
                           </span>
                         </div>
@@ -2273,21 +2361,21 @@ export function StudentAssessmentPortal({
                               selected
                                 ? 'border-indigo-600 bg-indigo-50/70 text-slate-900'
                                 : reachedMax
-                                  ? 'border-slate-200 bg-slate-50/60 text-slate-500 hover:bg-slate-50'
-                                  : 'border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/20 text-slate-800'
+                                  ? 'border-slate-200 bg-slate-50/60 text-slate-600 hover:bg-slate-50'
+                                  : 'border-slate-300 bg-white hover:border-indigo-300 hover:bg-indigo-50/20 text-slate-900'
                             }`}
                           >
                             <span
-                              className={`h-7 w-7 rounded-md font-mono text-xs font-bold flex items-center justify-center shrink-0 border-2 ${
+                              className={`h-8 w-8 rounded-md font-mono text-sm font-bold flex items-center justify-center shrink-0 border-2 ${
                                 selected
                                   ? 'bg-indigo-700 border-indigo-700 text-white'
-                                  : 'bg-white border-indigo-300 text-indigo-700'
+                                  : 'bg-white border-indigo-400 text-indigo-800'
                               }`}
                             >
                               {selected ? <Check className="h-4 w-4" /> : labelLetter}
                             </span>
                             <div className="flex-1 pt-0.5">
-                              <RichQuestionRenderer html={opt.textHtml} className="text-sm" />
+                              <RichQuestionRenderer html={opt.textHtml} className="text-base" />
                             </div>
                           </button>
                         );
@@ -2299,12 +2387,12 @@ export function StudentAssessmentPortal({
                 {/* c. Benar - Salah (3 statements) */}
                 {currentQuestion.type === 'BS' && (
                   <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead className="bg-slate-50 text-xs font-semibold text-slate-700 border-b border-slate-200">
+                    <table className="w-full text-base">
+                      <thead className="bg-slate-50 text-sm font-bold text-slate-800 border-b border-slate-200">
                         <tr>
-                          <th className="p-3.5 text-left">Pernyataan</th>
-                          <th className="p-3.5 text-center w-24">Benar</th>
-                          <th className="p-3.5 text-center w-24">Salah</th>
+                          <th className="p-4 text-left">Pernyataan</th>
+                          <th className="p-4 text-center w-28">Benar</th>
+                          <th className="p-4 text-center w-28">Salah</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
@@ -2312,15 +2400,15 @@ export function StudentAssessmentPortal({
                           const val = currentAnswer?.bsAnswers?.[st.id];
                           return (
                             <tr key={st.id}>
-                              <td className="p-3.5 text-slate-800">
-                                <div className="flex items-start gap-2">
-                                  <span className="font-mono font-bold text-slate-500 shrink-0">
+                              <td className="p-4 text-slate-900">
+                                <div className="flex items-start gap-2.5">
+                                  <span className="font-mono font-bold text-slate-700 shrink-0">
                                     {idx + 1}.
                                   </span>
-                                  <RichQuestionRenderer html={st.textHtml} className="text-sm" />
+                                  <RichQuestionRenderer html={st.textHtml} className="text-base" />
                                 </div>
                               </td>
-                              <td className="p-3.5 text-center">
+                              <td className="p-4 text-center">
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2331,16 +2419,16 @@ export function StudentAssessmentPortal({
                                       },
                                     })
                                   }
-                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                  className={`px-4 py-2 rounded-lg text-sm font-bold border cursor-pointer ${
                                     val === true
                                       ? 'bg-emerald-600 text-white border-emerald-600'
-                                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
                                   }`}
                                 >
                                   Benar
                                 </button>
                               </td>
-                              <td className="p-3.5 text-center">
+                              <td className="p-4 text-center">
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2351,10 +2439,10 @@ export function StudentAssessmentPortal({
                                       },
                                     })
                                   }
-                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                  className={`px-4 py-2 rounded-lg text-sm font-bold border cursor-pointer ${
                                     val === false
                                       ? 'bg-red-600 text-white border-red-600'
-                                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
                                   }`}
                                 >
                                   Salah
@@ -2381,9 +2469,9 @@ export function StudentAssessmentPortal({
 
                   return (
                     <div className="space-y-4">
-                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                          <p className="text-xs font-bold text-slate-700">
+                          <p className="text-sm font-bold text-slate-800">
                             Daftar 5 Opsi Jawaban (Setiap opsi hanya dapat dijodohkan ke 1 pernyataan):
                           </p>
                         </div>
@@ -2393,20 +2481,20 @@ export function StudentAssessmentPortal({
                           return (
                             <div
                               key={opt.id}
-                              className={`text-xs flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
+                              className={`text-sm sm:text-base flex items-start justify-between gap-2 rounded-lg px-3 py-2 ${
                                 ownerIdx !== undefined
-                                  ? 'bg-sky-50 text-sky-900 border border-sky-200'
-                                  : 'text-slate-700'
+                                  ? 'bg-sky-50 text-sky-950 border border-sky-200'
+                                  : 'text-slate-800'
                               }`}
                             >
                               <div className="flex items-start gap-2">
                                 <span className="font-mono font-bold text-slate-900 shrink-0">
                                   {letter}.
                                 </span>
-                                <RichQuestionRenderer html={opt.textHtml} className="text-xs" />
+                                <RichQuestionRenderer html={opt.textHtml} className="text-sm sm:text-base" />
                               </div>
                               {ownerIdx !== undefined && (
-                                <span className="font-mono text-[11px] font-bold text-sky-700 shrink-0">
+                                <span className="font-mono text-xs sm:text-sm font-bold text-sky-800 shrink-0">
                                   Dipasangkan ke P{ownerIdx + 1}
                                 </span>
                               )}
@@ -2415,19 +2503,19 @@ export function StudentAssessmentPortal({
                         })}
                       </div>
 
-                      <div className="space-y-2.5">
+                      <div className="space-y-3">
                         {currentQuestion.matchingStatements.map((ms, idx) => {
                           const chosen = chosenMap[ms.id] || '';
                           return (
                             <div
                               key={ms.id}
-                              className="rounded-xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                              className="rounded-xl border border-slate-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                             >
-                              <div className="text-sm text-slate-800 flex items-start gap-2">
-                                <span className="font-mono font-bold text-slate-500 shrink-0">
+                              <div className="text-base text-slate-900 flex items-start gap-2">
+                                <span className="font-mono font-bold text-slate-700 shrink-0">
                                   P{idx + 1}.
                                 </span>
-                                <RichQuestionRenderer html={ms.textHtml} className="text-sm" />
+                                <RichQuestionRenderer html={ms.textHtml} className="text-base" />
                               </div>
                               <select
                                 value={chosen}
@@ -2446,7 +2534,7 @@ export function StudentAssessmentPortal({
                                   }
                                   updateAnswerForCurrent({ matchingAnswers: nextMap });
                                 }}
-                                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold bg-white sm:w-72 shrink-0"
+                                className="rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm font-semibold bg-white sm:w-80 shrink-0 text-slate-900"
                               >
                                 <option value="">
                                   {chosen ? '-- Kosongkan / Lepas Pasangan --' : '-- Pilih Pasangan --'}
@@ -2486,7 +2574,7 @@ export function StudentAssessmentPortal({
                 {/* e. Isian Singkat (Ketik manual saja, anti copy-paste) */}
                 {currentQuestion.type === 'ISIAN' && (
                   <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-slate-700">
+                    <label className="block text-sm font-bold text-slate-800">
                       Ketik Jawaban Singkat Anda (Paste dinonaktifkan):
                     </label>
                     <input
@@ -2502,7 +2590,7 @@ export function StudentAssessmentPortal({
                       onDrop={(e) => e.preventDefault()}
                       autoComplete="off"
                       placeholder="Ketik langsung jawaban singkat di sini..."
-                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm select-text focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-base font-medium text-slate-900 select-text focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                     />
                   </div>
                 )}
@@ -2510,7 +2598,7 @@ export function StudentAssessmentPortal({
                 {/* f. Uraian / Essay (Ketik manual saja, anti copy-paste) */}
                 {currentQuestion.type === 'URAIAN' && (
                   <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-slate-700">
+                    <label className="block text-sm font-bold text-slate-800">
                       Ketik Jawaban Uraian / Essay Anda (Paste dinonaktifkan):
                     </label>
                     <textarea
@@ -2526,7 +2614,7 @@ export function StudentAssessmentPortal({
                       onDrop={(e) => e.preventDefault()}
                       autoComplete="off"
                       placeholder="Ketik analisis atau uraian jawaban secara langsung di sini..."
-                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm select-text focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-base font-medium text-slate-900 leading-relaxed select-text focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
                     />
                   </div>
                 )}
@@ -2538,7 +2626,7 @@ export function StudentAssessmentPortal({
                   type="button"
                   disabled={currentIndex === 0}
                   onClick={() => navigateToQuestion(currentIndex - 1)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" /> Soal Sebelumnya
                 </button>
@@ -2546,13 +2634,13 @@ export function StudentAssessmentPortal({
                 <button
                   type="button"
                   onClick={() => updateAnswerForCurrent({ isFlagged: !currentAnswer?.isFlagged })}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-3 text-sm font-semibold cursor-pointer ${
                     currentAnswer?.isFlagged
-                      ? 'border-amber-500 bg-amber-50 text-amber-800'
-                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'border-amber-500 bg-amber-50 text-amber-900'
+                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
                   }`}
                 >
-                  <Flag className="h-3.5 w-3.5" />{' '}
+                  <Flag className="h-4 w-4" />{' '}
                   {currentAnswer?.isFlagged ? 'Ditandai Ragu' : 'Ragu-ragu'}
                 </button>
 
@@ -2563,7 +2651,7 @@ export function StudentAssessmentPortal({
                       setNavigationNotice('');
                       navigateToQuestion(currentIndex + 1);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-800 cursor-pointer"
                   >
                     Simpan &amp; Lanjut <ChevronRight className="h-4 w-4" />
                   </button>
@@ -2572,9 +2660,9 @@ export function StudentAssessmentPortal({
                     type="button"
                     disabled={isFinishLockedByWaitTimer}
                     onClick={attemptFinishFlow}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-xs font-semibold ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-5 py-3 text-sm font-bold ${
                       isFinishLockedByWaitTimer
-                        ? 'bg-slate-300 text-slate-600 cursor-not-allowed'
+                        ? 'bg-slate-300 text-slate-700 cursor-not-allowed'
                         : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
                     }`}
                   >
@@ -2608,17 +2696,17 @@ export function StudentAssessmentPortal({
           >
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
               <div>
-                <h2 className="font-display text-sm font-bold text-slate-900">Daftar Nomor Soal</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h2 className="font-display text-base font-bold text-slate-900">Daftar Nomor Soal</h2>
+                <p className="text-sm text-slate-600 mt-0.5">
                   Klik nomor untuk berpindah soal. Pekerjaan tersimpan otomatis.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setQuestionNavOpen(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
@@ -2628,8 +2716,8 @@ export function StudentAssessmentPortal({
                 const isAnswered = isQuestionAnswered(q.id, answers);
                 const isCurrent = idx === currentIndex;
 
-                let cls = 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50';
-                if (rec?.isFlagged) cls = 'bg-amber-100 border-amber-400 text-amber-900';
+                let cls = 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50';
+                if (rec?.isFlagged) cls = 'bg-amber-100 border-amber-400 text-amber-950';
                 else if (isAnswered) cls = 'bg-emerald-600 border-emerald-600 text-white';
 
                 return (
@@ -2640,7 +2728,7 @@ export function StudentAssessmentPortal({
                       setQuestionNavOpen(false);
                       navigateToQuestion(idx);
                     }}
-                    className={`h-10 rounded-lg border font-mono text-xs font-bold transition-all cursor-pointer ${cls} ${
+                    className={`h-11 rounded-lg border font-mono text-sm font-bold transition-all cursor-pointer ${cls} ${
                       isCurrent ? 'ring-2 ring-slate-900 ring-offset-2' : ''
                     }`}
                   >
@@ -2650,28 +2738,28 @@ export function StudentAssessmentPortal({
               })}
             </div>
 
-            <div className="border-t border-slate-100 pt-3 text-xs text-slate-600 space-y-1.5">
+            <div className="border-t border-slate-100 pt-3 text-sm text-slate-700 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span>Terjawab</span>
-                <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                <span className="font-mono font-bold text-emerald-800 tabular-nums">
                   {answeredCount}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span>Belum Terjawab</span>
-                <span className="font-mono font-bold text-slate-700 tabular-nums">
+                <span className="font-mono font-bold text-slate-800 tabular-nums">
                   {questions.length - answeredCount}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span>Syarat Min. Selesai</span>
-                <span className="font-mono font-semibold text-slate-800">
+                <span className="font-mono font-semibold text-slate-900">
                   {formatSeconds(minWaitSeconds)} ({formatSeconds(elapsedSeconds)} berlalu)
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span>Perangkat Aktif</span>
-                <span className="font-medium text-slate-800">{deviceType}</span>
+                <span className="font-semibold text-slate-900">{deviceType}</span>
               </div>
             </div>
           </div>
@@ -2685,17 +2773,17 @@ export function StudentAssessmentPortal({
             <div className="h-12 w-12 rounded-full bg-red-100 text-red-700 flex items-center justify-center mx-auto">
               <ShieldAlert className="h-6 w-6" />
             </div>
-            <h3 className="font-display text-lg font-bold text-red-900">
+            <h3 className="font-display text-xl font-bold text-red-900">
               {warningModal.title}
             </h3>
-            <p className="text-sm text-slate-700">{warningModal.message}</p>
+            <p className="text-base text-slate-800 leading-relaxed">{warningModal.message}</p>
             <button
               type="button"
               onClick={() => {
                 setWindowBlurred(false);
                 setWarningModal(null);
               }}
-              className="w-full rounded-lg bg-red-700 py-2.5 text-sm font-semibold text-white hover:bg-red-800 cursor-pointer"
+              className="w-full rounded-lg bg-red-700 py-3 text-base font-semibold text-white hover:bg-red-800 cursor-pointer"
             >
               Saya Mengerti, Kembali ke Soal
             </button>
@@ -2709,19 +2797,19 @@ export function StudentAssessmentPortal({
           <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-center gap-3">
               <AlertTriangle className="h-6 w-6 text-amber-600 shrink-0" />
-              <h3 className="font-display text-lg font-bold text-slate-900">
+              <h3 className="font-display text-xl font-bold text-slate-900">
                 Konfirmasi Selesai Asesmen
               </h3>
             </div>
-            <p className="text-sm text-slate-600">
-              Anda telah menjawab <strong>{answeredCount}</strong> dari{' '}
-              <strong>{questions.length}</strong> soal. Yakin ingin mengumpulkan seluruh jawaban sekarang?
+            <p className="text-base text-slate-700 leading-relaxed">
+              Anda telah menjawab <strong className="text-slate-900">{answeredCount}</strong> dari{' '}
+              <strong className="text-slate-900">{questions.length}</strong> soal. Yakin ingin mengumpulkan seluruh jawaban sekarang?
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setConfirmFinishOpen(false)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700"
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm sm:text-base font-medium text-slate-800"
               >
                 Periksa Kembali
               </button>
@@ -2729,7 +2817,7 @@ export function StudentAssessmentPortal({
                 type="button"
                 disabled={submittingExam}
                 onClick={() => handleFinishExam('Tidak dikerjakan', false)}
-                className="px-5 py-2 rounded-lg bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                className="px-5 py-2 rounded-lg bg-emerald-600 text-sm sm:text-base font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
               >
                 {submittingExam ? 'Mengumpulkan...' : 'Ya, Selesaikan Tes'}
               </button>

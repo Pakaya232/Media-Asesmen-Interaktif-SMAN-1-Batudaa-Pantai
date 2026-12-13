@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
+  AssessmentSettings,
   AttemptStatus,
   CheatLogEntry,
   DbInstanceMeta,
@@ -15,13 +16,22 @@ import type {
   Question,
   QuestionAnalysisItem,
   QuestionType,
+  SemesterType,
   StudentAnswerRecord,
   SubjectToken,
   SyncDiagnosticIssue,
   UserAccount,
   UserRole,
 } from '../src/types.js';
-import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS } from '../src/types.js';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  DEFAULT_ACADEMIC_YEARS,
+  DEFAULT_CLASSES,
+  DEFAULT_QUESTION_DURATION,
+  DEFAULT_SEMESTER,
+  DEFAULT_SUBJECTS,
+  normalizeSemester,
+} from '../src/types.js';
 import {
   ensureRemoteSessionSecret,
   fetchRemoteRevision,
@@ -238,6 +248,12 @@ function ensureColumnMigrations() {
   if (!qCols.includes('target_classes_json')) {
     db.exec("ALTER TABLE questions ADD COLUMN target_classes_json TEXT NOT NULL DEFAULT '[]'");
   }
+  if (!qCols.includes('semester')) {
+    db.exec("ALTER TABLE questions ADD COLUMN semester TEXT NOT NULL DEFAULT 'Ganjil'");
+  }
+  if (!qCols.includes('academic_year')) {
+    db.exec(`ALTER TABLE questions ADD COLUMN academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}'`);
+  }
 
   const tokenCols = (db.prepare('PRAGMA table_info(tokens)').all() as Array<{ name: string }>).map((c) => c.name);
   if (!tokenCols.includes('duration_minutes')) {
@@ -248,6 +264,12 @@ function ensureColumnMigrations() {
   }
   if (!tokenCols.includes('target_classes_json')) {
     db.exec("ALTER TABLE tokens ADD COLUMN target_classes_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!tokenCols.includes('semester')) {
+    db.exec("ALTER TABLE tokens ADD COLUMN semester TEXT NOT NULL DEFAULT 'Ganjil'");
+  }
+  if (!tokenCols.includes('academic_year')) {
+    db.exec(`ALTER TABLE tokens ADD COLUMN academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}'`);
   }
 
   const attemptCols = (db.prepare('PRAGMA table_info(exam_attempts)').all() as Array<{ name: string }>).map(
@@ -261,6 +283,12 @@ function ensureColumnMigrations() {
   }
   if (!attemptCols.includes('completion_reason')) {
     db.exec("ALTER TABLE exam_attempts ADD COLUMN completion_reason TEXT NOT NULL DEFAULT ''");
+  }
+  if (!attemptCols.includes('semester')) {
+    db.exec("ALTER TABLE exam_attempts ADD COLUMN semester TEXT NOT NULL DEFAULT 'Ganjil'");
+  }
+  if (!attemptCols.includes('academic_year')) {
+    db.exec(`ALTER TABLE exam_attempts ADD COLUMN academic_year TEXT NOT NULL DEFAULT '${DEFAULT_ACADEMIC_YEAR}'`);
   }
 }
 
@@ -380,16 +408,30 @@ export function tokenMatchesAnyClass(
   return classes.some((c) => tClasses.includes(c));
 }
 
-export function getQuestionsForSubjectAndClass(subject: string, className: string): Question[] {
+export function getQuestionsForSubjectAndClass(
+  subject: string,
+  className: string,
+  semester?: SemesterType,
+  academicYear?: string
+): Question[] {
   const rows = db
     .prepare('SELECT * FROM questions WHERE subject = ? ORDER BY created_at ASC')
     .all(subject) as Array<Record<string, unknown>>;
-  return rows.map(rowToQuestion).filter((q) => questionMatchesClass(q, className));
+  return rows
+    .map(rowToQuestion)
+    .filter((q) => {
+      if (!questionMatchesClass(q, className)) return false;
+      if (semester && (q.semester || DEFAULT_SEMESTER) !== semester) return false;
+      if (academicYear && (q.academicYear || DEFAULT_ACADEMIC_YEAR) !== academicYear) return false;
+      return true;
+    });
 }
 
 export function rowToQuestion(row: Record<string, unknown>): Question {
   const baseClass = String(row.class_name || '').trim();
   const targetClasses = normalizeTargetClasses(row.target_classes_json, baseClass);
+  const semester = normalizeSemester(row.semester);
+  const academicYear = String(row.academic_year || '').trim() || DEFAULT_ACADEMIC_YEAR;
   return {
     id: String(row.id),
     teacherId: String(row.teacher_id),
@@ -397,6 +439,8 @@ export function rowToQuestion(row: Record<string, unknown>): Question {
     subject: String(row.subject),
     className: targetClasses[0] || baseClass,
     targetClasses,
+    semester,
+    academicYear,
     type: String(row.type) as QuestionType,
     promptHtml: String(row.prompt_html),
     chartConfig: row.chart_config_json ? JSON.parse(String(row.chart_config_json)) : null,
@@ -418,6 +462,8 @@ export function rowToToken(row: Record<string, unknown>): SubjectToken {
   const expiresAt = String(row.expires_at || '').trim() || computeTokenExpiresAt();
   const baseClass = String(row.class_name || '').trim();
   const targetClasses = normalizeTargetClasses(row.target_classes_json, baseClass);
+  const semester = normalizeSemester(row.semester);
+  const academicYear = String(row.academic_year || '').trim() || DEFAULT_ACADEMIC_YEAR;
 
   return {
     id: String(row.id),
@@ -427,6 +473,8 @@ export function rowToToken(row: Record<string, unknown>): SubjectToken {
     subject: String(row.subject),
     className: targetClasses[0] || baseClass,
     targetClasses,
+    semester,
+    academicYear,
     isActive,
     durationMinutes: Math.max(1, Number(row.duration_minutes || 60)),
     expiresAt,
@@ -460,6 +508,8 @@ export function rowToAttempt(row: Record<string, unknown>): ExamAttempt {
   const completionReason = validReasons.has(rawReason)
     ? (rawReason as ExamAttempt['completionReason'])
     : undefined;
+  const semester = normalizeSemester(row.semester);
+  const academicYear = String(row.academic_year || '').trim() || DEFAULT_ACADEMIC_YEAR;
 
   return {
     id: String(row.id),
@@ -472,6 +522,8 @@ export function rowToAttempt(row: Record<string, unknown>): ExamAttempt {
     tokenCode: String(row.token_code),
     teacherId: String(row.teacher_id),
     subject: String(row.subject),
+    semester,
+    academicYear,
     attemptNumber: Number(row.attempt_number),
     attemptLabel: String(row.attempt_label),
     status: String(row.status) as AttemptStatus,
@@ -1591,12 +1643,16 @@ export function renameSubjectGlobally(oldName: string, newName: string): {
     updatedQuestions = Number(qRes.changes || 0);
 
     const oldTokens = db
-      .prepare('SELECT id, class_name FROM tokens WHERE subject = ?')
-      .all(oldTrim) as Array<{ id: string; class_name: string }>;
+      .prepare('SELECT id, class_name, semester, academic_year FROM tokens WHERE subject = ?')
+      .all(oldTrim) as Array<{ id: string; class_name: string; semester: string; academic_year: string }>;
     for (const tok of oldTokens) {
       const conflict = db
-        .prepare('SELECT id FROM tokens WHERE subject = ? AND class_name = ? AND id != ?')
-        .get(newTrim, tok.class_name, tok.id) as { id: string } | undefined;
+        .prepare(
+          'SELECT id FROM tokens WHERE subject = ? AND class_name = ? AND semester = ? AND academic_year = ? AND id != ?'
+        )
+        .get(newTrim, tok.class_name, tok.semester || DEFAULT_SEMESTER, tok.academic_year || DEFAULT_ACADEMIC_YEAR, tok.id) as
+        | { id: string }
+        | undefined;
       if (conflict) {
         db.prepare('DELETE FROM tokens WHERE id = ?').run(tok.id);
       } else {
@@ -1725,6 +1781,77 @@ export function getSessionSigningSecret(): string {
   return generated;
 }
 
+export function getAssessmentSettings(): AssessmentSettings {
+  const semRow = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'active_semester'")
+    .get() as { value: string } | undefined;
+  const yearRow = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'active_academic_year'")
+    .get() as { value: string } | undefined;
+  const yearsRow = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'academic_years'")
+    .get() as { value: string } | undefined;
+
+  const activeSemester = normalizeSemester(semRow?.value || DEFAULT_SEMESTER);
+  const activeAcademicYear = String(yearRow?.value || '').trim() || DEFAULT_ACADEMIC_YEAR;
+
+  let parsedYears: string[] = [];
+  if (yearsRow?.value) {
+    try {
+      const arr = JSON.parse(yearsRow.value);
+      if (Array.isArray(arr)) {
+        parsedYears = arr.map((x) => String(x || '').trim()).filter(Boolean);
+      }
+    } catch {
+      parsedYears = [];
+    }
+  }
+  const academicYears = Array.from(
+    new Set([...DEFAULT_ACADEMIC_YEARS, ...parsedYears, activeAcademicYear])
+  ).sort((a, b) => a.localeCompare(b));
+
+  return {
+    activeSemester,
+    activeAcademicYear,
+    academicYears,
+  };
+}
+
+export function saveAssessmentSettings(next: Partial<AssessmentSettings>): AssessmentSettings {
+  const current = getAssessmentSettings();
+  const activeSemester =
+    next.activeSemester !== undefined
+      ? normalizeSemester(next.activeSemester)
+      : current.activeSemester;
+  const activeAcademicYear =
+    typeof next.activeAcademicYear === 'string' && next.activeAcademicYear.trim()
+      ? next.activeAcademicYear.trim()
+      : current.activeAcademicYear;
+
+  const incomingYears = Array.isArray(next.academicYears)
+    ? next.academicYears.map((y) => String(y || '').trim()).filter(Boolean)
+    : current.academicYears;
+  const academicYears = Array.from(
+    new Set([...DEFAULT_ACADEMIC_YEARS, ...incomingYears, activeAcademicYear])
+  ).sort((a, b) => a.localeCompare(b));
+
+  db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('active_semester', ?)").run(
+    activeSemester
+  );
+  db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('active_academic_year', ?)").run(
+    activeAcademicYear
+  );
+  db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('academic_years', ?)").run(
+    JSON.stringify(academicYears)
+  );
+
+  return {
+    activeSemester,
+    activeAcademicYear,
+    academicYears,
+  };
+}
+
 export function getDbInstanceMeta(): DbInstanceMeta {
   const instRow = db
     .prepare("SELECT value FROM system_meta WHERE key = 'db_instance_id'")
@@ -1847,6 +1974,7 @@ export function buildPortableSnapshot(scope?: {
     runtimeMutations: meta.runtimeMutations,
     classes: getClassList(),
     subjects: getSubjectList(),
+    settings: getAssessmentSettings(),
     users,
     tokens,
     questions,
@@ -1919,6 +2047,13 @@ export function mergeSnapshotIntoDb(
       }
     }
 
+    if (snapshot.settings && typeof snapshot.settings === 'object') {
+      const hasSem = db.prepare("SELECT value FROM system_meta WHERE key = 'active_semester'").get();
+      if (!hasSem || allowOverwrite) {
+        saveAssessmentSettings(snapshot.settings);
+      }
+    }
+
     const rawUsers = Array.isArray(snapshot.users) ? snapshot.users : [];
     for (const u of rawUsers) {
       if (!u || !u.id || !u.username || !u.fullName) continue;
@@ -1975,6 +2110,8 @@ export function mergeSnapshotIntoDb(
       if (deletedSet.has(String(t.id))) continue;
       const tClasses = normalizeTargetClasses(t.targetClasses, String(t.className));
       if (isTeacher && (!allowedSubj.has(String(t.subject)) || !tClasses.some((c) => allowedCls.has(c)))) continue;
+      const tSem = normalizeSemester(t.semester);
+      const tAy = String(t.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
 
       const existing = db.prepare('SELECT id FROM tokens WHERE id = ? OR token = ?').get(
         String(t.id),
@@ -1983,8 +2120,8 @@ export function mergeSnapshotIntoDb(
 
       if (!existing) {
         db.prepare(
-          `INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, is_active, duration_minutes, expires_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, semester, academic_year, is_active, duration_minutes, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           String(t.id),
           String(t.token),
@@ -1992,6 +2129,8 @@ export function mergeSnapshotIntoDb(
           String(t.subject),
           tClasses[0] || String(t.className),
           JSON.stringify(tClasses),
+          tSem,
+          tAy,
           t.isActive === false ? 0 : 1,
           Math.max(1, Number(t.durationMinutes || 60)),
           String(t.expiresAt || computeTokenExpiresAt()),
@@ -2000,10 +2139,12 @@ export function mergeSnapshotIntoDb(
         tokensAdded++;
       } else if (allowOverwrite && existing.id === String(t.id)) {
         db.prepare(
-          'UPDATE tokens SET class_name = ?, target_classes_json = ?, is_active = ?, duration_minutes = ?, expires_at = ? WHERE id = ?'
+          'UPDATE tokens SET class_name = ?, target_classes_json = ?, semester = ?, academic_year = ?, is_active = ?, duration_minutes = ?, expires_at = ? WHERE id = ?'
         ).run(
           tClasses[0] || String(t.className),
           JSON.stringify(tClasses),
+          tSem,
+          tAy,
           t.isActive === false ? 0 : 1,
           Math.max(1, Number(t.durationMinutes || 60)),
           String(t.expiresAt || computeTokenExpiresAt()),
@@ -2018,21 +2159,25 @@ export function mergeSnapshotIntoDb(
       if (deletedSet.has(String(q.id))) continue;
       const qClasses = normalizeTargetClasses(q.targetClasses, String(q.className));
       if (isTeacher && (!allowedSubj.has(String(q.subject)) || !qClasses.some((c) => allowedCls.has(c)))) continue;
+      const qSem = normalizeSemester(q.semester);
+      const qAy = String(q.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
 
       const existing = db.prepare('SELECT id FROM questions WHERE id = ?').get(String(q.id)) as { id: string } | undefined;
       if (!existing) {
         db.prepare(
           `INSERT INTO questions (
-            id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
+            id, teacher_id, subject, class_name, target_classes_json, semester, academic_year, type, prompt_html, chart_config_json,
             options_json, correct_keys_json, bs_statements_json, matching_statements_json,
             short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           String(q.id),
           resolveTeacherId(String(q.teacherId || fallbackTeacherId)),
           String(q.subject),
           qClasses[0] || String(q.className),
           JSON.stringify(qClasses),
+          qSem,
+          qAy,
           String(q.type || 'PG'),
           String(q.promptHtml),
           q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -2051,7 +2196,7 @@ export function mergeSnapshotIntoDb(
       } else if (allowOverwrite) {
         db.prepare(
           `UPDATE questions SET
-            subject = ?, class_name = ?, target_classes_json = ?, type = ?, prompt_html = ?, chart_config_json = ?,
+            subject = ?, class_name = ?, target_classes_json = ?, semester = ?, academic_year = ?, type = ?, prompt_html = ?, chart_config_json = ?,
             options_json = ?, correct_keys_json = ?, bs_statements_json = ?, matching_statements_json = ?,
             short_answer_key = ?, essay_keywords = ?, duration_seconds = ?, updated_at = ?
            WHERE id = ?`
@@ -2059,6 +2204,8 @@ export function mergeSnapshotIntoDb(
           String(q.subject),
           qClasses[0] || String(q.className),
           JSON.stringify(qClasses),
+          qSem,
+          qAy,
           String(q.type || 'PG'),
           String(q.promptHtml),
           q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -2090,14 +2237,16 @@ export function mergeSnapshotIntoDb(
         | { id: string }
         | undefined;
       if (!existing) {
+        const aSem = normalizeSemester(a.semester);
+        const aAy = String(a.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
         db.prepare(
           `INSERT INTO exam_attempts (
             id, student_id, student_username, student_name, class_name, absent_number,
-            token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
+            token_id, token_code, teacher_id, subject, semester, academic_year, attempt_number, attempt_label,
             status, question_order_json, option_orders_json, current_question_index,
             question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
             started_at, finished_at, last_heartbeat_at, completion_reason
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           String(a.id),
           String(a.studentId),
@@ -2109,6 +2258,8 @@ export function mergeSnapshotIntoDb(
           String(a.tokenCode || ''),
           resolveTeacherId(String(a.teacherId || fallbackTeacherId)),
           String(a.subject),
+          aSem,
+          aAy,
           Number(a.attemptNumber || 1),
           String(a.attemptLabel || 'Nilai Murni'),
           String(a.status || 'completed'),
@@ -2352,19 +2503,23 @@ function mergeAttemptRecords(localAtt: ExamAttempt, remoteAtt: ExamAttempt): Exa
 }
 
 function upsertExamAttemptRow(a: ExamAttempt, resolveTid: (cand: string) => string, fallbackTeacherId: string) {
+  const aSem = normalizeSemester(a.semester);
+  const aAy = String(a.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
   db.prepare(
     `INSERT INTO exam_attempts (
       id, student_id, student_username, student_name, class_name, absent_number,
-      token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
+      token_id, token_code, teacher_id, subject, semester, academic_year, attempt_number, attempt_label,
       status, question_order_json, option_orders_json, current_question_index,
       question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
       started_at, finished_at, last_heartbeat_at, completion_reason
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       student_username = excluded.student_username,
       student_name = excluded.student_name,
       class_name = excluded.class_name,
       absent_number = excluded.absent_number,
+      semester = excluded.semester,
+      academic_year = excluded.academic_year,
       status = excluded.status,
       current_question_index = excluded.current_question_index,
       question_timers_json = excluded.question_timers_json,
@@ -2388,6 +2543,8 @@ function upsertExamAttemptRow(a: ExamAttempt, resolveTid: (cand: string) => stri
     String(a.tokenCode || ''),
     resolveTid(String(a.teacherId || fallbackTeacherId)),
     String(a.subject),
+    aSem,
+    aAy,
     Number(a.attemptNumber || 1),
     String(a.attemptLabel || 'Nilai Murni'),
     String(a.status || 'completed'),
@@ -2473,9 +2630,11 @@ export function mergeRemoteIntoLocalPreservingActive(payload: RemotePersistentSt
     for (const t of Array.isArray(snap.tokens) ? snap.tokens : []) {
       if (!t || !t.id || !t.token || mergedDeleted.has(String(t.id))) continue;
       const tClasses = normalizeTargetClasses(t.targetClasses, String(t.className));
+      const tSem = normalizeSemester(t.semester);
+      const tAy = String(t.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
       db.prepare(
-        `INSERT OR IGNORE INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, is_active, duration_minutes, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT OR IGNORE INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, semester, academic_year, is_active, duration_minutes, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         String(t.id),
         String(t.token),
@@ -2483,6 +2642,8 @@ export function mergeRemoteIntoLocalPreservingActive(payload: RemotePersistentSt
         String(t.subject),
         tClasses[0] || String(t.className),
         JSON.stringify(tClasses),
+        tSem,
+        tAy,
         t.isActive === false ? 0 : 1,
         Math.max(1, Number(t.durationMinutes || 60)),
         String(t.expiresAt || computeTokenExpiresAt()),
@@ -2493,18 +2654,22 @@ export function mergeRemoteIntoLocalPreservingActive(payload: RemotePersistentSt
     for (const q of Array.isArray(snap.questions) ? snap.questions : []) {
       if (!q || !q.id || !q.promptHtml || mergedDeleted.has(String(q.id))) continue;
       const qClasses = normalizeTargetClasses(q.targetClasses, String(q.className));
+      const qSem = normalizeSemester(q.semester);
+      const qAy = String(q.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
       db.prepare(
         `INSERT OR IGNORE INTO questions (
-          id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
+          id, teacher_id, subject, class_name, target_classes_json, semester, academic_year, type, prompt_html, chart_config_json,
           options_json, correct_keys_json, bs_statements_json, matching_statements_json,
           short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         String(q.id),
         resolveTid(String(q.teacherId || fallbackTeacherId)),
         String(q.subject),
         qClasses[0] || String(q.className),
         JSON.stringify(qClasses),
+        qSem,
+        qAy,
         String(q.type || 'PG'),
         String(q.promptHtml),
         q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -2575,6 +2740,12 @@ export function mergeRemoteIntoLocalPreservingActive(payload: RemotePersistentSt
         (s) => !mergedDeletedSubjects.has(s)
       );
       if (mergedSubj.length > 0) saveSubjectList(mergedSubj);
+    }
+    if (snap.settings && typeof snap.settings === 'object') {
+      const hasSem = db.prepare("SELECT value FROM system_meta WHERE key = 'active_semester'").get();
+      if (!hasSem) {
+        saveAssessmentSettings(snap.settings);
+      }
     }
 
     saveDeletedSeedIds(mergedDeleted);
@@ -2689,9 +2860,11 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
     for (const t of Array.isArray(snap.tokens) ? snap.tokens : []) {
       if (!t || !t.id || !t.token) continue;
       const tClasses = normalizeTargetClasses(t.targetClasses, String(t.className));
+      const tSem = normalizeSemester(t.semester);
+      const tAy = String(t.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
       db.prepare(
-        `INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, is_active, duration_minutes, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, semester, academic_year, is_active, duration_minutes, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         String(t.id),
         String(t.token),
@@ -2699,6 +2872,8 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
         String(t.subject),
         tClasses[0] || String(t.className),
         JSON.stringify(tClasses),
+        tSem,
+        tAy,
         t.isActive === false ? 0 : 1,
         Math.max(1, Number(t.durationMinutes || 60)),
         String(t.expiresAt || computeTokenExpiresAt()),
@@ -2708,20 +2883,24 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
 
     const insertQ = db.prepare(
       `INSERT INTO questions (
-        id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
+        id, teacher_id, subject, class_name, target_classes_json, semester, academic_year, type, prompt_html, chart_config_json,
         options_json, correct_keys_json, bs_statements_json, matching_statements_json,
         short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const q of Array.isArray(snap.questions) ? snap.questions : []) {
       if (!q || !q.id || !q.promptHtml) continue;
       const qClasses = normalizeTargetClasses(q.targetClasses, String(q.className));
+      const qSem = normalizeSemester(q.semester);
+      const qAy = String(q.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
       insertQ.run(
         String(q.id),
         resolveTid(String(q.teacherId || fallbackTeacherId)),
         String(q.subject),
         qClasses[0] || String(q.className),
         JSON.stringify(qClasses),
+        qSem,
+        qAy,
         String(q.type || 'PG'),
         String(q.promptHtml),
         q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -2812,6 +2991,9 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
 
     if (Array.isArray(snap.classes)) saveClassList(snap.classes);
     if (Array.isArray(snap.subjects)) saveSubjectList(snap.subjects);
+    if (snap.settings && typeof snap.settings === 'object') {
+      saveAssessmentSettings(snap.settings);
+    }
     saveDeletedSeedIds(remoteDeletedSet);
     saveDeletedNamesMeta(
       'deleted_classes',
@@ -2986,8 +3168,14 @@ export function buildLiveMonitorData(
   filterSubject?: string,
   filterClass?: string,
   teacherAllowedSubjects?: string[],
-  teacherAllowedClasses?: string[]
+  teacherAllowedClasses?: string[],
+  filterSemester?: SemesterType,
+  filterAcademicYear?: string
 ): { students: LiveMonitorStudent[]; cheatLogs: CheatLogEntry[] } {
+  const settings = getAssessmentSettings();
+  const activeSemester = filterSemester || settings.activeSemester;
+  const activeAcademicYear = filterAcademicYear || settings.activeAcademicYear;
+
   const studentRows = db
     .prepare("SELECT * FROM users WHERE role = 'student' AND is_active = 1 ORDER BY full_name ASC")
     .all() as Array<Record<string, unknown>>;
@@ -3005,6 +3193,8 @@ export function buildLiveMonitorData(
     db.prepare('SELECT * FROM questions').all() as Array<Record<string, unknown>>
   ).map(rowToQuestion);
   for (const q of allQuestions) {
+    if ((q.semester || DEFAULT_SEMESTER) !== activeSemester) continue;
+    if ((q.academicYear || DEFAULT_ACADEMIC_YEAR) !== activeAcademicYear) continue;
     for (const cls of getQuestionTargetClasses(q)) {
       const key = `${q.subject}::${cls}`;
       qCountByScope.set(key, (qCountByScope.get(key) || 0) + 1);
@@ -3014,16 +3204,22 @@ export function buildLiveMonitorData(
   const activeSubjectForClass = new Map<string, string>();
   for (const tr of tokenRows) {
     const tObj = rowToToken(tr);
+    if ((tObj.semester || DEFAULT_SEMESTER) !== activeSemester) continue;
+    if ((tObj.academicYear || DEFAULT_ACADEMIC_YEAR) !== activeAcademicYear) continue;
     if (filterSubject && tObj.subject !== filterSubject) continue;
     for (const cls of getTokenTargetClasses(tObj)) {
       if (!activeSubjectForClass.has(cls)) activeSubjectForClass.set(cls, tObj.subject);
     }
   }
 
-  // Group latest attempt per (studentId, subject, className) so multi-subject students are never overwritten
+  // Group latest attempt per (studentId, subject, className) for the selected semester & academic year
   const attemptsByStudent = new Map<string, ExamAttempt[]>();
+  const attemptIdsInPeriod = new Set<string>();
   for (const r of attemptRows) {
     const att = rowToAttempt(r);
+    if ((att.semester || DEFAULT_SEMESTER) !== activeSemester) continue;
+    if ((att.academicYear || DEFAULT_ACADEMIC_YEAR) !== activeAcademicYear) continue;
+    attemptIdsInPeriod.add(att.id);
     if (filterSubject && att.subject !== filterSubject) continue;
     if (filterClass && att.className !== filterClass) continue;
     if (teacherAllowedSubjects && !teacherAllowedSubjects.includes(att.subject)) continue;
@@ -3140,6 +3336,7 @@ export function buildLiveMonitorData(
     .filter((l) => {
       if (teacherAllowedSubjects && !teacherAllowedSubjects.includes(l.subject)) return false;
       if (teacherAllowedClasses && !teacherAllowedClasses.includes(l.className)) return false;
+      if ((filterSemester || filterAcademicYear) && !attemptIdsInPeriod.has(l.attemptId)) return false;
       return true;
     });
 
@@ -3150,7 +3347,9 @@ export function buildQuestionAnalysis(
   filterSubject?: string,
   filterClass?: string,
   teacherAllowedSubjects?: string[],
-  teacherAllowedClasses?: string[]
+  teacherAllowedClasses?: string[],
+  filterSemester?: SemesterType,
+  filterAcademicYear?: string
 ): QuestionAnalysisItem[] {
   const qRows = db
     .prepare('SELECT * FROM questions ORDER BY subject ASC, class_name ASC, created_at ASC')
@@ -3158,6 +3357,8 @@ export function buildQuestionAnalysis(
   const questions = qRows.map(rowToQuestion).filter((q) => {
     if (filterSubject && q.subject !== filterSubject) return false;
     if (filterClass && !questionMatchesClass(q, filterClass)) return false;
+    if (filterSemester && (q.semester || DEFAULT_SEMESTER) !== filterSemester) return false;
+    if (filterAcademicYear && (q.academicYear || DEFAULT_ACADEMIC_YEAR) !== filterAcademicYear) return false;
     if (teacherAllowedSubjects && !teacherAllowedSubjects.includes(q.subject)) return false;
     if (teacherAllowedClasses && !questionMatchesAnyClass(q, teacherAllowedClasses)) return false;
     return true;
@@ -3172,7 +3373,9 @@ export function buildQuestionAnalysis(
 
   return questions.map((q) => {
     const classLabel = getQuestionTargetClasses(q).join(', ');
-    const groupKey = `${q.subject}::${classLabel}`;
+    const qSem = q.semester || DEFAULT_SEMESTER;
+    const qAy = q.academicYear || DEFAULT_ACADEMIC_YEAR;
+    const groupKey = `${q.subject}::${classLabel}::${qSem}::${qAy}`;
     const num = (counterByGroup.get(groupKey) || 0) + 1;
     counterByGroup.set(groupKey, num);
 
@@ -3219,6 +3422,8 @@ export function buildQuestionAnalysis(
       type: q.type,
       subject: q.subject,
       className: classLabel,
+      semester: qSem,
+      academicYear: qAy,
       promptSnippet: plainPrompt.slice(0, 120) + (plainPrompt.length > 120 ? '...' : ''),
       correctCount,
       wrongCount,
@@ -3232,6 +3437,7 @@ export function buildQuestionAnalysis(
 
 export function buildSyncDiagnostics(): SyncDiagnosticIssue[] {
   const issues: SyncDiagnosticIssue[] = [];
+  const settings = getAssessmentSettings();
   const teachers = (db.prepare("SELECT * FROM users WHERE role = 'teacher'").all() as Array<Record<string, unknown>>).map(
     rowToUser
   );
@@ -3258,15 +3464,24 @@ export function buildSyncDiagnostics(): SyncDiagnosticIssue[] {
 
   for (const tok of tokens) {
     if (!tok.isActive) continue;
+    const tSem = tok.semester || DEFAULT_SEMESTER;
+    const tAy = tok.academicYear || DEFAULT_ACADEMIC_YEAR;
+    if (tSem !== settings.activeSemester || tAy !== settings.activeAcademicYear) continue;
     const tokClasses = getTokenTargetClasses(tok);
     for (const cls of tokClasses) {
-      const matchingQ = questions.filter((q) => q.subject === tok.subject && questionMatchesClass(q, cls));
+      const matchingQ = questions.filter(
+        (q) =>
+          q.subject === tok.subject &&
+          (q.semester || DEFAULT_SEMESTER) === tSem &&
+          (q.academicYear || DEFAULT_ACADEMIC_YEAR) === tAy &&
+          questionMatchesClass(q, cls)
+      );
       if (matchingQ.length === 0) {
         issues.push({
           id: `diag_token_empty_${tok.id}_${cls}`,
           severity: 'error',
           area: 'Guru > Bank Soal',
-          message: `Token aktif "${tok.token}" (${tok.subject} · ${cls}) belum memiliki soal di Bank Soal untuk kelas ${cls}. Siswa kelas ${cls} tidak dapat memulai tes sampai soal ditambahkan atau kelas soal dipilih.`,
+          message: `Token aktif "${tok.token}" (${tok.subject} · ${cls} · Sem. ${tSem} ${tAy}) belum memiliki soal di Bank Soal untuk kelas ${cls}. Siswa kelas ${cls} tidak dapat memulai tes sampai soal ditambahkan atau kelas soal dipilih.`,
           fixAction: 'Tambahkan soal atau atur "Pilih Kelas Diberikan" pada Data Soal Guru.',
         });
       }
@@ -3285,13 +3500,19 @@ export function buildSyncDiagnostics(): SyncDiagnosticIssue[] {
       });
       continue;
     }
-    const hasActiveToken = tokens.some((tok) => tok.isActive && tokenMatchesClass(tok, cls));
+    const hasActiveToken = tokens.some(
+      (tok) =>
+        tok.isActive &&
+        (tok.semester || DEFAULT_SEMESTER) === settings.activeSemester &&
+        (tok.academicYear || DEFAULT_ACADEMIC_YEAR) === settings.activeAcademicYear &&
+        tokenMatchesClass(tok, cls)
+    );
     if (!hasActiveToken) {
       issues.push({
         id: `diag_cls_notoken_${s.id}`,
         severity: 'warning',
         area: 'Guru > Token',
-        message: `Kelas "${cls}" (diikuti murid "${s.fullName}") belum memiliki Token Mata Pelajaran yang aktif.`,
+        message: `Kelas "${cls}" (diikuti murid "${s.fullName}") belum memiliki Token Mata Pelajaran aktif untuk Semester ${settings.activeSemester} (${settings.activeAcademicYear}).`,
       });
     }
   }

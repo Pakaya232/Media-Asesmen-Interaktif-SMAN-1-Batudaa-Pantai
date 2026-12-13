@@ -1,20 +1,38 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, LogIn, User } from 'lucide-react';
-import type { UserAccount } from '../types';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  DEFAULT_SEMESTER,
+  getAssessmentShortTitle,
+  getAssessmentTitle,
+  type AssessmentSettings,
+  type UserAccount,
+} from '../types';
 import { apiFetch } from '../utils/api';
+import { DualLogoMark } from './DualLogoMark';
 
 interface LoginPortalProps {
   onLoginSuccess: (token: string, user: UserAccount) => void;
   initialError?: string;
+  assessmentSettings?: AssessmentSettings;
 }
 
-export function LoginPortal({ onLoginSuccess, initialError = '' }: LoginPortalProps) {
+export function LoginPortal({
+  onLoginSuccess,
+  initialError = '',
+  assessmentSettings,
+}: LoginPortalProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(initialError);
   const [missingServerlessSecret, setMissingServerlessSecret] = useState(false);
+
+  const activeSemester = assessmentSettings?.activeSemester || DEFAULT_SEMESTER;
+  const activeAcademicYear = assessmentSettings?.activeAcademicYear || DEFAULT_ACADEMIC_YEAR;
+  const dynamicTitle = getAssessmentTitle(activeSemester);
+  const shortTitle = getAssessmentShortTitle(activeSemester);
 
   React.useEffect(() => {
     setError(initialError);
@@ -54,109 +72,142 @@ export function LoginPortal({ onLoginSuccess, initialError = '' }: LoginPortalPr
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Top Bar Contract: 3 clean zones */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-8">
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            SMAN 1 Batudaa Pantai
-          </span>
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <span className="whitespace-nowrap shrink-0">Portal Asesmen TKA</span>
-            <span className="text-slate-300" aria-hidden="true">·</span>
-            <span className="whitespace-nowrap shrink-0">Bank Soal & Impor Word</span>
-            <span className="text-slate-300" aria-hidden="true">·</span>
+    <div className="min-h-screen bg-[#F4F7FC] flex flex-col">
+      {/* Branded Institutional Top Header: SMA Royal Cobalt & Provinsi Gorontalo Indigo + Gold Accent */}
+      <header className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white border-b-4 border-[#F5B800] px-4 sm:px-6 py-3.5 shadow-sm">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <DualLogoMark size="md" surface="dark" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-300 truncate">
+                Pemerintah Provinsi Gorontalo · Dinas Pendidikan
+              </p>
+              <span className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-white block truncate">
+                SMAN 1 Batudaa Pantai
+              </span>
+            </div>
+          </div>
+
+          <nav className="hidden lg:flex items-center gap-5 text-sm font-semibold text-blue-100">
+            <span className="whitespace-nowrap shrink-0">Portal Asesmen Digital</span>
+            <span className="text-amber-300" aria-hidden="true">·</span>
+            <span className="whitespace-nowrap shrink-0">Bank Soal &amp; Impor Word</span>
+            <span className="text-amber-300" aria-hidden="true">·</span>
             <span className="whitespace-nowrap shrink-0">Monitoring Live</span>
-            <span className="text-slate-300" aria-hidden="true">·</span>
-            <span className="whitespace-nowrap shrink-0">Rekap & Kartu PDF</span>
+            <span className="text-amber-300" aria-hidden="true">·</span>
+            <span className="whitespace-nowrap shrink-0">Rekap &amp; Hasil PDF</span>
           </nav>
-          <div className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
-            Tes Kemampuan Akademik
+
+          <div className="text-right shrink-0">
+            <p className="text-sm font-bold text-white whitespace-nowrap">{shortTitle}</p>
+            <p className="text-xs font-semibold text-amber-200 whitespace-nowrap">
+              Semester {activeSemester} · TA {activeAcademicYear}
+            </p>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-6 md:p-10">
-        <div className="w-full max-w-md">
+      <main className="flex-1 flex items-center justify-center p-5 sm:p-8">
+        <div className="w-full max-w-xl">
           {/* Login Card */}
-          <section className="bg-white border border-slate-200 rounded-2xl p-8 flex flex-col justify-center">
-            <div className="mb-6">
-              <h1 className="font-display text-2xl font-bold text-slate-900">Masuk Portal</h1>
-              <p className="text-sm text-slate-500 mt-1">
-                Masukkan Username dan Password akun Admin, Guru, atau Siswa.
-              </p>
+          <section className="bg-white border border-blue-200/80 rounded-2xl shadow-lg overflow-hidden">
+            {/* Institutional Emblem Masthead Inside Login Card */}
+            <div className="bg-gradient-to-r from-[#0B3B8C] via-[#1D4ED8] to-[#4A3880] px-6 sm:px-8 py-5 text-white border-b-2 border-[#F5B800]">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                <DualLogoMark size="lg" surface="dark" />
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold uppercase tracking-wide text-amber-300">
+                    Provinsi Gorontalo · SMAN 1 Batudaa Pantai
+                  </p>
+                  <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white leading-snug mt-0.5">
+                    {dynamicTitle}
+                  </h1>
+                  <p className="text-sm font-semibold text-blue-100 mt-0.5">
+                    Tahun Ajaran {activeAcademicYear}
+                  </p>
+                </div>
+              </div>
             </div>
 
-            {error && (
-              <div
-                role="alert"
-                className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 space-y-1.5"
-              >
-                <p>{error}</p>
-                {missingServerlessSecret && (
-                  <p className="text-xs text-red-700">
-                    Tip Vercel: Tambahkan Environment Variable <span className="font-mono font-semibold">SESSION_SECRET</span> (atau Upstash Redis) di Settings Vercel lalu Redeploy agar sesi login tidak terputus antar server.
-                  </p>
-                )}
+            <div className="p-6 sm:p-8 flex flex-col justify-center">
+              <div className="mb-6">
+                <h2 className="font-display text-2xl font-bold text-[#0B3B8C]">Masuk Portal</h2>
+                <p className="text-base text-slate-700 mt-1">
+                  Masukkan Username dan Password akun Admin, Guru, atau Siswa.
+                </p>
               </div>
-            )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label htmlFor="login-username" className="block text-sm font-medium text-slate-700 mb-1.5">
-                  Username
-                </label>
-                <div className="relative">
-                  <User className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="login-username"
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Masukkan username akun"
-                    className="w-full rounded-lg border border-slate-300 bg-white pl-10 pr-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                  />
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-5 rounded-lg border border-red-300 bg-red-50 px-4 py-3.5 text-base font-medium text-red-900 space-y-1.5"
+                >
+                  <p>{error}</p>
+                  {missingServerlessSecret && (
+                    <p className="text-sm text-red-800">
+                      Tip Vercel: Tambahkan Environment Variable <span className="font-mono font-semibold">SESSION_SECRET</span> (atau Upstash Redis) di Settings Vercel lalu Redeploy agar sesi login tidak terputus antar server.
+                    </p>
+                  )}
                 </div>
-              </div>
+              )}
 
-              <div>
-                <label htmlFor="login-password" className="block text-sm font-medium text-slate-700 mb-1.5">
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="login-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Masukkan password akun"
-                    className="w-full rounded-lg border border-slate-300 bg-white pl-10 pr-11 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
+              <form onSubmit={handleSubmit} className="space-y-5">
+                <div>
+                  <label htmlFor="login-username" className="block text-base font-semibold text-slate-800 mb-1.5">
+                    Username
+                  </label>
+                  <div className="relative">
+                    <User className="h-5 w-5 text-[#0B3B8C] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-username"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="Masukkan username akun"
+                      className="w-full rounded-lg border-2 border-slate-300 bg-white pl-11 pr-4 py-3 text-base font-medium text-slate-900 placeholder:text-slate-500 focus:border-[#0052CC] focus:outline-none focus:ring-2 focus:ring-[#0052CC]/20"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors cursor-pointer"
-              >
-                <LogIn className="h-4 w-4" />
-                {loading ? 'Memverifikasi...' : 'Masuk ke Portal'}
-              </button>
-            </form>
+                <div>
+                  <label htmlFor="login-password" className="block text-base font-semibold text-slate-800 mb-1.5">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="h-5 w-5 text-[#4A3880] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan password akun"
+                      className="w-full rounded-lg border-2 border-slate-300 bg-white pl-11 pr-12 py-3 text-base font-medium text-slate-900 placeholder:text-slate-500 focus:border-[#0052CC] focus:outline-none focus:ring-2 focus:ring-[#0052CC]/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-600 hover:text-slate-900 p-1.5 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-lg bg-[#0B3B8C] hover:bg-[#0052CC] px-5 py-3.5 text-base font-bold text-white border-b-2 border-[#F5B800] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B3B8C] focus-visible:ring-offset-2 disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  <LogIn className="h-5 w-5" />
+                  {loading ? 'Memverifikasi...' : 'Masuk ke Portal'}
+                </button>
+              </form>
+            </div>
           </section>
         </div>
       </main>

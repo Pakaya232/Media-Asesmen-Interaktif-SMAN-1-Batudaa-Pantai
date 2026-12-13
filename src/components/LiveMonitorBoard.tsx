@@ -16,7 +16,9 @@ import {
   Tablet,
   Wifi,
 } from 'lucide-react';
-import type { CheatLogEntry, LiveMonitorStudent } from '../types';
+import type { CheatLogEntry, LiveMonitorStudent, SemesterType } from '../types';
+import { DEFAULT_ACADEMIC_YEAR, DEFAULT_SEMESTER, getAssessmentTitle } from '../types';
+import { DualLogoMark } from './DualLogoMark';
 
 interface LiveMonitorBoardProps {
   students: LiveMonitorStudent[];
@@ -36,6 +38,8 @@ interface LiveMonitorBoardProps {
     studentName: string
   ) => Promise<void>;
   busyAttemptIds?: Record<string, boolean>;
+  activeSemester?: SemesterType;
+  activeAcademicYear?: string;
 }
 
 function DeviceIcon({ deviceType }: { deviceType: string }) {
@@ -71,6 +75,8 @@ export function LiveMonitorBoard({
   lastSyncedAt,
   onForceFinishAttempt,
   busyAttemptIds = {},
+  activeSemester = DEFAULT_SEMESTER,
+  activeAcademicYear = DEFAULT_ACADEMIC_YEAR,
 }: LiveMonitorBoardProps) {
   const [smartboardMode, setSmartboardMode] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -195,25 +201,25 @@ export function LiveMonitorBoard({
               {isKick ? <Ban className="h-5 w-5" /> : <Save className="h-5 w-5" />}
             </div>
             <div>
-              <h3 className="font-display text-base font-bold text-slate-900">
+              <h3 className="font-display text-lg font-bold text-slate-900">
                 {isKick
                   ? `Keluarkan ${confirmAction.studentName} (Curang)?`
                   : `Selesaikan & Simpan Jawaban ${confirmAction.studentName}?`}
               </h3>
-              <p className="text-xs text-slate-600 mt-1">
+              <p className="text-sm text-slate-700 mt-1.5 leading-relaxed">
                 {isKick
-                  ? 'Siswa akan langsung dikeluarkan dari ujian karena terindikasi kecurangan, dicatat ke rekam jejak kecurangan, sertifikat dikunci, dan siswa hanya bisa mengikuti Remedial.'
-                  : 'Jawaban yang sudah dikerjakan siswa hingga saat ini akan langsung disimpan sebagai selesai, hasil dan sertifikat diterbitkan ke siswa serta masuk ke Rekap Nilai.'}
+                  ? 'Siswa akan langsung dikeluarkan dari ujian karena terindikasi kecurangan, dicatat ke rekam jejak kecurangan, hasil asesmen dikunci, dan siswa hanya bisa mengikuti Remedial.'
+                  : 'Jawaban yang sudah dikerjakan siswa hingga saat ini akan langsung disimpan sebagai selesai, hasil asesmen diterbitkan ke siswa serta masuk ke Rekap Nilai.'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200">
             <button
               type="button"
               disabled={isBusy}
               onClick={() => setConfirmAction(null)}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="px-4 py-2.5 rounded-lg border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               Batal
             </button>
@@ -225,7 +231,7 @@ export function LiveMonitorBoard({
                 await onForceFinishAttempt(act.attemptId, act.mode, act.studentName);
                 setConfirmAction(null);
               }}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer disabled:opacity-50 ${
+              className={`px-4 py-2.5 rounded-lg text-sm font-semibold text-white cursor-pointer disabled:opacity-50 ${
                 isKick ? 'bg-red-700 hover:bg-red-800' : 'bg-emerald-700 hover:bg-emerald-800'
               }`}
             >
@@ -246,33 +252,36 @@ export function LiveMonitorBoard({
       <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col overflow-hidden">
         {renderConfirmModal()}
         {/* Papan Interaktif Digital Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 px-8 py-5 border-b border-slate-800 bg-slate-900">
-          <div>
-            <p className="text-xs font-semibold tracking-wide text-sky-400">
-              PAPAN INTERAKTIF DIGITAL · SMAN 1 BATUDAA PANTAI
-            </p>
-            <h2 className="font-display text-2xl font-bold text-white">
-              Monitoring Asesmen TKA Real-Time
-            </h2>
+        <div className="flex flex-wrap items-center justify-between gap-4 px-8 py-5 border-b-2 border-[#F5B800] bg-gradient-to-r from-[#0B3B8C] via-[#1E3A8A] to-[#4A3880]">
+          <div className="flex items-center gap-4">
+            <DualLogoMark size="sm" surface="dark" />
+            <div>
+              <p className="text-sm font-bold tracking-wide text-[#FDE047]">
+                PAPAN INTERAKTIF DIGITAL · SMAN 1 BATUDAA PANTAI · TA {activeAcademicYear}
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                Monitoring {getAssessmentTitle(activeSemester)}
+              </h2>
+            </div>
           </div>
 
           <div className="flex items-center gap-6">
-            <div className="flex items-center gap-6 text-sm">
+            <div className="flex items-center gap-6 text-base">
               <div>
-                <span className="text-slate-400">Belum: </span>
-                <span className="font-mono text-xl font-bold text-slate-200 tabular-nums">
+                <span className="text-slate-300">Belum: </span>
+                <span className="font-mono text-2xl font-bold text-white tabular-nums">
                   {grouped.notStarted.length}
                 </span>
               </div>
               <div>
-                <span className="text-amber-400">Sementara: </span>
-                <span className="font-mono text-xl font-bold text-amber-300 tabular-nums">
+                <span className="text-amber-300">Sementara: </span>
+                <span className="font-mono text-2xl font-bold text-amber-300 tabular-nums">
                   {grouped.inProgress.length}
                 </span>
               </div>
               <div>
-                <span className="text-emerald-400">Selesai: </span>
-                <span className="font-mono text-xl font-bold text-emerald-300 tabular-nums">
+                <span className="text-emerald-300">Selesai: </span>
+                <span className="font-mono text-2xl font-bold text-emerald-300 tabular-nums">
                   {grouped.completed.length}
                 </span>
               </div>
@@ -281,9 +290,9 @@ export function LiveMonitorBoard({
             <button
               type="button"
               onClick={() => setSmartboardMode(false)}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-600 px-4 py-2.5 text-base font-semibold text-white hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Minimize2 className="h-4 w-4" /> Keluar Mode Papan
+              <Minimize2 className="h-5 w-5" /> Keluar Mode Papan
             </button>
           </div>
         </div>
@@ -293,10 +302,10 @@ export function LiveMonitorBoard({
           {/* Column 1: Belum Mengerjakan */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
-              <h3 className="font-display text-lg font-bold text-slate-200">
+              <h3 className="font-display text-xl font-bold text-slate-100">
                 Belum Mengerjakan
               </h3>
-              <span className="font-mono text-lg font-bold text-slate-400 tabular-nums">
+              <span className="font-mono text-xl font-bold text-slate-200 tabular-nums">
                 {grouped.notStarted.length}
               </span>
             </div>
@@ -304,21 +313,21 @@ export function LiveMonitorBoard({
               {grouped.notStarted.map((s) => (
                 <div
                   key={`${s.studentId}::${s.subject}::${s.className}`}
-                  className="rounded-xl bg-slate-800/70 border border-slate-700/70 p-4 flex items-center justify-between"
+                  className="rounded-xl bg-slate-800/80 border border-slate-700 p-4 flex items-center justify-between"
                 >
                   <div>
-                    <p className="text-base font-semibold text-white">{s.fullName}</p>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-lg font-bold text-white">{s.fullName}</p>
+                    <p className="text-sm text-slate-200 mt-0.5">
                       {s.className} · {s.username}
                     </p>
                   </div>
-                  <span className="text-xs font-medium text-slate-400">
+                  <span className="text-sm font-semibold text-slate-200">
                     {s.isOnline ? 'Siap Masuk' : 'Offline'}
                   </span>
                 </div>
               ))}
               {grouped.notStarted.length === 0 && (
-                <p className="text-sm text-slate-500 py-8 text-center">
+                <p className="text-base text-slate-300 py-8 text-center">
                   Semua murid sudah memulai atau menyelesaikan asesmen.
                 </p>
               )}
@@ -326,12 +335,12 @@ export function LiveMonitorBoard({
           </div>
 
           {/* Column 2: Sementara Mengerjakan */}
-          <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-5 flex flex-col">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 flex flex-col">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
-              <h3 className="font-display text-lg font-bold text-amber-300">
+              <h3 className="font-display text-xl font-bold text-amber-300">
                 Sementara Mengerjakan
               </h3>
-              <span className="font-mono text-lg font-bold text-amber-300 tabular-nums">
+              <span className="font-mono text-xl font-bold text-amber-300 tabular-nums">
                 {grouped.inProgress.length}
               </span>
             </div>
@@ -346,28 +355,28 @@ export function LiveMonitorBoard({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="text-base font-bold text-white">{s.fullName}</p>
-                        <p className="text-xs text-slate-300">
+                        <p className="text-lg font-bold text-white">{s.fullName}</p>
+                        <p className="text-sm text-slate-200">
                           {s.className} · {s.subject} · {s.attemptLabel}
                         </p>
                       </div>
-                      <span className="font-mono text-sm font-bold text-amber-300 tabular-nums">
+                      <span className="font-mono text-base font-bold text-amber-300 tabular-nums">
                         {formatTimer(s.remainingSeconds)}
                       </span>
                     </div>
-                    <div className="w-full h-2.5 rounded-full bg-slate-700 overflow-hidden">
+                    <div className="w-full h-3 rounded-full bg-slate-700 overflow-hidden">
                       <div
                         className="h-full bg-amber-400 transition-all"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <div className="flex items-center justify-between text-xs text-slate-300">
+                    <div className="flex items-center justify-between text-sm text-slate-200">
                       <span>
                         Soal {s.currentQuestionIndex + 1}/{s.totalQuestions} · Terjawab {s.answeredCount}
                       </span>
                       <span
                         className={
-                          s.cheatCount > 0 ? 'font-bold text-red-400' : 'text-slate-400'
+                          s.cheatCount > 0 ? 'font-bold text-red-300' : 'text-slate-200'
                         }
                       >
                         {s.deviceType} · Keluar Tab {s.cheatCount}/3
@@ -384,9 +393,9 @@ export function LiveMonitorBoard({
                               studentName: s.fullName,
                             })
                           }
-                          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-600 cursor-pointer"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-600 cursor-pointer"
                         >
-                          <Save className="h-3 w-3" /> Selesaikan &amp; Simpan
+                          <Save className="h-4 w-4" /> Selesaikan &amp; Simpan
                         </button>
                         <button
                           type="button"
@@ -397,9 +406,9 @@ export function LiveMonitorBoard({
                               studentName: s.fullName,
                             })
                           }
-                          className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-red-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-red-600 cursor-pointer"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:bg-red-600 cursor-pointer"
                         >
-                          <Ban className="h-3 w-3" /> Keluarkan (Curang)
+                          <Ban className="h-4 w-4" /> Keluarkan (Curang)
                         </button>
                       </div>
                     )}
@@ -407,7 +416,7 @@ export function LiveMonitorBoard({
                 );
               })}
               {grouped.inProgress.length === 0 && (
-                <p className="text-sm text-slate-500 py-8 text-center">
+                <p className="text-base text-slate-300 py-8 text-center">
                   Belum ada murid yang sedang aktif mengerjakan.
                 </p>
               )}
@@ -415,12 +424,12 @@ export function LiveMonitorBoard({
           </div>
 
           {/* Column 3: Telah Menyelesaikan */}
-          <div className="bg-slate-900 border border-emerald-500/30 rounded-2xl p-5 flex flex-col">
+          <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl p-5 flex flex-col">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
-              <h3 className="font-display text-lg font-bold text-emerald-300">
+              <h3 className="font-display text-xl font-bold text-emerald-300">
                 Telah Menyelesaikan
               </h3>
-              <span className="font-mono text-lg font-bold text-emerald-300 tabular-nums">
+              <span className="font-mono text-xl font-bold text-emerald-300 tabular-nums">
                 {grouped.completed.length}
               </span>
             </div>
@@ -431,21 +440,21 @@ export function LiveMonitorBoard({
                   className="rounded-xl bg-slate-800 border border-slate-700 p-4 flex items-center justify-between gap-3"
                 >
                   <div>
-                    <p className="text-base font-bold text-white">{s.fullName}</p>
-                    <p className="text-xs text-slate-300 mt-0.5">
+                    <p className="text-lg font-bold text-white">{s.fullName}</p>
+                    <p className="text-sm text-slate-200 mt-0.5">
                       {s.className} · {s.attemptLabel} ·{' '}
                       {s.status === 'terminated_cheat' ? 'Dihentikan (Curang)' : 'Selesai'}
                     </p>
                   </div>
                   <div className="text-right">
                     <p
-                      className={`font-mono text-2xl font-bold tabular-nums ${
-                        s.score >= 70 ? 'text-emerald-400' : 'text-red-400'
+                      className={`font-mono text-3xl font-bold tabular-nums ${
+                        s.score >= 70 ? 'text-emerald-300' : 'text-red-300'
                       }`}
                     >
                       {s.score.toFixed(0)}
                     </p>
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-sm font-medium text-slate-200">
                       {s.status === 'terminated_cheat'
                         ? 'Wajib Remedial'
                         : s.score >= 70
@@ -456,7 +465,7 @@ export function LiveMonitorBoard({
                 </div>
               ))}
               {grouped.completed.length === 0 && (
-                <p className="text-sm text-slate-500 py-8 text-center">
+                <p className="text-base text-slate-300 py-8 text-center">
                   Belum ada murid yang menyelesaikan tes.
                 </p>
               )}
@@ -547,9 +556,9 @@ export function LiveMonitorBoard({
                   setStatusFilter('all');
                   setSearchQuery('');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap cursor-pointer"
               >
-                <RotateCcw className="h-3.5 w-3.5" /> Reset Filter
+                <RotateCcw className="h-4 w-4" /> Reset Filter
               </button>
             )}
             {onRefreshMonitor && (
@@ -557,26 +566,26 @@ export function LiveMonitorBoard({
                 type="button"
                 onClick={onRefreshMonitor}
                 disabled={isRefreshing}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} /> Segarkan
+                <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} /> Segarkan
               </button>
             )}
             <button
               type="button"
               onClick={() => setSmartboardMode(true)}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Maximize2 className="h-4 w-4" /> Buka Papan Interaktif Digital
             </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
-            <Wifi className="h-3.5 w-3.5" /> Sinkronisasi Otomatis Aktif (3 detik)
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800">
+            <Wifi className="h-4 w-4" /> Sinkronisasi Otomatis Aktif (3 detik)
             {lastSyncedAt && (
-              <span className="text-slate-500 font-normal ml-1">
+              <span className="text-slate-600 font-normal ml-1">
                 · Diperbarui {new Date(lastSyncedAt).toLocaleTimeString('id-ID')}
               </span>
             )}
@@ -592,33 +601,33 @@ export function LiveMonitorBoard({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Group 1: Belum Mengerjakan */}
         <div className="bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden">
-          <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+          <div className="p-4 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between">
             <div>
-              <div className="flex items-center gap-2 text-slate-700 text-xs font-semibold">
-                <Clock className="h-4 w-4 text-slate-500" />
+              <div className="flex items-center gap-2 text-slate-900 text-sm font-bold">
+                <Clock className="h-4 w-4 text-slate-600" />
                 <span>Belum Mengerjakan</span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Daftar murid yang belum masuk token soal</p>
+              <p className="text-xs sm:text-sm text-slate-600 mt-0.5">Daftar murid belum masuk token soal</p>
             </div>
             <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
               {grouped.notStarted.length}
             </span>
           </div>
-          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+          <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
             {grouped.notStarted.map((s) => (
               <div
                 key={`grp-ns-${s.studentId}::${s.subject}::${s.className}`}
-                className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50"
+                className="px-4 py-3 flex items-center justify-between gap-2 text-sm hover:bg-slate-50"
               >
                 <div className="min-w-0">
-                  <p className="font-semibold text-slate-900 truncate">{s.fullName}</p>
-                  <p className="text-[11px] text-slate-500 font-mono">
+                  <p className="font-bold text-slate-900 truncate">{s.fullName}</p>
+                  <p className="text-xs sm:text-sm text-slate-600 font-mono">
                     {s.className} · {s.username}
                   </p>
                 </div>
                 <span
-                  className={`text-[11px] font-semibold shrink-0 ${
-                    s.isOnline ? 'text-sky-700' : 'text-slate-400'
+                  className={`text-xs sm:text-sm font-semibold shrink-0 ${
+                    s.isOnline ? 'text-sky-700' : 'text-slate-600'
                   }`}
                 >
                   {s.isOnline ? 'Online' : 'Offline'}
@@ -626,7 +635,7 @@ export function LiveMonitorBoard({
               </div>
             ))}
             {grouped.notStarted.length === 0 && (
-              <p className="px-4 py-8 text-center text-xs text-slate-500">
+              <p className="px-4 py-8 text-center text-sm text-slate-600">
                 Tidak ada murid dalam kelompok Belum Mengerjakan.
               </p>
             )}
@@ -634,64 +643,64 @@ export function LiveMonitorBoard({
         </div>
 
         {/* Group 2: Sementara Mengerjakan (with Force Finish & Kick Cheat Actions) */}
-        <div className="bg-white border border-amber-200 rounded-xl flex flex-col overflow-hidden">
-          <div className="p-4 border-b border-amber-200 bg-amber-50/60 flex items-center justify-between">
+        <div className="bg-white border border-amber-300 rounded-xl flex flex-col overflow-hidden">
+          <div className="p-4 border-b border-amber-200 bg-amber-50/70 flex items-center justify-between">
             <div>
-              <div className="flex items-center gap-2 text-amber-800 text-xs font-semibold">
-                <Laptop className="h-4 w-4 text-amber-600" />
+              <div className="flex items-center gap-2 text-amber-900 text-sm font-bold">
+                <Laptop className="h-4 w-4 text-amber-700" />
                 <span>Sementara Mengerjakan</span>
               </div>
-              <p className="text-[11px] text-amber-700 mt-0.5">Dapat langsung diselesaikan atau dikeluarkan jika curang</p>
+              <p className="text-xs sm:text-sm text-amber-800 mt-0.5">Bisa diselesaikan atau dikeluarkan jika curang</p>
             </div>
-            <span className="font-mono text-2xl font-bold text-amber-700 tabular-nums">
+            <span className="font-mono text-2xl font-bold text-amber-800 tabular-nums">
               {grouped.inProgress.length}
             </span>
           </div>
-          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+          <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
             {grouped.inProgress.map((s) => {
               const pct =
                 s.totalQuestions > 0 ? Math.round((s.answeredCount / s.totalQuestions) * 100) : 0;
               return (
                 <div
                   key={`grp-ip-${s.studentId}::${s.subject}::${s.className}`}
-                  className="px-4 py-3 space-y-2 hover:bg-amber-50/30 text-xs"
+                  className="px-4 py-3.5 space-y-2.5 hover:bg-amber-50/30 text-sm"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <p className="font-semibold text-slate-900 truncate">{s.fullName}</p>
+                        <p className="font-bold text-slate-900 truncate">{s.fullName}</p>
                         <span
-                          className={`inline-block h-2 w-2 rounded-full shrink-0 ${
-                            s.isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                          className={`inline-block h-2.5 w-2.5 rounded-full shrink-0 ${
+                            s.isOnline ? 'bg-emerald-600' : 'bg-slate-400'
                           }`}
                           title={s.isOnline ? 'Perangkat aktif terhubung' : 'Jeda / sinyal terputus >20 dtk'}
                         />
                       </div>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-xs sm:text-sm text-slate-700">
                         {s.className} · {s.subject} ({s.answeredCount}/{s.totalQuestions}) ·{' '}
-                        <span className={s.isOnline ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                        <span className={s.isOnline ? 'text-emerald-800 font-semibold' : 'text-slate-600'}>
                           {s.isOnline ? 'Aktif' : 'Jeda/Offline'}
                         </span>
                       </p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="font-mono font-bold text-amber-700 tabular-nums">
+                      <p className="font-mono text-base font-bold text-amber-800 tabular-nums">
                         {formatTimer(s.remainingSeconds)}
                       </p>
                       <p
-                        className={`text-[10px] font-mono ${
-                          s.cheatCount > 0 ? 'font-bold text-red-600' : 'text-slate-400'
+                        className={`text-xs font-mono ${
+                          s.cheatCount > 0 ? 'font-bold text-red-700' : 'text-slate-600'
                         }`}
                       >
                         Tab {s.cheatCount}/3
                       </p>
                     </div>
                   </div>
-                  <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
                     <div className="h-full bg-amber-500 transition-all" style={{ width: `${pct}%` }} />
                   </div>
                   {onForceFinishAttempt && s.attemptId && (
-                    <div className="flex items-center gap-1.5 pt-0.5">
+                    <div className="flex items-center gap-2 pt-0.5">
                       <button
                         type="button"
                         disabled={Boolean(busyAttemptIds[s.attemptId])}
@@ -702,9 +711,9 @@ export function LiveMonitorBoard({
                             studentName: s.fullName,
                           })
                         }
-                        className="flex-1 inline-flex items-center justify-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-emerald-900 hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
                       >
-                        <Save className="h-3 w-3" /> Selesaikan &amp; Simpan
+                        <Save className="h-3.5 w-3.5" /> Selesaikan &amp; Simpan
                       </button>
                       <button
                         type="button"
@@ -716,9 +725,9 @@ export function LiveMonitorBoard({
                             studentName: s.fullName,
                           })
                         }
-                        className="flex-1 inline-flex items-center justify-center gap-1 rounded border border-red-300 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100 cursor-pointer disabled:opacity-50"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-red-900 hover:bg-red-100 cursor-pointer disabled:opacity-50"
                       >
-                        <Ban className="h-3 w-3" /> Keluarkan (Curang)
+                        <Ban className="h-3.5 w-3.5" /> Keluarkan (Curang)
                       </button>
                     </div>
                   )}
@@ -726,7 +735,7 @@ export function LiveMonitorBoard({
               );
             })}
             {grouped.inProgress.length === 0 && (
-              <p className="px-4 py-8 text-center text-xs text-slate-500">
+              <p className="px-4 py-8 text-center text-sm text-slate-600">
                 Belum ada murid yang sedang aktif mengerjakan.
               </p>
             )}
@@ -734,32 +743,32 @@ export function LiveMonitorBoard({
         </div>
 
         {/* Group 3: Telah Menyelesaikan */}
-        <div className="bg-white border border-emerald-200 rounded-xl flex flex-col overflow-hidden">
-          <div className="p-4 border-b border-emerald-200 bg-emerald-50/60 flex items-center justify-between">
+        <div className="bg-white border border-emerald-300 rounded-xl flex flex-col overflow-hidden">
+          <div className="p-4 border-b border-emerald-200 bg-emerald-50/70 flex items-center justify-between">
             <div>
-              <div className="flex items-center gap-2 text-emerald-800 text-xs font-semibold">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <div className="flex items-center gap-2 text-emerald-900 text-sm font-bold">
+                <CheckCircle2 className="h-4 w-4 text-emerald-700" />
                 <span>Telah Menyelesaikan</span>
               </div>
-              <p className="text-[11px] text-emerald-700 mt-0.5">Nilai tersimpan otomatis ke rekap &amp; sertifikat</p>
+              <p className="text-xs sm:text-sm text-emerald-800 mt-0.5">Nilai tersimpan otomatis ke rekap &amp; hasil asesmen</p>
             </div>
-            <span className="font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+            <span className="font-mono text-2xl font-bold text-emerald-800 tabular-nums">
               {grouped.completed.length}
             </span>
           </div>
-          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+          <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
             {grouped.completed.map((s) => (
               <div
                 key={`grp-done-${s.studentId}::${s.subject}::${s.className}`}
-                className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-slate-50"
+                className="px-4 py-3 flex items-center justify-between gap-2 text-sm hover:bg-slate-50"
               >
                 <div className="min-w-0">
-                  <p className="font-semibold text-slate-900 truncate">{s.fullName}</p>
-                  <p className="text-[11px] text-slate-500 truncate">
+                  <p className="font-bold text-slate-900 truncate">{s.fullName}</p>
+                  <p className="text-xs sm:text-sm text-slate-700 truncate">
                     {s.className} · {s.subject} ·{' '}
                     <span
                       className={
-                        s.status === 'terminated_cheat' ? 'font-semibold text-red-700' : 'text-emerald-700'
+                        s.status === 'terminated_cheat' ? 'font-bold text-red-700' : 'font-semibold text-emerald-800'
                       }
                     >
                       {s.status === 'terminated_cheat' ? 'Curang (Remedial)' : 'Selesai'}
@@ -768,7 +777,7 @@ export function LiveMonitorBoard({
                 </div>
                 <div className="text-right shrink-0">
                   <p
-                    className={`font-mono text-sm font-bold tabular-nums ${
+                    className={`font-mono text-base font-bold tabular-nums ${
                       s.status === 'terminated_cheat'
                         ? 'text-red-700'
                         : s.score >= 70
@@ -782,7 +791,7 @@ export function LiveMonitorBoard({
               </div>
             ))}
             {grouped.completed.length === 0 && (
-              <p className="px-4 py-8 text-center text-xs text-slate-500">
+              <p className="px-4 py-8 text-center text-sm text-slate-600">
                 Belum ada murid yang menyelesaikan asesmen.
               </p>
             )}
@@ -793,16 +802,16 @@ export function LiveMonitorBoard({
       {/* Live Student Status Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-display text-base font-bold text-slate-900">
+          <h3 className="font-display text-lg font-bold text-slate-900">
             Status Pengerjaan Live Seluruh Perangkat
           </h3>
-          <span className="text-xs text-slate-500">
+          <span className="text-sm font-medium text-slate-600">
             Menampilkan {filteredSortedStudents.length} peserta didik
           </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+            <thead className="bg-slate-50 text-sm font-bold text-slate-700 border-b border-slate-200">
               <tr>
                 <th className="px-4 py-3 text-left">Nama Murid</th>
                 <th className="px-4 py-3 text-left">Kelas</th>
@@ -819,62 +828,62 @@ export function LiveMonitorBoard({
             <tbody className="divide-y divide-slate-100">
               {filteredSortedStudents.map((s) => (
                 <tr key={`${s.studentId}::${s.subject}::${s.className}`} className="hover:bg-slate-50">
-                  <td className="px-4 py-3">
-                    <p className="font-semibold text-slate-900">{s.fullName}</p>
-                    <p className="text-xs font-mono text-slate-500">
+                  <td className="px-4 py-3.5">
+                    <p className="font-bold text-slate-900 text-base">{s.fullName}</p>
+                    <p className="text-xs sm:text-sm font-mono text-slate-600">
                       {s.username} {s.absentNumber ? `· Absen ${s.absentNumber}` : ''}
                     </p>
                   </td>
-                  <td className="px-4 py-3 text-slate-700">{s.className}</td>
-                  <td className="px-4 py-3 text-slate-700">
+                  <td className="px-4 py-3.5 font-medium text-slate-800">{s.className}</td>
+                  <td className="px-4 py-3.5 text-slate-800">
                     {s.subject}
                     {s.attemptLabel ? ` · ${s.attemptLabel}` : ''}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3.5">
                     {s.status === 'not_started' && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-                        <Clock className="h-3.5 w-3.5" /> Belum Mengerjakan
+                      <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700">
+                        <Clock className="h-4 w-4" /> Belum Mengerjakan
                       </span>
                     )}
                     {s.status === 'in_progress' && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
-                        <Laptop className="h-3.5 w-3.5" /> Sementara Mengerjakan
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-amber-800">
+                        <Laptop className="h-4 w-4" /> Sementara Mengerjakan
                       </span>
                     )}
                     {s.status === 'completed' && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Selesai
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-800">
+                        <CheckCircle2 className="h-4 w-4" /> Selesai
                       </span>
                     )}
                     {s.status === 'terminated_cheat' && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
-                        <AlertTriangle className="h-3.5 w-3.5" /> Terkunci (Curang)
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-red-700">
+                        <AlertTriangle className="h-4 w-4" /> Terkunci (Curang)
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-700 tabular-nums">
+                  <td className="px-4 py-3.5 font-mono text-sm text-slate-800 tabular-nums">
                     {s.status === 'not_started'
                       ? `0 / ${s.totalQuestions}`
                       : `No. ${s.currentQuestionIndex + 1} (${s.answeredCount}/${s.totalQuestions} terjawab)`}
                   </td>
-                  <td className="px-4 py-3">
-                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                  <td className="px-4 py-3.5">
+                    <span className="inline-flex items-center gap-1.5 text-sm text-slate-700">
                       <DeviceIcon deviceType={s.deviceType} />
                       {s.deviceType}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-slate-700">
+                  <td className="px-4 py-3.5 text-right font-mono text-sm font-semibold tabular-nums text-slate-800">
                     {s.status === 'in_progress' ? formatTimer(s.remainingSeconds) : '-'}
                   </td>
-                  <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
-                    <span className={s.cheatCount > 0 ? 'font-bold text-red-600' : 'text-slate-500'}>
+                  <td className="px-4 py-3.5 text-right font-mono text-sm tabular-nums">
+                    <span className={s.cheatCount > 0 ? 'font-bold text-red-700' : 'text-slate-600'}>
                       {s.cheatCount}/3
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
+                  <td className="px-4 py-3.5 text-right font-mono text-base font-bold tabular-nums text-slate-900">
                     {s.status === 'not_started' ? '-' : s.score.toFixed(1)}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3.5 text-right">
                     {s.status === 'in_progress' && onForceFinishAttempt && s.attemptId ? (
                       <div className="inline-flex items-center gap-1.5">
                         <button
@@ -888,9 +897,9 @@ export function LiveMonitorBoard({
                             })
                           }
                           title="Selesaikan & Simpan Jawaban Sekarang"
-                          className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-emerald-900 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
                         >
-                          <Save className="h-3 w-3" /> Selesaikan
+                          <Save className="h-3.5 w-3.5" /> Selesaikan
                         </button>
                         <button
                           type="button"
@@ -903,20 +912,20 @@ export function LiveMonitorBoard({
                             })
                           }
                           title="Keluarkan Murid Karena Curang"
-                          className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100 cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-red-900 hover:bg-red-100 cursor-pointer whitespace-nowrap"
                         >
-                          <Ban className="h-3 w-3" /> Keluarkan
+                          <Ban className="h-3.5 w-3.5" /> Keluarkan
                         </button>
                       </div>
                     ) : (
-                      <span className="text-xs text-slate-400">-</span>
+                      <span className="text-sm text-slate-500">-</span>
                     )}
                   </td>
                 </tr>
               ))}
               {filteredSortedStudents.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={10} className="px-4 py-10 text-center text-base text-slate-600">
                     Belum ada murid terdaftar untuk filter yang dipilih.
                   </td>
                 </tr>
@@ -930,14 +939,14 @@ export function LiveMonitorBoard({
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-display text-base font-bold text-slate-900">
+            <h3 className="font-display text-lg font-bold text-slate-900">
               Rekam Jejak Pelanggaran &amp; Kecurangan Per Murid
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-sm text-slate-600">
               Catatan kejadian kecurangan dikelompokkan langsung berdasarkan nama masing-masing murid.
             </p>
           </div>
-          <span className="text-xs text-slate-500">
+          <span className="text-sm font-medium text-slate-700">
             {studentCheatGroups.length} murid · {cheatLogs.length} kejadian
           </span>
         </div>
@@ -949,15 +958,15 @@ export function LiveMonitorBoard({
             >
               <div className="px-4 py-3 bg-red-50 border-b border-red-200/70 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <AlertTriangle className="h-4 w-4 text-red-600 shrink-0" />
+                  <AlertTriangle className="h-5 w-5 text-red-700 shrink-0" />
                   <div>
-                    <p className="text-sm font-bold text-slate-900">{grp.studentName}</p>
-                    <p className="text-xs text-slate-600">
+                    <p className="text-base font-bold text-slate-900">{grp.studentName}</p>
+                    <p className="text-sm text-slate-700">
                       Kelas {grp.className} · {Array.from(grp.subjects).join(', ')}
                     </p>
                   </div>
                 </div>
-                <span className="rounded-md bg-red-700 px-2.5 py-1 text-xs font-mono font-bold text-white">
+                <span className="rounded-md bg-red-700 px-3 py-1 text-sm font-mono font-bold text-white">
                   {grp.logs.length} Pelanggaran
                 </span>
               </div>
@@ -965,15 +974,15 @@ export function LiveMonitorBoard({
                 {grp.logs.map((log) => (
                   <div
                     key={log.id}
-                    className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm"
                   >
                     <div>
-                      <span className="font-mono text-[11px] font-bold text-red-700 mr-2">
+                      <span className="font-mono text-xs sm:text-sm font-bold text-red-700 mr-2">
                         [{log.eventType}]
                       </span>
-                      <span className="text-slate-800">{log.detail}</span>
+                      <span className="text-slate-900">{log.detail}</span>
                     </div>
-                    <div className="text-slate-500 font-mono tabular-nums">
+                    <div className="text-slate-700 font-mono text-xs sm:text-sm tabular-nums">
                       {log.subject} · Soal #{log.questionNumber} · {log.deviceType} ·{' '}
                       {new Date(log.createdAt).toLocaleTimeString('id-ID')}
                     </div>
@@ -983,7 +992,7 @@ export function LiveMonitorBoard({
             </div>
           ))}
           {studentCheatGroups.length === 0 && (
-            <p className="px-5 py-8 text-center text-xs text-slate-500">
+            <p className="px-5 py-8 text-center text-sm text-slate-600">
               Belum ada aktivitas mencurigakan atau perpindahan tab yang tercatat per murid.
             </p>
           )}

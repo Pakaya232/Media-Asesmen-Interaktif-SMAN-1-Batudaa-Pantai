@@ -1,7 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, Edit3, FileUp, PlusCircle, Trash2, UploadCloud, X } from 'lucide-react';
-import type { QuestionType } from '../types';
-import { DEFAULT_CLASSES, DEFAULT_QUESTION_DURATION, DEFAULT_SUBJECTS, QUESTION_TYPE_LABELS } from '../types';
+import type { QuestionType, SemesterType } from '../types';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  DEFAULT_ACADEMIC_YEARS,
+  DEFAULT_CLASSES,
+  DEFAULT_QUESTION_DURATION,
+  DEFAULT_SEMESTER,
+  DEFAULT_SUBJECTS,
+  QUESTION_TYPE_LABELS,
+  normalizeSemester,
+} from '../types';
 import {
   downloadWordTemplateDoc,
   type ImportedQuestionDraft,
@@ -15,6 +24,9 @@ interface WordImportModalProps {
   onImportConfirm: (questions: ImportedQuestionDraft[]) => Promise<void>;
   allowedSubjects: string[];
   allowedClasses: string[];
+  defaultSemester?: SemesterType;
+  defaultAcademicYear?: string;
+  academicYears?: string[];
 }
 
 export function WordImportModal({
@@ -23,11 +35,17 @@ export function WordImportModal({
   onImportConfirm,
   allowedSubjects,
   allowedClasses,
+  defaultSemester = DEFAULT_SEMESTER,
+  defaultAcademicYear = DEFAULT_ACADEMIC_YEAR,
+  academicYears = DEFAULT_ACADEMIC_YEARS,
 }: WordImportModalProps) {
   const subjectChoices = allowedSubjects.length > 0 ? allowedSubjects : DEFAULT_SUBJECTS;
   const classChoices = allowedClasses.length > 0 ? allowedClasses : DEFAULT_CLASSES;
+  const yearChoices = Array.from(new Set([...academicYears, defaultAcademicYear])).filter(Boolean);
 
   const [subject, setSubject] = useState(subjectChoices[0]);
+  const [semester, setSemester] = useState<SemesterType>(normalizeSemester(defaultSemester));
+  const [academicYear, setAcademicYear] = useState<string>(defaultAcademicYear);
   const [targetClasses, setTargetClasses] = useState<string[]>([classChoices[0]]);
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -39,6 +57,13 @@ export function WordImportModal({
   const [sharedStimulusText, setSharedStimulusText] = useState('');
   const [sharedTargetNums, setSharedTargetNums] = useState('1');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSemester(normalizeSemester(defaultSemester));
+      setAcademicYear(defaultAcademicYear);
+    }
+  }, [isOpen, defaultSemester, defaultAcademicYear]);
 
   useEffect(() => {
     if (!subjectChoices.includes(subject) && subjectChoices.length > 0) {
@@ -132,6 +157,8 @@ export function WordImportModal({
         subject,
         className: primaryClass,
         targetClasses,
+        semester,
+        academicYear,
       }));
       await onImportConfirm(synced);
       setDrafts([]);
@@ -149,17 +176,17 @@ export function WordImportModal({
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
           <div>
-            <h3 className="font-display text-lg font-bold text-slate-900">
+            <h3 className="font-display text-xl font-bold text-slate-900">
               Impor Soal &amp; Stimulus Otomatis dari Dokumen Word (.docx)
             </h3>
-            <p className="text-xs text-slate-500">
-              Menyalin wacana/stimulus, teks rata kiri-kanan, gambar, grafik, tabel, dan rumus matematika secara utuh ke Bank Soal TKA.
+            <p className="text-sm text-slate-700 mt-0.5">
+              Menyalin wacana/stimulus, teks rata kiri-kanan, gambar, grafik, tabel, dan rumus matematika secara utuh ke Bank Soal.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+            className="p-2 rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900"
           >
             <X className="h-5 w-5" />
           </button>
@@ -167,18 +194,18 @@ export function WordImportModal({
 
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
           {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm sm:text-base font-medium text-red-900">
               {error}
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Mata Pelajaran Tujuan</label>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">Mata Pelajaran Tujuan</label>
               <select
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base bg-white text-slate-900"
               >
                 {subjectChoices.map((s) => (
                   <option key={s} value={s}>
@@ -188,10 +215,35 @@ export function WordImportModal({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">Semester</label>
+              <select
+                value={semester}
+                onChange={(e) => setSemester(normalizeSemester(e.target.value))}
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base bg-white text-slate-900"
+              >
+                <option value="Ganjil">Semester Ganjil (ASAS)</option>
+                <option value="Genap">Semester Genap (ASAT)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">Tahun Ajaran</label>
+              <select
+                value={academicYear}
+                onChange={(e) => setAcademicYear(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-base bg-white text-slate-900"
+              >
+                {yearChoices.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                 Kelas Tujuan (Pilih 1 atau lebih)
               </label>
-              <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[38px]">
+              <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 min-h-[44px]">
                 {classChoices.map((c) => {
                   const selected = targetClasses.includes(c);
                   return (
@@ -207,13 +259,13 @@ export function WordImportModal({
                             : [...prev, c]
                         )
                       }
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-sm font-semibold border transition-colors cursor-pointer ${
                         selected
                           ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                          : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
                       }`}
                     >
-                      {selected && <Check className="h-3 w-3" />}
+                      {selected && <Check className="h-3.5 w-3.5" />}
                       {c}
                     </button>
                   );
@@ -224,7 +276,7 @@ export function WordImportModal({
               <button
                 type="button"
                 onClick={downloadWordTemplateDoc}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm sm:text-base font-semibold text-slate-800 hover:bg-slate-50"
               >
                 <Download className="h-4 w-4" /> Unduh Template Word
               </button>
@@ -235,15 +287,15 @@ export function WordImportModal({
             onClick={() => fileRef.current?.click()}
             className="border-2 border-dashed border-slate-300 rounded-xl p-8 text-center hover:border-sky-600 hover:bg-sky-50/40 transition-colors cursor-pointer"
           >
-            <UploadCloud className="h-9 w-9 text-slate-400 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-slate-800">
+            <UploadCloud className="h-10 w-10 text-slate-500 mx-auto mb-2" />
+            <p className="text-base font-bold text-slate-900">
               {parsing
                 ? 'Sedang membaca dan mengonversi isi & stimulus dokumen Word...'
                 : fileName
                   ? `File dipilih: ${fileName} (Klik untuk ganti)`
                   : 'Klik di sini untuk memilih dokumen Word (.docx)'}
             </p>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-sm text-slate-700 mt-1">
               Otomatis mendeteksi Wacana/Stimulus di atas soal, gambar tertanam, tabel terstruktur, paragraf rata kiri-kanan, dan rumus Equation Word.
             </p>
             <input
@@ -259,38 +311,38 @@ export function WordImportModal({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900">
+                  <h4 className="text-base font-bold text-slate-900">
                     Hasil Konversi Dokumen ({drafts.length} Soal Terdeteksi)
                   </h4>
-                  <span className="text-xs text-slate-500">
+                  <span className="text-sm text-slate-700">
                     Periksa stimulus, jenis soal, dan kunci jawaban sebelum menyimpan permanen.
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSharedStimulusOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-100"
                 >
-                  <PlusCircle className="h-3.5 w-3.5" /> Sisipkan Stimulus Tambahan ke Soal
+                  <PlusCircle className="h-4 w-4" /> Sisipkan Stimulus Tambahan ke Soal
                 </button>
               </div>
 
               {sharedStimulusOpen && (
                 <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 space-y-3">
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-bold text-sky-950">
+                    <p className="text-sm font-bold text-sky-950">
                       Sisipkan Stimulus / Wacana ke Nomor Soal Tertentu
                     </p>
                     <button
                       type="button"
                       onClick={() => setSharedStimulusOpen(false)}
-                      className="text-xs text-sky-800 hover:underline"
+                      className="text-sm font-semibold text-sky-800 hover:underline"
                     >
                       Tutup
                     </button>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    <label className="block text-sm font-semibold text-slate-800 mb-1">
                       Nomor Soal Tujuan (contoh: 1, 2 atau 1-5)
                     </label>
                     <input
@@ -298,11 +350,11 @@ export function WordImportModal({
                       value={sharedTargetNums}
                       onChange={(e) => setSharedTargetNums(e.target.value)}
                       placeholder="Contoh: 1, 2, 3 atau 1-5"
-                      className="w-full sm:w-64 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono"
+                      className="w-full sm:w-64 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    <label className="block text-sm font-semibold text-slate-800 mb-1">
                       Teks Stimulus / Wacana
                     </label>
                     <textarea
@@ -310,13 +362,13 @@ export function WordImportModal({
                       value={sharedStimulusText}
                       onChange={(e) => setSharedStimulusText(e.target.value)}
                       placeholder="Tempel teks wacana atau stimulus di sini..."
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={handleApplySharedStimulus}
-                    className="rounded-lg bg-sky-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                    className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800"
                   >
                     Terapkan Stimulus ke Soal Terpilih
                   </button>
@@ -334,11 +386,11 @@ export function WordImportModal({
                   <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="font-mono text-xs font-bold text-slate-900">
+                        <span className="font-mono text-sm font-bold text-slate-900">
                           Soal #{idx + 1}
                         </span>
                         {hasStimulus && (
-                          <span className="rounded bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                          <span className="rounded bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-900">
                             Dengan Stimulus
                           </span>
                         )}
@@ -354,7 +406,7 @@ export function WordImportModal({
                             };
                             setDrafts(next);
                           }}
-                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium"
+                          className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-800"
                         >
                           {(Object.keys(QUESTION_TYPE_LABELS) as QuestionType[]).map((qt) => (
                             <option key={qt} value={qt}>
@@ -367,17 +419,17 @@ export function WordImportModal({
                         <button
                           type="button"
                           onClick={() => setEditingPromptIndex(isEditingPrompt ? null : idx)}
-                          className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline"
+                          className="inline-flex items-center gap-1 text-sm font-semibold text-sky-800 hover:underline"
                         >
-                          <Edit3 className="h-3.5 w-3.5" />{' '}
+                          <Edit3 className="h-4 w-4" />{' '}
                           {isEditingPrompt ? 'Selesai Edit Teks' : 'Edit Stimulus/Soal'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setDrafts(drafts.filter((_, i) => i !== idx))}
-                          className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline"
+                          className="inline-flex items-center gap-1 text-sm font-semibold text-red-700 hover:underline"
                         >
-                          <Trash2 className="h-3.5 w-3.5" /> Hapus dari daftar
+                          <Trash2 className="h-4 w-4" /> Hapus dari daftar
                         </button>
                       </div>
                     </div>
@@ -392,44 +444,44 @@ export function WordImportModal({
                             next[idx] = { ...q, promptHtml: e.target.value };
                             setDrafts(next);
                           }}
-                          className="w-full rounded-lg border border-slate-300 bg-white p-3 text-xs font-mono"
+                          className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm font-mono text-slate-900"
                         />
-                        <div className="bg-white rounded-lg border border-slate-200 p-3">
-                          <RichQuestionRenderer html={q.promptHtml} className="text-sm" />
+                        <div className="bg-white rounded-lg border border-slate-200 p-4">
+                          <RichQuestionRenderer html={q.promptHtml} className="text-base" />
                         </div>
                       </div>
                     ) : (
                       <div className="bg-white rounded-lg border border-slate-200 p-4">
-                        <RichQuestionRenderer html={q.promptHtml} className="text-sm" />
+                        <RichQuestionRenderer html={q.promptHtml} className="text-base" />
                       </div>
                     )}
 
                     {(q.type === 'PG' || q.type === 'PGK') && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
                         {q.options.map((opt) => (
                           <div
                             key={opt.id}
-                            className={`rounded border px-3 py-2 flex items-start gap-2 ${
+                            className={`rounded-lg border px-3.5 py-2.5 flex items-start gap-2 ${
                               q.correctKeys.includes(opt.id)
-                                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                                : 'border-slate-200 bg-white text-slate-700'
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-950 font-medium'
+                                : 'border-slate-200 bg-white text-slate-800'
                             }`}
                           >
                             <span className="font-mono font-bold">{opt.id}.</span>
-                            <RichQuestionRenderer html={opt.textHtml} className="text-xs" />
+                            <RichQuestionRenderer html={opt.textHtml} className="text-sm" />
                           </div>
                         ))}
                       </div>
                     )}
 
                     {q.type === 'BS' && (
-                      <div className="text-xs space-y-1 bg-white rounded border border-slate-200 p-3">
+                      <div className="text-sm space-y-1.5 bg-white rounded-lg border border-slate-200 p-3.5">
                         {q.bsStatements.map((s, si) => (
-                          <div key={si} className="flex items-center justify-between gap-2">
+                          <div key={si} className="flex items-center justify-between gap-2 text-slate-800">
                             <span>
                               P{si + 1}. {s.textHtml}
                             </span>
-                            <span className="font-semibold text-slate-800">
+                            <span className="font-bold text-emerald-800 shrink-0">
                               {s.correct ? 'Benar' : 'Salah'}
                             </span>
                           </div>
@@ -438,13 +490,13 @@ export function WordImportModal({
                     )}
 
                     {q.type === 'MENJODOHKAN' && (
-                      <div className="text-xs space-y-1 bg-white rounded border border-slate-200 p-3">
+                      <div className="text-sm space-y-1.5 bg-white rounded-lg border border-slate-200 p-3.5">
                         {q.matchingStatements.map((ms, mi) => (
-                          <div key={mi} className="flex items-center justify-between gap-2">
+                          <div key={mi} className="flex items-center justify-between gap-2 text-slate-800">
                             <span>
                               P{mi + 1}. {ms.textHtml}
                             </span>
-                            <span className="font-mono font-semibold text-sky-700">
+                            <span className="font-mono font-bold text-sky-800 shrink-0">
                               → {ms.correctOptionId}
                             </span>
                           </div>
@@ -453,16 +505,16 @@ export function WordImportModal({
                     )}
 
                     {q.type === 'ISIAN' && (
-                      <div className="text-xs text-slate-700">
+                      <div className="text-sm text-slate-800">
                         Kunci Isian Singkat:{' '}
-                        <span className="font-mono font-semibold">{q.shortAnswerKey || '(Belum diisi)'}</span>
+                        <span className="font-mono font-bold text-slate-900">{q.shortAnswerKey || '(Belum diisi)'}</span>
                       </div>
                     )}
 
                     {q.type === 'URAIAN' && (
-                      <div className="text-xs text-slate-700">
+                      <div className="text-sm text-slate-800">
                         Kata Kunci Rubrik:{' '}
-                        <span className="font-mono">{q.essayKeywords || '(Dinilai guru / panjang teks)'}</span>
+                        <span className="font-mono font-medium text-slate-900">{q.essayKeywords || '(Dinilai guru / panjang teks)'}</span>
                       </div>
                     )}
                   </div>
@@ -472,15 +524,15 @@ export function WordImportModal({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
-          <span className="text-xs text-slate-500">
+        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm text-slate-700">
             Stimulus, gambar, grafik, tabel, rumus, dan perataan paragraf ikut tersimpan ke Bank Soal.
           </span>
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-700 hover:bg-slate-100"
+              className="px-4 py-2.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-100"
             >
               Tutup
             </button>
@@ -488,7 +540,7 @@ export function WordImportModal({
               type="button"
               disabled={drafts.length === 0 || importing}
               onClick={handleConfirm}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 text-sm sm:text-base font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
             >
               <FileUp className="h-4 w-4" />
               {importing ? 'Mengimpor...' : `Impor ${drafts.length} Soal ke Bank Soal`}

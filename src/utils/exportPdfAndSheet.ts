@@ -1,12 +1,20 @@
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
-import type {
-  CheatLogEntry,
-  ExamAttempt,
-  Question,
-  QuestionAnalysisItem,
-  SubjectToken,
-  UserAccount,
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  DEFAULT_SEMESTER,
+  LOGO_PROVINSI_URL,
+  LOGO_SMA_URL,
+  getAssessmentResultTitle,
+  getAssessmentTitle,
+  normalizeSemester,
+  type CheatLogEntry,
+  type ExamAttempt,
+  type Question,
+  type QuestionAnalysisItem,
+  type SemesterType,
+  type SubjectToken,
+  type UserAccount,
 } from '../types';
 
 export interface RekapSummaryRow {
@@ -16,6 +24,8 @@ export interface RekapSummaryRow {
   className: string;
   absentNumber: string;
   subject: string;
+  semester?: SemesterType;
+  academicYear?: string;
   murni: ExamAttempt | null;
   remedial1: ExamAttempt | null;
   remedial2: ExamAttempt | null;
@@ -29,7 +39,56 @@ export interface RekapSummaryRow {
 export interface TranscriptSubjectGroup {
   subject: string;
   className: string;
+  semester?: SemesterType;
+  academicYear?: string;
   attempts: ExamAttempt[];
+}
+
+const logoPngCache = new Map<string, string | null>();
+
+async function loadLogoPngDataUrl(url: string): Promise<string | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  if (logoPngCache.has(url)) {
+    return logoPngCache.get(url) ?? null;
+  }
+
+  const result = await new Promise<string | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timeoutId = window.setTimeout(() => resolve(null), 3500);
+
+    img.onload = () => {
+      window.clearTimeout(timeoutId);
+      try {
+        const w = img.naturalWidth || 256;
+        const h = img.naturalHeight || 256;
+        const maxDim = 280;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * scale));
+        canvas.height = Math.max(1, Math.round(h * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        resolve(null);
+      }
+    };
+
+    img.onerror = () => {
+      window.clearTimeout(timeoutId);
+      resolve(null);
+    };
+
+    img.src = url;
+  });
+
+  logoPngCache.set(url, result);
+  return result;
 }
 
 export function countAttemptAnswered(att: ExamAttempt): number {
@@ -128,7 +187,8 @@ export async function downloadStudentResultPdf(
   absentNumber: string,
   subject: string,
   attempts: ExamAttempt[],
-  allGroups?: TranscriptSubjectGroup[]
+  allGroups?: TranscriptSubjectGroup[],
+  period?: { semester?: SemesterType; academicYear?: string }
 ) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const sorted = [...attempts].sort((a, b) => a.attemptNumber - b.attemptNumber);
@@ -137,106 +197,147 @@ export async function downloadStudentResultPdf(
   const isPassed = latestScore >= 70;
   const predicate = computeGradePredicate(latestScore);
   const completion = latest ? describeAttemptCompletion(latest) : null;
-  const certCode = `SERT-TKA/${new Date().getFullYear()}/${(latest?.id || '000000').slice(-6).toUpperCase()}`;
+
+  const semester = normalizeSemester(
+    period?.semester || latest?.semester || allGroups?.[0]?.semester || DEFAULT_SEMESTER
+  );
+  const academicYear =
+    period?.academicYear || latest?.academicYear || allGroups?.[0]?.academicYear || DEFAULT_ACADEMIC_YEAR;
+  const resultTitle = getAssessmentResultTitle(semester);
+  const assessmentTitle = getAssessmentTitle(semester);
+  const docPrefix = semester === 'Genap' ? 'ASAT' : 'ASAS';
+  const docCode = `HASIL-${docPrefix}/${academicYear.replace(/\//g, '-')}/${(latest?.id || '000000')
+    .slice(-6)
+    .toUpperCase()}`;
+
+  const [provLogoPng, smaLogoPng] = await Promise.all([
+    loadLogoPngDataUrl(LOGO_PROVINSI_URL),
+    loadLogoPngDataUrl(LOGO_SMA_URL),
+  ]);
 
   const transcriptGroups: TranscriptSubjectGroup[] =
     allGroups && allGroups.length > 0
       ? allGroups
-      : [{ subject, className, attempts: sorted }];
+      : [{ subject, className, semester, academicYear, attempts: sorted }];
 
-  // Certificate Double Frame Border
-  doc.setDrawColor(15, 23, 42);
-  doc.setLineWidth(0.8);
+  // Institutional Royal Cobalt & Gold Double Frame Border
+  doc.setDrawColor(11, 59, 140);
+  doc.setLineWidth(0.9);
   doc.rect(8, 8, 194, 281);
-  doc.setDrawColor(148, 163, 184);
-  doc.setLineWidth(0.3);
+  doc.setDrawColor(245, 184, 0);
+  doc.setLineWidth(0.45);
   doc.rect(10.5, 10.5, 189, 276);
 
-  // Header Banner
-  doc.setFillColor(15, 23, 42);
-  doc.rect(11, 11, 188, 32, 'F');
+  // Header Banner (Royal Cobalt + Gold Underline)
+  doc.setFillColor(11, 59, 140);
+  doc.rect(11, 11, 188, 34, 'F');
+  doc.setFillColor(245, 184, 0);
+  doc.rect(11, 44, 188, 1.4, 'F');
 
-  doc.setTextColor(125, 211, 252);
+  // Dual Institutional Logos inside header
+  if (provLogoPng) {
+    try {
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(15.5, 15.5, 21, 21, 2.2, 2.2, 'F');
+      doc.addImage(provLogoPng, 'PNG', 17, 17, 18, 18);
+    } catch {
+      // fallback cleanly if logo fails to render
+    }
+  }
+  if (smaLogoPng) {
+    try {
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(173.5, 15.5, 21, 21, 2.2, 2.2, 'F');
+      doc.addImage(smaLogoPng, 'PNG', 175, 17, 18, 18);
+    } catch {
+      // fallback cleanly if logo fails to render
+    }
+  }
+
+  doc.setTextColor(253, 224, 71);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text('PEMERINTAH PROVINSI GORONTALO · DINAS PENDIDIKAN DAN KEBUDAYAAN', 105, 18, {
+  doc.setFontSize(8.2);
+  doc.text('PEMERINTAH PROVINSI GORONTALO · DINAS PENDIDIKAN DAN KEBUDAYAAN', 105, 17.5, {
     align: 'center',
   });
 
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(14);
-  doc.text('SMAN 1 BATUDAA PANTAI', 105, 25.5, { align: 'center' });
+  doc.setFontSize(13.5);
+  doc.text('SMAN 1 BATUDAA PANTAI', 105, 24.5, { align: 'center' });
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.text('SERTIFIKAT & TRANSKRIP NILAI HASIL ASESMEN INTERAKTIF TKA', 105, 32, {
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(219, 234, 254);
+  doc.text(resultTitle.toUpperCase(), 105, 31, {
     align: 'center',
   });
 
-  doc.setFontSize(8);
-  doc.setTextColor(203, 213, 225);
-  doc.text(`Nomor Dokumen: ${certCode}`, 105, 38.5, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(226, 232, 240);
+  doc.text(`Tahun Ajaran ${academicYear} · Nomor Dokumen: ${docCode}`, 105, 37.5, { align: 'center' });
 
-  // Formal Certificate Statement
+  // Formal Assessment Result Statement
   doc.setTextColor(51, 65, 85);
   doc.setFont('helvetica', 'italic');
-  doc.setFontSize(8.8);
+  doc.setFontSize(8.4);
   doc.text(
-    'Diberikan secara resmi kepada peserta didik berikut atas capaian kompetensi pada Tes Kemampuan Akademik (TKA):',
+    `Laporan resmi capaian kompetensi peserta didik pada ${assessmentTitle} (${academicYear}):`,
     105,
-    49,
+    51,
     { align: 'center' }
   );
 
   // Student Identity Box
-  doc.setDrawColor(203, 213, 225);
+  doc.setDrawColor(191, 219, 254);
   doc.setFillColor(248, 250, 252);
-  doc.roundedRect(15, 53, 180, 34, 2, 2, 'FD');
+  doc.roundedRect(15, 55, 180, 35, 2, 2, 'FD');
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
-  doc.text(`Nama Peserta   : ${studentName}`, 20, 61);
+  doc.text(`Nama Peserta   : ${studentName}`, 20, 62.5);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text(`Username Akun  : ${studentUsername}`, 20, 67);
-  doc.text(`Kelas / Absen  : ${className} (No. ${absentNumber})`, 20, 73);
-  doc.text(`Mapel Utama    : ${subject}`, 20, 79);
+  doc.setFontSize(8.8);
+  doc.text(`Username Akun  : ${studentUsername}`, 20, 68.5);
+  doc.text(`Kelas / Absen  : ${className} (No. ${absentNumber})`, 20, 74.5);
+  doc.text(`Mapel Utama    : ${subject}`, 20, 80.5);
+  doc.text(`Periode        : Semester ${semester} · TA ${academicYear}`, 20, 86.5);
 
-  doc.text(`Skor Akhir     : ${latestScore.toFixed(2)} / 100`, 114, 61);
-  doc.text(`Predikat       : ${predicate.letter} (${predicate.label})`, 114, 67);
-  doc.text(`Penyelesaian   : ${completion ? completion.shortLabel : '-'}`, 114, 73);
+  doc.text(`Skor Akhir     : ${latestScore.toFixed(2)} / 100`, 114, 62.5);
+  doc.text(`Predikat       : ${predicate.letter} (${predicate.label})`, 114, 68.5);
+  doc.text(`Penyelesaian   : ${completion ? completion.shortLabel : '-'}`, 114, 74.5);
   doc.text(
     `Tanggal Terbit : ${new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}`,
     114,
-    79
+    80.5
   );
 
-  // Certificate Highlight Status Strip
+  // Highlight Status Strip
   doc.setFillColor(isPassed ? 236 : 255, isPassed ? 253 : 251, isPassed ? 245 : 235);
   doc.setDrawColor(isPassed ? 16 : 217, isPassed ? 185 : 119, isPassed ? 129 : 6);
-  doc.roundedRect(15, 91, 180, 15, 2, 2, 'FD');
+  doc.roundedRect(15, 93.5, 180, 14, 2, 2, 'FD');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.8);
   doc.setTextColor(isPassed ? 6 : 146, isPassed ? 95 : 64, isPassed ? 70 : 14);
   doc.text(
     isPassed
-      ? `DINYATAKAN TUNTAS / LULUS KOMPETENSI (KKM >= 70) · SKOR AKHIR ${latestScore.toFixed(2)}`
+      ? `DINYATAKAN TUNTAS KOMPETENSI (KKM >= 70) · SKOR AKHIR ${latestScore.toFixed(2)}`
       : `STATUS SELESAI — PERLU PEMBINAAN (< 70) · SKOR AKHIR ${latestScore.toFixed(2)}`,
     105,
-    100.2,
+    102.2,
     { align: 'center' }
   );
 
   // SECTION A: MULTI-SUBJECT TRANSCRIPT TABLE
-  let y = 114;
+  let y = 115.5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(11, 59, 140);
   doc.text('A. TRANSKRIP NILAI AKADEMIK PER MATA PELAJARAN', 15, y);
 
   y += 4;
-  doc.setFillColor(15, 23, 42);
+  doc.setFillColor(11, 59, 140);
   doc.rect(15, y, 180, 7.5, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(7.8);
@@ -309,11 +410,11 @@ export async function downloadStudentResultPdf(
   }
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(74, 56, 128);
   doc.text(`B. RIWAYAT PENGERJAAN & STATUS PENYELESAIAN (${subject.toUpperCase()})`, 15, y);
 
   y += 4;
-  doc.setFillColor(30, 41, 59);
+  doc.setFillColor(74, 56, 128);
   doc.rect(15, y, 180, 7.5, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(7.8);
@@ -411,7 +512,8 @@ export async function downloadStudentResultPdf(
   doc.text('SMAN 1 Batudaa Pantai', 126, sigY + 21);
 
   const safeName = studentName.replace(/[^a-zA-Z0-9_-]+/g, '_');
-  doc.save(`Sertifikat_Transkrip_TKA_${safeName}_${subject}.pdf`);
+  const fileTag = semester === 'Genap' ? 'ASAT_Genap' : 'ASAS_Ganjil';
+  doc.save(`Hasil_${fileTag}_${safeName}_${subject}.pdf`);
 }
 
 export function exportCanvaSheetWorkbook(params: {
@@ -435,6 +537,8 @@ export function exportCanvaSheetWorkbook(params: {
       Kelas: s.className,
       'No Absen': s.absentNumber,
       'Mata Pelajaran': s.subject,
+      Semester: s.semester || latestAtt?.semester || DEFAULT_SEMESTER,
+      'Tahun Ajaran': s.academicYear || latestAtt?.academicYear || DEFAULT_ACADEMIC_YEAR,
       'Nilai Murni': s.murni ? s.murni.score : '-',
       'Remedial 1': s.remedial1 ? s.remedial1.score : '-',
       'Remedial 2': s.remedial2 ? s.remedial2.score : '-',
@@ -469,6 +573,8 @@ export function exportCanvaSheetWorkbook(params: {
     Kelas: att.className,
     'No Absen': att.absentNumber,
     'Mata Pelajaran': att.subject,
+    Semester: att.semester || DEFAULT_SEMESTER,
+    'Tahun Ajaran': att.academicYear || DEFAULT_ACADEMIC_YEAR,
     Tahap: att.attemptLabel,
     'Waktu Mulai': new Date(att.startedAt).toLocaleString('id-ID'),
     'Waktu Selesai': att.finishedAt ? new Date(att.finishedAt).toLocaleString('id-ID') : 'Berlangsung',
@@ -496,6 +602,8 @@ export function exportCanvaSheetWorkbook(params: {
         Username: att.studentUsername,
         Kelas: att.className,
         'Mata Pelajaran': att.subject,
+        Semester: att.semester || DEFAULT_SEMESTER,
+        'Tahun Ajaran': att.academicYear || DEFAULT_ACADEMIC_YEAR,
         Tahap: att.attemptLabel,
         'No Soal': idx + 1,
         'ID Soal': qId,
@@ -512,6 +620,8 @@ export function exportCanvaSheetWorkbook(params: {
   const analisisRows = questionAnalysis.map((qa) => ({
     'Mata Pelajaran': qa.subject,
     Kelas: qa.className,
+    Semester: qa.semester || DEFAULT_SEMESTER,
+    'Tahun Ajaran': qa.academicYear || DEFAULT_ACADEMIC_YEAR,
     'Nomor Soal': qa.number,
     Tipe: qa.type,
     'Cuplikan Soal': qa.promptSnippet,
@@ -544,6 +654,8 @@ export function exportCanvaSheetWorkbook(params: {
     Token: tk.token,
     'Mata Pelajaran': tk.subject,
     Kelas: tk.className,
+    Semester: tk.semester || DEFAULT_SEMESTER,
+    'Tahun Ajaran': tk.academicYear || DEFAULT_ACADEMIC_YEAR,
     'Jumlah Soal': tk.questionCount ?? 0,
     Status: tk.isActive ? 'Aktif' : 'Nonaktif',
   }));
@@ -585,11 +697,16 @@ function makeUniqueSheetName(baseName: string, usedLower: Set<string>): string {
   return candidate;
 }
 
-export function downloadStudentLoginCardsPdf(
+export async function downloadStudentLoginCardsPdf(
   students: UserAccount[],
   scopeLabel = 'Semua Kelas'
 ) {
   if (!students || students.length === 0) return;
+
+  const [provLogoPng, smaLogoPng] = await Promise.all([
+    loadLogoPngDataUrl(LOGO_PROVINSI_URL),
+    loadLogoPngDataUrl(LOGO_SMA_URL),
+  ]);
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const cardsPerPage = 8; // 2 columns x 4 rows
@@ -604,13 +721,13 @@ export function downloadStudentLoginCardsPdf(
 
   const drawPageChrome = (pageNum: number) => {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('KARTU LOGIN PESERTA TKA · SMAN 1 BATUDAA PANTAI', marginX, 11);
+    doc.setFontSize(9.2);
+    doc.setTextColor(11, 59, 140);
+    doc.text('KARTU LOGIN PESERTA ASESMEN SUMATIF · SMAN 1 BATUDAA PANTAI', marginX, 11);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
-    doc.setTextColor(100, 116, 139);
+    doc.setTextColor(71, 85, 105);
     doc.text(
       `${scopeLabel} · ${students.length} Akun · Halaman ${pageNum} dari ${totalPages}`,
       210 - marginX,
@@ -618,8 +735,8 @@ export function downloadStudentLoginCardsPdf(
       { align: 'right' }
     );
 
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.25);
+    doc.setDrawColor(245, 184, 0);
+    doc.setLineWidth(0.55);
     doc.line(marginX, 14, 210 - marginX, 14);
 
     doc.setFontSize(7.2);
@@ -658,31 +775,58 @@ export function downloadStudentLoginCardsPdf(
     const innerW = cardW - 2.8;
     const innerH = cardH - 2.8;
     doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(203, 213, 225);
+    doc.setDrawColor(191, 219, 254);
     doc.setLineWidth(0.35);
     doc.roundedRect(innerX, innerY, innerW, innerH, 2, 2, 'FD');
 
-    // Card Header Band
-    doc.setFillColor(15, 23, 42);
+    // Card Header Band (Royal Cobalt + Gold Underline)
+    doc.setFillColor(11, 59, 140);
     doc.roundedRect(innerX, innerY, innerW, 12.5, 2, 2, 'F');
     doc.rect(innerX, innerY + 8, innerW, 4.5, 'F');
+    doc.setFillColor(245, 184, 0);
+    doc.rect(innerX, innerY + 12.1, innerW, 0.7, 'F');
+
+    let headerTextX = innerX + 3.5;
+    if (provLogoPng || smaLogoPng) {
+      if (provLogoPng) {
+        try {
+          doc.setFillColor(255, 255, 255);
+          doc.roundedRect(innerX + 2.4, innerY + 2.2, 6.8, 7.8, 1, 1, 'F');
+          doc.addImage(provLogoPng, 'PNG', innerX + 2.8, innerY + 2.7, 6, 6.8);
+          headerTextX += 6.5;
+        } catch {
+          // ignore
+        }
+      }
+      if (smaLogoPng) {
+        try {
+          const smaX = provLogoPng ? innerX + 10.2 : innerX + 2.4;
+          doc.setFillColor(255, 255, 255);
+          doc.roundedRect(smaX, innerY + 2.2, 6.8, 7.8, 1, 1, 'F');
+          doc.addImage(smaLogoPng, 'PNG', smaX + 0.4, innerY + 2.7, 6, 6.8);
+          headerTextX += 7.5;
+        } catch {
+          // ignore
+        }
+      }
+    }
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.6);
+    doc.setFontSize(7.2);
     doc.setTextColor(255, 255, 255);
-    doc.text('SMAN 1 BATUDAA PANTAI', innerX + 3.5, innerY + 5);
+    doc.text('SMAN 1 BATUDAA PANTAI', headerTextX, innerY + 5);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.setTextColor(125, 211, 252);
-    doc.text('KARTU LOGIN PESERTA ASESMEN TKA', innerX + 3.5, innerY + 9.4);
+    doc.setFontSize(6.2);
+    doc.setTextColor(253, 224, 71);
+    doc.text('KARTU LOGIN PESERTA ASESMEN', headerTextX, innerY + 9.4);
 
     const classText = (student.classes && student.classes.length > 0 ? student.classes.join(', ') : '-').slice(0, 14);
-    const badgeW = Math.min(30, Math.max(17, classText.length * 1.9 + 8));
-    doc.setFillColor(3, 105, 161);
+    const badgeW = Math.min(28, Math.max(16, classText.length * 1.9 + 7));
+    doc.setFillColor(74, 56, 128);
     doc.roundedRect(innerX + innerW - badgeW - 3, innerY + 2.6, badgeW, 7.2, 1.4, 1.4, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.3);
+    doc.setFontSize(7.2);
     doc.setTextColor(255, 255, 255);
     doc.text(classText, innerX + innerW - 3 - badgeW / 2, innerY + 7.3, { align: 'center' });
 

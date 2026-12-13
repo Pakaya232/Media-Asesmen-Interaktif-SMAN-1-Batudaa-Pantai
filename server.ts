@@ -24,6 +24,7 @@ import {
   generateRandomStudentUsername,
   generateTokenCode,
   getAttemptLabel,
+  getAssessmentSettings,
   getClassList,
   getDbInstanceMeta,
   getQuestionsForSubjectAndClass,
@@ -46,6 +47,7 @@ import {
   rowToToken,
   rowToUser,
   sanitizeQuestionForStudent,
+  saveAssessmentSettings,
   seedDatabaseIfNeeded,
   shuffleArray,
   syncDevSnapshotIfApplicable,
@@ -59,8 +61,13 @@ import {
   hasRemotePersistentStore,
   saveRemoteSession,
 } from './server/remoteSync.js';
-import type { ExamAttempt, Question, StudentAnswerRecord, UserAccount } from './src/types.js';
-import { DEFAULT_QUESTION_DURATION } from './src/types.js';
+import type { ExamAttempt, Question, SemesterType, StudentAnswerRecord, UserAccount } from './src/types.js';
+import {
+  DEFAULT_ACADEMIC_YEAR,
+  DEFAULT_QUESTION_DURATION,
+  DEFAULT_SEMESTER,
+  normalizeSemester,
+} from './src/types.js';
 
 seedDatabaseIfNeeded();
 
@@ -101,6 +108,10 @@ app.get('/api/health', (_req: Request, res: Response) => {
     hasPersistentStorage: !isServerless || hasRemotePersistentStore(),
     hasSessionSecret: !isServerless || Boolean((process.env.SESSION_SECRET || '').trim()) || hasRemotePersistentStore(),
   });
+});
+
+app.get('/api/settings/public', (_req: Request, res: Response) => {
+  res.json({ settings: getAssessmentSettings() });
 });
 
 interface AuthenticatedRequest extends Request {
@@ -918,12 +929,44 @@ app.delete(
   }
 );
 
+app.put(
+  '/api/settings',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const activeSemester =
+      req.body?.activeSemester !== undefined
+        ? normalizeSemester(req.body.activeSemester)
+        : undefined;
+    const activeAcademicYear =
+      typeof req.body?.activeAcademicYear === 'string' && req.body.activeAcademicYear.trim()
+        ? req.body.activeAcademicYear.trim()
+        : undefined;
+    const academicYears = Array.isArray(req.body?.academicYears)
+      ? req.body.academicYears.map((y: unknown) => String(y || '').trim()).filter(Boolean)
+      : undefined;
+
+    const settings = saveAssessmentSettings({
+      ...(activeSemester !== undefined ? { activeSemester } : {}),
+      ...(activeAcademicYear !== undefined ? { activeAcademicYear } : {}),
+      ...(academicYears !== undefined ? { academicYears } : {}),
+    });
+
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('settings');
+    broadcastSyncToAll('diagnostics');
+    res.json({ settings });
+  }
+);
+
 // ---------- QUESTIONS BANK ROUTES ----------
 
 app.get('/api/questions', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
   const teacherId = String(req.query.teacherId || '');
   const subject = String(req.query.subject || '');
   const className = String(req.query.className || '');
+  const semester = req.query.semester ? normalizeSemester(req.query.semester) : undefined;
+  const academicYear = req.query.academicYear ? String(req.query.academicYear).trim() : '';
 
   const rows = db
     .prepare(
@@ -945,6 +988,10 @@ app.get('/api/questions', requireAuth, requireRole('admin', 'teacher'), (req: Au
   if (teacherId) questions = questions.filter((q) => q.teacherId === teacherId);
   if (subject) questions = questions.filter((q) => q.subject === subject);
   if (className) questions = questions.filter((q) => questionMatchesClass(q, className));
+  if (semester) questions = questions.filter((q) => (q.semester || DEFAULT_SEMESTER) === semester);
+  if (academicYear) {
+    questions = questions.filter((q) => (q.academicYear || DEFAULT_ACADEMIC_YEAR) === academicYear);
+  }
 
   res.json({ questions });
 });
@@ -988,6 +1035,10 @@ function validateAndNormalizeQuestionInput(
   const source = body.source === 'word' ? 'word' : 'manual';
   const teacherId = actor.role === 'admin' && body.teacherId ? String(body.teacherId) : actor.id;
 
+  const settings = getAssessmentSettings();
+  const semester = body.semester ? normalizeSemester(body.semester) : settings.activeSemester;
+  const academicYear = String(body.academicYear || '').trim() || settings.activeAcademicYear;
+
   const ts = nowIso();
   return {
     question: {
@@ -996,6 +1047,8 @@ function validateAndNormalizeQuestionInput(
       subject,
       className,
       targetClasses,
+      semester,
+      academicYear,
       type,
       promptHtml,
       chartConfig: (body.chartConfig as Question['chartConfig']) || null,
@@ -1023,16 +1076,18 @@ app.post('/api/questions', requireAuth, requireRole('admin', 'teacher'), (req: A
   const targetClassesJson = JSON.stringify(getQuestionTargetClasses(q));
   db.prepare(
     `INSERT INTO questions (
-      id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
+      id, teacher_id, subject, class_name, target_classes_json, semester, academic_year, type, prompt_html, chart_config_json,
       options_json, correct_keys_json, bs_statements_json, matching_statements_json,
       short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     q.id,
     q.teacherId,
     q.subject,
     q.className,
     targetClassesJson,
+    q.semester || DEFAULT_SEMESTER,
+    q.academicYear || DEFAULT_ACADEMIC_YEAR,
     q.type,
     q.promptHtml,
     q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -1067,10 +1122,10 @@ app.post(
     const created: Question[] = [];
     const insertStmt = db.prepare(
       `INSERT INTO questions (
-        id, teacher_id, subject, class_name, target_classes_json, type, prompt_html, chart_config_json,
+        id, teacher_id, subject, class_name, target_classes_json, semester, academic_year, type, prompt_html, chart_config_json,
         options_json, correct_keys_json, bs_statements_json, matching_statements_json,
         short_answer_key, essay_keywords, duration_seconds, source, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (const item of items) {
@@ -1086,6 +1141,8 @@ app.post(
         q.subject,
         q.className,
         JSON.stringify(getQuestionTargetClasses(q)),
+        q.semester || DEFAULT_SEMESTER,
+        q.academicYear || DEFAULT_ACADEMIC_YEAR,
         q.type,
         q.promptHtml,
         q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -1142,7 +1199,7 @@ app.put(
     const q = result.question;
     db.prepare(
       `UPDATE questions SET
-        subject = ?, class_name = ?, target_classes_json = ?, type = ?, prompt_html = ?, chart_config_json = ?,
+        subject = ?, class_name = ?, target_classes_json = ?, semester = ?, academic_year = ?, type = ?, prompt_html = ?, chart_config_json = ?,
         options_json = ?, correct_keys_json = ?, bs_statements_json = ?, matching_statements_json = ?,
         short_answer_key = ?, essay_keywords = ?, duration_seconds = ?, updated_at = ?
        WHERE id = ?`
@@ -1150,6 +1207,8 @@ app.put(
       q.subject,
       q.className,
       JSON.stringify(getQuestionTargetClasses(q)),
+      q.semester || DEFAULT_SEMESTER,
+      q.academicYear || DEFAULT_ACADEMIC_YEAR,
       q.type,
       q.promptHtml,
       q.chartConfig ? JSON.stringify(q.chartConfig) : null,
@@ -1261,6 +1320,8 @@ app.post(
       ? req.body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
       : [];
     const targetSubject = req.body?.targetSubject ? String(req.body.targetSubject).trim() : '';
+    const targetSemester = req.body?.targetSemester ? normalizeSemester(req.body.targetSemester) : undefined;
+    const targetAcademicYear = req.body?.targetAcademicYear ? String(req.body.targetAcademicYear).trim() : '';
     const requestedClasses = Array.isArray(req.body?.targetClasses)
       ? normalizeTargetClasses(req.body.targetClasses)
       : req.body?.targetClassName
@@ -1271,8 +1332,8 @@ app.post(
       res.status(400).json({ error: 'Pilih minimal satu soal untuk dipindahkan.' });
       return;
     }
-    if (!targetSubject && requestedClasses.length === 0) {
-      res.status(400).json({ error: 'Pilih mata pelajaran tujuan dan/atau kelas tujuan.' });
+    if (!targetSubject && requestedClasses.length === 0 && !targetSemester && !targetAcademicYear) {
+      res.status(400).json({ error: 'Pilih mata pelajaran, kelas, semester, atau tahun ajaran tujuan.' });
       return;
     }
 
@@ -1304,9 +1365,19 @@ app.post(
         const nextSubject = targetSubject || existing.subject;
         const nextClasses =
           requestedClasses.length > 0 ? requestedClasses : getQuestionTargetClasses(existing);
+        const nextSemester = targetSemester || existing.semester || DEFAULT_SEMESTER;
+        const nextAcademicYear = targetAcademicYear || existing.academicYear || DEFAULT_ACADEMIC_YEAR;
         db.prepare(
-          'UPDATE questions SET subject = ?, class_name = ?, target_classes_json = ?, updated_at = ? WHERE id = ?'
-        ).run(nextSubject, nextClasses[0] || existing.className, JSON.stringify(nextClasses), ts, existing.id);
+          'UPDATE questions SET subject = ?, class_name = ?, target_classes_json = ?, semester = ?, academic_year = ?, updated_at = ? WHERE id = ?'
+        ).run(
+          nextSubject,
+          nextClasses[0] || existing.className,
+          JSON.stringify(nextClasses),
+          nextSemester,
+          nextAcademicYear,
+          ts,
+          existing.id
+        );
         updatedCount++;
       }
       db.exec('COMMIT');
@@ -1408,6 +1479,9 @@ app.post(
 // ---------- TOKEN MANAGEMENT ROUTES ----------
 
 app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  const filterSemester = req.query.semester ? normalizeSemester(req.query.semester) : undefined;
+  const filterAcademicYear = req.query.academicYear ? String(req.query.academicYear).trim() : '';
+
   const rows = db
     .prepare(
       `SELECT t.*, u.full_name as teacher_name
@@ -1424,8 +1498,14 @@ app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Authe
   let tokens = rows.map((r) => {
     const tk = rowToToken(r);
     const tkClasses = getTokenTargetClasses(tk);
+    const tkSem = tk.semester || DEFAULT_SEMESTER;
+    const tkAy = tk.academicYear || DEFAULT_ACADEMIC_YEAR;
     tk.questionCount = allQuestions.filter(
-      (q) => q.subject === tk.subject && questionMatchesAnyClass(q, tkClasses)
+      (q) =>
+        q.subject === tk.subject &&
+        (q.semester || DEFAULT_SEMESTER) === tkSem &&
+        (q.academicYear || DEFAULT_ACADEMIC_YEAR) === tkAy &&
+        questionMatchesAnyClass(q, tkClasses)
     ).length;
     return tk;
   });
@@ -1435,13 +1515,22 @@ app.get('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Authe
       (t) => req.user!.subjects.includes(t.subject) && tokenMatchesAnyClass(t, req.user!.classes)
     );
   }
+  if (filterSemester) {
+    tokens = tokens.filter((t) => (t.semester || DEFAULT_SEMESTER) === filterSemester);
+  }
+  if (filterAcademicYear) {
+    tokens = tokens.filter((t) => (t.academicYear || DEFAULT_ACADEMIC_YEAR) === filterAcademicYear);
+  }
   res.json({ tokens });
 });
 
 app.post('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: AuthenticatedRequest, res: Response) => {
+  const settings = getAssessmentSettings();
   const subject = String(req.body?.subject || '').trim();
   const targetClasses = normalizeTargetClasses(req.body?.targetClasses, String(req.body?.className || '').trim());
   const className = targetClasses[0] || '';
+  const semester = req.body?.semester ? normalizeSemester(req.body.semester) : settings.activeSemester;
+  const academicYear = String(req.body?.academicYear || '').trim() || settings.activeAcademicYear;
   const rawDur = Number(req.body?.durationMinutes);
   const durationMinutes = Number.isFinite(rawDur) && rawDur >= 1 ? Math.min(300, Math.round(rawDur)) : 60;
 
@@ -1465,7 +1554,10 @@ app.post('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Auth
   ).map((r) => rowToToken(r));
 
   const existing = subjectTokens.find(
-    (tk) => [...getTokenTargetClasses(tk)].sort().join('||') === sortedReqKey
+    (tk) =>
+      [...getTokenTargetClasses(tk)].sort().join('||') === sortedReqKey &&
+      (tk.semester || DEFAULT_SEMESTER) === semester &&
+      (tk.academicYear || DEFAULT_ACADEMIC_YEAR) === academicYear
   );
 
   const targetClassesJson = JSON.stringify(targetClasses);
@@ -1474,8 +1566,8 @@ app.post('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Auth
     const newCode = generateTokenCode();
     const expiresAt = computeTokenExpiresAt();
     db.prepare(
-      'UPDATE tokens SET token = ?, class_name = ?, target_classes_json = ?, is_active = 1, duration_minutes = ?, expires_at = ? WHERE id = ?'
-    ).run(newCode, className, targetClassesJson, durationMinutes, expiresAt, existing.id);
+      'UPDATE tokens SET token = ?, class_name = ?, target_classes_json = ?, semester = ?, academic_year = ?, is_active = 1, duration_minutes = ?, expires_at = ? WHERE id = ?'
+    ).run(newCode, className, targetClassesJson, semester, academicYear, durationMinutes, expiresAt, existing.id);
     syncDevSnapshotIfApplicable();
     broadcastSyncToAll('tokens');
     const updatedRow = db.prepare('SELECT * FROM tokens WHERE id = ?').get(existing.id) as Record<string, unknown>;
@@ -1488,8 +1580,20 @@ app.post('/api/tokens', requireAuth, requireRole('admin', 'teacher'), (req: Auth
   const createdAt = nowIso();
   const expiresAt = computeTokenExpiresAt();
   db.prepare(
-    'INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, is_active, duration_minutes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)'
-  ).run(id, code, req.user!.id, subject, className, targetClassesJson, durationMinutes, expiresAt, createdAt);
+    'INSERT INTO tokens (id, token, teacher_id, subject, class_name, target_classes_json, semester, academic_year, is_active, duration_minutes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)'
+  ).run(
+    id,
+    code,
+    req.user!.id,
+    subject,
+    className,
+    targetClassesJson,
+    semester,
+    academicYear,
+    durationMinutes,
+    expiresAt,
+    createdAt
+  );
 
   syncDevSnapshotIfApplicable();
   broadcastSyncToAll('tokens');
@@ -1839,12 +1943,29 @@ function sanitizeIncomingAnswersForQuestion(
 }
 
 function buildCompletedGroups(attempts: ExamAttempt[]) {
-  const map = new Map<string, { subject: string; className: string; attempts: ExamAttempt[] }>();
+  const map = new Map<
+    string,
+    {
+      subject: string;
+      className: string;
+      semester: SemesterType;
+      academicYear: string;
+      attempts: ExamAttempt[];
+    }
+  >();
   for (const att of attempts) {
     if (att.status === 'in_progress') continue;
-    const key = `${att.subject}::${att.className}`;
+    const sem = att.semester || DEFAULT_SEMESTER;
+    const ay = att.academicYear || DEFAULT_ACADEMIC_YEAR;
+    const key = `${att.subject}::${att.className}::${sem}::${ay}`;
     if (!map.has(key)) {
-      map.set(key, { subject: att.subject, className: att.className, attempts: [] });
+      map.set(key, {
+        subject: att.subject,
+        className: att.className,
+        semester: sem,
+        academicYear: ay,
+        attempts: [],
+      });
     }
     map.get(key)!.attempts.push(att);
   }
@@ -1856,13 +1977,14 @@ function buildCompletedGroups(attempts: ExamAttempt[]) {
 
 app.get('/api/exam/active', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
   const student = req.user!;
+  const settings = getAssessmentSettings();
   const availableClasses = student.classes.length > 0 ? student.classes : getClassList();
   const rows = db
     .prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY last_heartbeat_at DESC, attempt_number DESC')
     .all(student.id) as Array<Record<string, unknown>>;
 
   if (rows.length === 0) {
-    res.json({ mode: 'none', availableClasses, completedGroups: [] });
+    res.json({ mode: 'none', availableClasses, completedGroups: [], settings });
     return;
   }
 
@@ -1878,7 +2000,11 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
       attempts = attempts.map((a) => (a.id === finalized.id ? finalized : a));
     } else {
       const sameScopeAttempts = attempts.filter(
-        (a) => a.subject === activeAttempt.subject && a.className === activeAttempt.className
+        (a) =>
+          a.subject === activeAttempt.subject &&
+          a.className === activeAttempt.className &&
+          (a.semester || DEFAULT_SEMESTER) === (activeAttempt.semester || DEFAULT_SEMESTER) &&
+          (a.academicYear || DEFAULT_ACADEMIC_YEAR) === (activeAttempt.academicYear || DEFAULT_ACADEMIC_YEAR)
       );
       res.json({
         mode: 'resume',
@@ -1887,6 +2013,7 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
         completedGroups: buildCompletedGroups(attempts),
         questions: buildOrderedQuestionsForAttempt(activeAttempt),
         availableClasses,
+        settings,
       });
       return;
     }
@@ -1894,7 +2021,11 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
 
   const latest = attempts[0];
   const sameScopeAttempts = attempts.filter(
-    (a) => a.subject === latest.subject && a.className === latest.className
+    (a) =>
+      a.subject === latest.subject &&
+      a.className === latest.className &&
+      (a.semester || DEFAULT_SEMESTER) === (latest.semester || DEFAULT_SEMESTER) &&
+      (a.academicYear || DEFAULT_ACADEMIC_YEAR) === (latest.academicYear || DEFAULT_ACADEMIC_YEAR)
   );
 
   // Always return result view on re-login so students can view their earned scores & download PDFs
@@ -1905,11 +2036,13 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
     completedGroups: buildCompletedGroups(attempts),
     questions: buildOrderedQuestionsForAttempt(latest),
     availableClasses,
+    settings,
   });
 });
 
 app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
   const student = req.user!;
+  const settings = getAssessmentSettings();
   const normalizeTokenCode = (val: unknown): string =>
     String(val || '')
       .replace(/[\s\u200B-\u200D\uFEFF-]+/g, '')
@@ -1955,6 +2088,15 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
   }
 
   const tokObj = rowToToken(tokenRow);
+  const tokSemester = tokObj.semester || DEFAULT_SEMESTER;
+  const tokAcademicYear = tokObj.academicYear || DEFAULT_ACADEMIC_YEAR;
+  if (tokSemester !== settings.activeSemester || tokAcademicYear !== settings.activeAcademicYear) {
+    res.status(403).json({
+      error: `Token "${tokObj.token}" terdaftar untuk Semester ${tokSemester} (${tokAcademicYear}), sedangkan semester berjalan saat ini adalah Semester ${settings.activeSemester} (${settings.activeAcademicYear}). Minta token terbaru dari Guru atau Admin.`,
+    });
+    return;
+  }
+
   const tokenSubject = tokObj.subject;
   const allowedTokenClasses = getTokenTargetClasses(tokObj);
   const tokenTeacherId = tokObj.teacherId;
@@ -1996,11 +2138,13 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
   const existingRows = db
     .prepare(
       `SELECT * FROM exam_attempts
-       WHERE subject = ? AND class_name = ?
+       WHERE subject = ? AND class_name = ? AND semester = ? AND academic_year = ?
          AND (student_id = ? OR lower(student_name) = lower(?))
        ORDER BY attempt_number DESC`
     )
-    .all(tokenSubject, className, student.id, studentName) as Array<Record<string, unknown>>;
+    .all(tokenSubject, className, tokSemester, tokAcademicYear, student.id, studentName) as Array<
+    Record<string, unknown>
+  >;
 
   let priorAttempts: ExamAttempt[] = [];
   let nextAttemptNumber = 1;
@@ -2021,6 +2165,7 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
           allAttempts: [finalized, ...allAttempts.slice(1)],
           completedGroups: buildCompletedGroups([finalized, ...allStudentAttempts.filter((a) => a.id !== finalized.id)]),
           questions: buildOrderedQuestionsForAttempt(finalized),
+          settings,
         });
         return;
       }
@@ -2039,6 +2184,7 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
         allAttempts,
         completedGroups: buildCompletedGroups(allStudentAttempts),
         questions: buildOrderedQuestionsForAttempt(latest),
+        settings,
       });
       return;
     }
@@ -2054,16 +2200,17 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
         allAttempts,
         completedGroups: buildCompletedGroups(allStudentAttempts),
         questions: buildOrderedQuestionsForAttempt(latest),
+        settings,
       });
       return;
     }
   }
 
-  const questions = getQuestionsForSubjectAndClass(tokenSubject, className);
+  const questions = getQuestionsForSubjectAndClass(tokenSubject, className, tokSemester, tokAcademicYear);
 
   if (questions.length === 0) {
     res.status(400).json({
-      error: `Bank Soal untuk ${tokenSubject} (${className}) masih kosong. Hubungi Guru atau atur "Pilih Kelas Diberikan" di Data Soal Guru.`,
+      error: `Bank Soal untuk ${tokenSubject} (${className} · Semester ${tokSemester} ${tokAcademicYear}) masih kosong. Hubungi Guru atau unggah/pindahkan soal ke semester ini di Data Soal Guru.`,
     });
     return;
   }
@@ -2091,6 +2238,8 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     tokenCode,
     teacherId: tokenTeacherId,
     subject: tokenSubject,
+    semester: tokSemester,
+    academicYear: tokAcademicYear,
     attemptNumber: nextAttemptNumber,
     attemptLabel: getAttemptLabel(nextAttemptNumber),
     status: 'in_progress',
@@ -2112,11 +2261,11 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
   db.prepare(
     `INSERT INTO exam_attempts (
       id, student_id, student_username, student_name, class_name, absent_number,
-      token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
+      token_id, token_code, teacher_id, subject, semester, academic_year, attempt_number, attempt_label,
       status, question_order_json, option_orders_json, current_question_index,
       question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
       started_at, finished_at, last_heartbeat_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     attempt.id,
     attempt.studentId,
@@ -2128,6 +2277,8 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     attempt.tokenCode,
     attempt.teacherId,
     attempt.subject,
+    tokSemester,
+    tokAcademicYear,
     attempt.attemptNumber,
     attempt.attemptLabel,
     attempt.status,
@@ -2155,20 +2306,24 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
     allAttempts: [attempt, ...priorAttempts],
     completedGroups: buildCompletedGroups(allStudentAttempts),
     questions: buildOrderedQuestionsForAttempt(attempt),
+    settings,
   });
 });
 
 app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
   const student = req.user!;
+  const settings = getAssessmentSettings();
   const subject = String(req.body?.subject || '').trim();
   const className = String(req.body?.className || '').trim();
+  const semester = req.body?.semester ? normalizeSemester(req.body.semester) : settings.activeSemester;
+  const academicYear = String(req.body?.academicYear || '').trim() || settings.activeAcademicYear;
   const deviceType = String(req.body?.deviceType || 'Desktop').trim();
 
   const existingRows = db
     .prepare(
-      'SELECT * FROM exam_attempts WHERE student_id = ? AND subject = ? AND class_name = ? ORDER BY attempt_number DESC'
+      'SELECT * FROM exam_attempts WHERE student_id = ? AND subject = ? AND class_name = ? AND semester = ? AND academic_year = ? ORDER BY attempt_number DESC'
     )
-    .all(student.id, subject, className) as Array<Record<string, unknown>>;
+    .all(student.id, subject, className, semester, academicYear) as Array<Record<string, unknown>>;
 
   if (existingRows.length === 0) {
     res.status(400).json({ error: 'Belum ada pengerjaan nilai murni sebelumnya.' });
@@ -2190,6 +2345,7 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
       allAttempts,
       completedGroups: buildCompletedGroups(allStudentRows),
       questions: buildOrderedQuestionsForAttempt(latest),
+      settings,
     });
     return;
   }
@@ -2206,7 +2362,7 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     return;
   }
 
-  const questions = getQuestionsForSubjectAndClass(subject, className);
+  const questions = getQuestionsForSubjectAndClass(subject, className, semester, academicYear);
 
   if (questions.length === 0) {
     res.status(400).json({ error: 'Bank soal untuk mata pelajaran ini kosong.' });
@@ -2218,7 +2374,12 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
       Record<string, unknown>
     >
   ).map((r) => rowToToken(r));
-  const matchedTok = subjectTokRows.find((t) => tokenMatchesClass(t, className));
+  const matchedTok = subjectTokRows.find(
+    (t) =>
+      tokenMatchesClass(t, className) &&
+      (t.semester || DEFAULT_SEMESTER) === semester &&
+      (t.academicYear || DEFAULT_ACADEMIC_YEAR) === academicYear
+  );
   const configuredTestSeconds = matchedTok?.durationMinutes
     ? Math.max(1, Number(matchedTok.durationMinutes)) * 60
     : latest.testDurationSeconds || 3600;
@@ -2246,6 +2407,8 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     tokenCode: latest.tokenCode,
     teacherId: latest.teacherId,
     subject,
+    semester,
+    academicYear,
     attemptNumber: nextNum,
     attemptLabel: getAttemptLabel(nextNum),
     status: 'in_progress',
@@ -2267,11 +2430,11 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
   db.prepare(
     `INSERT INTO exam_attempts (
       id, student_id, student_username, student_name, class_name, absent_number,
-      token_id, token_code, teacher_id, subject, attempt_number, attempt_label,
+      token_id, token_code, teacher_id, subject, semester, academic_year, attempt_number, attempt_label,
       status, question_order_json, option_orders_json, current_question_index,
       question_timers_json, test_duration_seconds, remaining_seconds, answers_json, cheat_count, score, device_type,
       started_at, finished_at, last_heartbeat_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     attempt.id,
     attempt.studentId,
@@ -2283,6 +2446,8 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     attempt.tokenCode,
     attempt.teacherId,
     attempt.subject,
+    semester,
+    academicYear,
     attempt.attemptNumber,
     attempt.attemptLabel,
     attempt.status,
@@ -2740,6 +2905,8 @@ app.get('/api/monitor', requireAuth, requireRole('admin', 'teacher'), (req: Auth
   finalizeExpiredAttempts();
   const subject = req.query.subject ? String(req.query.subject) : undefined;
   const className = req.query.className ? String(req.query.className) : undefined;
+  const semester = req.query.semester ? normalizeSemester(req.query.semester) : undefined;
+  const academicYear = req.query.academicYear ? String(req.query.academicYear).trim() : undefined;
   const isTeacher = req.user!.role === 'teacher';
 
   const data = buildLiveMonitorData(
@@ -2747,7 +2914,9 @@ app.get('/api/monitor', requireAuth, requireRole('admin', 'teacher'), (req: Auth
     subject,
     className,
     isTeacher ? req.user!.subjects : undefined,
-    isTeacher ? req.user!.classes : undefined
+    isTeacher ? req.user!.classes : undefined,
+    semester,
+    academicYear
   );
   res.json(data);
 });
@@ -2851,7 +3020,13 @@ app.post(
   }
 );
 
-function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?: string) {
+function buildStaffRekapPayload(
+  actor: UserAccount,
+  subject?: string,
+  className?: string,
+  semester?: SemesterType,
+  academicYear?: string
+) {
   const isTeacher = actor.role === 'teacher';
   const attemptRows = db
     .prepare('SELECT * FROM exam_attempts ORDER BY student_name ASC, attempt_number ASC')
@@ -2860,6 +3035,10 @@ function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?
 
   if (subject) attempts = attempts.filter((a) => a.subject === subject);
   if (className) attempts = attempts.filter((a) => a.className === className);
+  if (semester) attempts = attempts.filter((a) => (a.semester || DEFAULT_SEMESTER) === semester);
+  if (academicYear) {
+    attempts = attempts.filter((a) => (a.academicYear || DEFAULT_ACADEMIC_YEAR) === academicYear);
+  }
   if (isTeacher) {
     attempts = attempts.filter(
       (a) => actor.subjects.includes(a.subject) && actor.classes.includes(a.className)
@@ -2877,6 +3056,8 @@ function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?
       className: string;
       absentNumber: string;
       subject: string;
+      semester: SemesterType;
+      academicYear: string;
       murni: ExamAttempt | null;
       remedial1: ExamAttempt | null;
       remedial2: ExamAttempt | null;
@@ -2889,7 +3070,9 @@ function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?
   >();
 
   for (const att of attempts) {
-    const key = `${att.studentId}::${att.subject}::${att.className}`;
+    const aSem = att.semester || DEFAULT_SEMESTER;
+    const aAy = att.academicYear || DEFAULT_ACADEMIC_YEAR;
+    const key = `${att.studentId}::${att.subject}::${att.className}::${aSem}::${aAy}`;
     if (!summaryMap.has(key)) {
       summaryMap.set(key, {
         key,
@@ -2899,6 +3082,8 @@ function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?
         className: att.className,
         absentNumber: att.absentNumber,
         subject: att.subject,
+        semester: aSem,
+        academicYear: aAy,
         murni: null,
         remedial1: null,
         remedial2: null,
@@ -2926,7 +3111,9 @@ function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?
     subject,
     className,
     isTeacher ? actor.subjects : undefined,
-    isTeacher ? actor.classes : undefined
+    isTeacher ? actor.classes : undefined,
+    semester,
+    academicYear
   );
 
   // Include all questions for detailed per-student analysis drawer
@@ -2938,7 +3125,9 @@ function buildStaffRekapPayload(actor: UserAccount, subject?: string, className?
     subject,
     className,
     isTeacher ? actor.subjects : undefined,
-    isTeacher ? actor.classes : undefined
+    isTeacher ? actor.classes : undefined,
+    semester,
+    academicYear
   ).cheatLogs;
 
   return {
@@ -2954,7 +3143,9 @@ app.get('/api/rekap', requireAuth, requireRole('admin', 'teacher'), (req: Authen
   finalizeExpiredAttempts();
   const subject = req.query.subject ? String(req.query.subject) : undefined;
   const className = req.query.className ? String(req.query.className) : undefined;
-  res.json(buildStaffRekapPayload(req.user!, subject, className));
+  const semester = req.query.semester ? normalizeSemester(req.query.semester) : undefined;
+  const academicYear = req.query.academicYear ? String(req.query.academicYear).trim() : undefined;
+  res.json(buildStaffRekapPayload(req.user!, subject, className, semester, academicYear));
 });
 
 app.get(
@@ -2965,6 +3156,7 @@ app.get(
     finalizeExpiredAttempts();
     const actor = req.user!;
     const isTeacher = actor.role === 'teacher';
+    const settings = getAssessmentSettings();
 
     const userRows = isTeacher
       ? (db.prepare("SELECT * FROM users WHERE role = 'student' ORDER BY created_at DESC").all() as Array<
@@ -3002,8 +3194,14 @@ app.get(
     let tokens = tokRows.map((r) => {
       const tk = rowToToken(r);
       const tkClasses = getTokenTargetClasses(tk);
+      const tkSem = tk.semester || DEFAULT_SEMESTER;
+      const tkAy = tk.academicYear || DEFAULT_ACADEMIC_YEAR;
       tk.questionCount = allQuestionsList.filter(
-        (q) => q.subject === tk.subject && questionMatchesAnyClass(q, tkClasses)
+        (q) =>
+          q.subject === tk.subject &&
+          (q.semester || DEFAULT_SEMESTER) === tkSem &&
+          (q.academicYear || DEFAULT_ACADEMIC_YEAR) === tkAy &&
+          questionMatchesAnyClass(q, tkClasses)
       ).length;
       return tk;
     });
@@ -3018,7 +3216,9 @@ app.get(
       undefined,
       undefined,
       isTeacher ? actor.subjects : undefined,
-      isTeacher ? actor.classes : undefined
+      isTeacher ? actor.classes : undefined,
+      settings.activeSemester,
+      settings.activeAcademicYear
     );
     const rekap = buildStaffRekapPayload(actor);
     const issues = buildSyncDiagnostics();
@@ -3041,6 +3241,7 @@ app.get(
       snapshot: buildPortableSnapshot(scope),
       classes: getClassList(),
       subjects: getSubjectList(),
+      settings,
     });
   }
 );
@@ -3215,14 +3416,34 @@ function resolveListenConfig(): { port: number; host: string } {
   }
 
   const envPort = Number(process.env.PORT);
-  const port = cliPort ?? (Number.isFinite(envPort) && envPort > 0 ? envPort : 3000);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT);
+  const effectiveEnvPort =
+    Number.isFinite(envPort) &&
+    envPort > 0 &&
+    (!Number.isFinite(nginxPort) || envPort !== nginxPort)
+      ? envPort
+      : Number.isFinite(defaultAppPort) && defaultAppPort > 0
+        ? defaultAppPort
+        : 3000;
+  const port = cliPort ?? effectiveEnvPort;
   const host = (cliHost || process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
   return { port, host };
 }
 
 async function startServer() {
+  const { port: PORT, host: HOST } = resolveListenConfig();
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
+
+  server.on('error', (err) => {
+    console.error(`HTTP server error on ${HOST}:${PORT}:`, err);
+    process.exit(1);
+  });
+
+  wss.on('error', (err) => {
+    console.error('WebSocket server error:', err);
+  });
 
   wss.on('connection', async (ws, req) => {
     try {
@@ -3276,6 +3497,7 @@ async function startServer() {
         createViteServer({
           server: {
             middlewareMode: true,
+            allowedHosts: true,
             hmr: disableHmr ? false : undefined,
             ...(disableHmr ? { ws: false } : {}),
           },
@@ -3307,12 +3529,6 @@ async function startServer() {
       }
     });
   }
-
-  const { port: PORT, host: HOST } = resolveListenConfig();
-  server.on('error', (err) => {
-    console.error(`HTTP server error on ${HOST}:${PORT}:`, err);
-    process.exit(1);
-  });
 
   server.listen(PORT, HOST, () => {
     console.log(`Media Asesmen Interaktif SMAN 1 Batudaa Pantai running on http://${HOST}:${PORT}`);

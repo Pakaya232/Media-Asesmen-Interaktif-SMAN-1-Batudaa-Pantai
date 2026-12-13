@@ -1,5 +1,13 @@
 export type UserRole = 'admin' | 'teacher' | 'student';
 
+export type SemesterType = 'Ganjil' | 'Genap';
+
+export interface AssessmentSettings {
+  activeSemester: SemesterType;
+  activeAcademicYear: string;
+  academicYears: string[];
+}
+
 export type QuestionType = 'PG' | 'PGK' | 'BS' | 'MENJODOHKAN' | 'ISIAN' | 'URAIAN';
 
 export type DifficultyCategory = 'Mudah' | 'Sedang' | 'Sulit' | 'Belum Ada Data';
@@ -44,6 +52,8 @@ export interface Question {
   subject: string;
   className: string;
   targetClasses?: string[];
+  semester?: SemesterType;
+  academicYear?: string;
   type: QuestionType;
   promptHtml: string;
   chartConfig?: QuestionChartConfig | null;
@@ -78,6 +88,8 @@ export interface SubjectToken {
   subject: string;
   className: string;
   targetClasses?: string[];
+  semester?: SemesterType;
+  academicYear?: string;
   isActive: boolean;
   durationMinutes: number;
   expiresAt: string;
@@ -113,6 +125,8 @@ export interface ExamAttempt {
   tokenCode: string;
   teacherId: string;
   subject: string;
+  semester?: SemesterType;
+  academicYear?: string;
   attemptNumber: number; // 1 = Murni, 2 = Remedial 1, 3 = Remedial 2, 4 = Remedial 3
   attemptLabel: string; // "Nilai Murni" | "Remedial 1" | "Remedial 2" | "Remedial 3"
   status: AttemptStatus;
@@ -180,6 +194,8 @@ export interface QuestionAnalysisItem {
   type: QuestionType;
   subject: string;
   className: string;
+  semester?: SemesterType;
+  academicYear?: string;
   promptSnippet: string;
   correctCount: number;
   wrongCount: number;
@@ -213,6 +229,7 @@ export interface PortableDatabaseSnapshot {
   runtimeMutations: number;
   classes?: string[];
   subjects?: string[];
+  settings?: AssessmentSettings;
   users: UserAccount[];
   tokens: SubjectToken[];
   questions: Question[];
@@ -250,3 +267,32 @@ export const DEFAULT_CLASSES = [
   'XI',
   'XII',
 ];
+
+export const DEFAULT_SEMESTER: SemesterType = 'Ganjil';
+export const DEFAULT_ACADEMIC_YEAR = '2026/2027';
+export const DEFAULT_ACADEMIC_YEARS = ['2025/2026', '2026/2027', '2027/2028'];
+
+export const LOGO_PROVINSI_URL = '/assets/aistudio/Logo_Provinsi_Gorontalo_-__agus91___9fbd2794.png';
+export const LOGO_SMA_URL = '/assets/aistudio/Desain_tanpa_judul_d0ec0178.png';
+
+export function normalizeSemester(val: unknown): SemesterType {
+  return String(val || '').trim().toLowerCase() === 'genap' ? 'Genap' : 'Ganjil';
+}
+
+export function getAssessmentTitle(semester?: SemesterType | string | null): string {
+  return normalizeSemester(semester) === 'Genap'
+    ? 'Asesmen Sumatif Akhir Tahun (Semester Genap)'
+    : 'Asesmen Sumatif Akhir Semester (Semester Ganjil)';
+}
+
+export function getAssessmentResultTitle(semester?: SemesterType | string | null): string {
+  return normalizeSemester(semester) === 'Genap'
+    ? 'Hasil Asesmen Sumatif Akhir Tahun (Semester Genap)'
+    : 'Hasil Asesmen Sumatif Akhir Semester (Semester Ganjil)';
+}
+
+export function getAssessmentShortTitle(semester?: SemesterType | string | null): string {
+  return normalizeSemester(semester) === 'Genap'
+    ? 'Asesmen Sumatif Akhir Tahun'
+    : 'Asesmen Sumatif Akhir Semester';
+}

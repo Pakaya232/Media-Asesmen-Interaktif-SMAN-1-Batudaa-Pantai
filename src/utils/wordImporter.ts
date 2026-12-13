@@ -666,9 +666,9 @@ export function downloadWordTemplateDoc() {
   <html xmlns:o="urn:schemas-microsoft-com:office:office"
         xmlns:w="urn:schemas-microsoft-com:office:word"
         xmlns="http://www.w3.org/TR/REC-html40">
-  <head><meta charset="utf-8"><title>Template Soal TKA SMAN 1 Batudaa Pantai</title></head>
+  <head><meta charset="utf-8"><title>Template Soal Asesmen SMAN 1 Batudaa Pantai</title></head>
   <body style="font-family: Calibri, sans-serif; font-size: 11pt;">
-    <p><b>FORMAT TEMPLATE IMPOR SOAL OTOMATIS TKA — SMAN 1 BATUDAA PANTAI</b></p>
+    <p><b>FORMAT TEMPLATE IMPOR SOAL OTOMATIS ASESMEN SUMATIF — SMAN 1 BATUDAA PANTAI</b></p>
     <p>Simpan dokumen ini sebagai .docx di Microsoft Word setelah mengedit stimulus, soal, gambar, grafik, tabel, atau rumus matematika.</p>
     <hr/>
     <p><b>WACANA 1 — Bacalah teks berikut untuk menjawab soal nomor 1 dan 2!</b></p>
@@ -721,7 +721,7 @@ export function downloadWordTemplateDoc() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'Template_Soal_TKA_SMAN1_Batudaa_Pantai.doc';
+  a.download = 'Template_Soal_Asesmen_SMAN1_Batudaa_Pantai.doc';
   a.click();
   URL.revokeObjectURL(url);
 }
