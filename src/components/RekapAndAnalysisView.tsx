@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   CheckCircle2,
   Clock,
   Download,
@@ -10,7 +11,10 @@ import {
   History,
   Save,
   Search,
+  Send,
+  ShieldAlert,
   TableProperties,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -19,6 +23,7 @@ import type {
   ExamAttempt,
   Question,
   QuestionAnalysisItem,
+  RemedialRequest,
   SemesterType,
   SubjectToken,
   UserAccount,
@@ -43,6 +48,7 @@ import { RichQuestionRenderer } from './RichQuestionRenderer';
 
 interface RekapAndAnalysisViewProps {
   token: string;
+  currentUserRole: 'admin' | 'teacher';
   summaries: RekapSummaryRow[];
   attempts: ExamAttempt[];
   questionAnalysis: QuestionAnalysisItem[];
@@ -51,6 +57,7 @@ interface RekapAndAnalysisViewProps {
   students: UserAccount[];
   tokens: SubjectToken[];
   cheatLogs: CheatLogEntry[];
+  remedialRequests?: RemedialRequest[];
   subjects: string[];
   classes: string[];
   filterSubject: string;
@@ -62,11 +69,18 @@ interface RekapAndAnalysisViewProps {
   onFilterSemesterChange?: (v: '' | SemesterType) => void;
   onFilterAcademicYearChange?: (v: string) => void;
   assessmentSettings?: AssessmentSettings;
+  requestedSubTab?: {
+    tab: 'scores' | 'history' | 'remedial' | 'items' | 'cheats' | 'sheet';
+    seq: number;
+  } | null;
   onRefresh: () => Promise<void>;
+  onDeletedIds?: (ids: string[]) => void;
+  onNotify?: (type: 'ok' | 'err', text: string) => void;
 }
 
 export function RekapAndAnalysisView({
   token,
+  currentUserRole,
   summaries,
   attempts,
   questionAnalysis,
@@ -75,6 +89,7 @@ export function RekapAndAnalysisView({
   students,
   tokens,
   cheatLogs,
+  remedialRequests = [],
   subjects,
   classes,
   filterSubject,
@@ -86,10 +101,16 @@ export function RekapAndAnalysisView({
   onFilterSemesterChange,
   onFilterAcademicYearChange,
   assessmentSettings,
+  requestedSubTab,
   onRefresh,
+  onDeletedIds,
+  onNotify,
 }: RekapAndAnalysisViewProps) {
-  const [subTab, setSubTab] = useState<'scores' | 'history' | 'items' | 'cheats' | 'sheet'>('scores');
+  const [subTab, setSubTab] = useState<'scores' | 'history' | 'remedial' | 'items' | 'cheats' | 'sheet'>('scores');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'normal' | 'forced' | 'in_progress'>('all');
+  const [remedialStatusFilter, setRemedialStatusFilter] = useState<
+    'all' | 'pending' | 'approved' | 'rejected' | 'consumed'
+  >('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<
     'name_asc' | 'name_desc' | 'score_desc' | 'score_asc' | 'class' | 'recent'
@@ -97,6 +118,25 @@ export function RekapAndAnalysisView({
   const [selectedStudentSummary, setSelectedStudentSummary] = useState<RekapSummaryRow | null>(null);
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>('');
   const [gradingSaving, setGradingSaving] = useState<string | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    title: string;
+    subtitle: string;
+    attemptIds: string[];
+    closeModalOnDelete?: boolean;
+  } | null>(null);
+  const [deletingAttempts, setDeletingAttempts] = useState(false);
+  const [reviewModal, setReviewModal] = useState<{
+    req: RemedialRequest;
+    decision: 'approve' | 'reject';
+  } | null>(null);
+  const [reviewNoteInput, setReviewNoteInput] = useState('');
+  const [reviewingRequest, setReviewingRequest] = useState(false);
+
+  useEffect(() => {
+    if (requestedSubTab?.tab) {
+      setSubTab(requestedSubTab.tab);
+    }
+  }, [requestedSubTab]);
 
   const questionMap = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
 
@@ -182,6 +222,65 @@ export function RekapAndAnalysisView({
       return code === 'timeout' || code === 'cheat' || code === 'teacher_kick';
     });
   }, [sortedHistoryAttempts, historyFilter]);
+
+  const filteredRemedialRequests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = remedialRequests.filter((r) => {
+      const rSem = normalizeSemester(r.semester || DEFAULT_SEMESTER);
+      const rYear = r.academicYear || DEFAULT_ACADEMIC_YEAR;
+      if (filterSubject && r.subject !== filterSubject) return false;
+      if (filterClass && r.className !== filterClass) return false;
+      if (filterSemester && rSem !== filterSemester) return false;
+      if (filterAcademicYear && rYear !== filterAcademicYear) return false;
+      if (q) {
+        const hay = `${r.studentName} ${r.studentUsername} ${r.className} ${r.subject} ${r.nextAttemptLabel} ${r.reason} ${rSem} ${rYear}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const statusOrder: Record<string, number> = {
+      pending: 0,
+      approved: 1,
+      rejected: 2,
+      consumed: 3,
+    };
+    return [...list].sort((a, b) => {
+      const pa = statusOrder[a.status] ?? 9;
+      const pb = statusOrder[b.status] ?? 9;
+      if (pa !== pb) return pa - pb;
+      return b.requestedAt.localeCompare(a.requestedAt);
+    });
+  }, [remedialRequests, filterSubject, filterClass, filterSemester, filterAcademicYear, searchQuery]);
+
+  const remedialStats = useMemo(() => {
+    let pending = 0;
+    let approved = 0;
+    let rejected = 0;
+    let consumed = 0;
+    for (const r of filteredRemedialRequests) {
+      if (r.status === 'pending') pending += 1;
+      else if (r.status === 'approved') approved += 1;
+      else if (r.status === 'rejected') rejected += 1;
+      else if (r.status === 'consumed') consumed += 1;
+    }
+    return {
+      total: filteredRemedialRequests.length,
+      pending,
+      approved,
+      rejected,
+      consumed,
+    };
+  }, [filteredRemedialRequests]);
+
+  const visibleRemedialRequests = useMemo(() => {
+    if (remedialStatusFilter === 'all') return filteredRemedialRequests;
+    return filteredRemedialRequests.filter((r) => r.status === remedialStatusFilter);
+  }, [filteredRemedialRequests, remedialStatusFilter]);
+
+  const pendingRemedialTotal = useMemo(
+    () => remedialRequests.filter((r) => r.status === 'pending').length,
+    [remedialRequests]
+  );
 
   const filteredQuestionAnalysis = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -317,6 +416,82 @@ export function RekapAndAnalysisView({
       await onRefresh();
     } finally {
       setGradingSaving(null);
+    }
+  };
+
+  const handleConfirmDeleteAttempts = async () => {
+    if (!deleteConfirm || deleteConfirm.attemptIds.length === 0) return;
+    setDeletingAttempts(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        deletedCount: number;
+        deletedIds: string[];
+      }>('/api/rekap/delete-attempts', token, {
+        method: 'POST',
+        body: JSON.stringify({ attemptIds: deleteConfirm.attemptIds }),
+      });
+
+      const deletedIds = res.deletedIds?.length ? res.deletedIds : deleteConfirm.attemptIds;
+      onDeletedIds?.(deletedIds);
+
+      const deletedSet = new Set(deletedIds);
+      if (deleteConfirm.closeModalOnDelete) {
+        setSelectedStudentSummary(null);
+        setSelectedAttemptId('');
+      } else if (selectedStudentSummary) {
+        const remaining = selectedStudentSummary.attempts.filter((a) => !deletedSet.has(a.id));
+        if (remaining.length === 0) {
+          setSelectedStudentSummary(null);
+          setSelectedAttemptId('');
+        } else if (deletedSet.has(selectedAttemptId)) {
+          setSelectedAttemptId(remaining[remaining.length - 1]?.id || '');
+        }
+      }
+
+      setDeleteConfirm(null);
+      onNotify?.(
+        'ok',
+        `${res.deletedCount} riwayat hasil asesmen siswa berhasil dihapus permanen.`
+      );
+      await onRefresh();
+    } catch (err) {
+      onNotify?.(
+        'err',
+        err instanceof Error ? err.message : 'Gagal menghapus data rekapan siswa.'
+      );
+    } finally {
+      setDeletingAttempts(false);
+    }
+  };
+
+  const handleConfirmReview = async () => {
+    if (!reviewModal || reviewingRequest) return;
+    setReviewingRequest(true);
+    try {
+      await apiFetch(`/api/remedial-requests/${reviewModal.req.id}/review`, token, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision: reviewModal.decision,
+          reviewNote: reviewNoteInput.trim(),
+        }),
+      });
+      onNotify?.(
+        'ok',
+        reviewModal.decision === 'approve'
+          ? `Permintaan ${reviewModal.req.nextAttemptLabel} untuk ${reviewModal.req.studentName} (${reviewModal.req.subject}) DISETUJUI. Murid kini dapat mengerjakan tes remedial.`
+          : `Permintaan ${reviewModal.req.nextAttemptLabel} untuk ${reviewModal.req.studentName} (${reviewModal.req.subject}) ditolak.`
+      );
+      setReviewModal(null);
+      setReviewNoteInput('');
+      await onRefresh();
+    } catch (err) {
+      onNotify?.(
+        'err',
+        err instanceof Error ? err.message : 'Gagal memproses persetujuan remedial.'
+      );
+    } finally {
+      setReviewingRequest(false);
     }
   };
 
@@ -464,6 +639,21 @@ export function RekapAndAnalysisView({
           }`}
         >
           <History className="h-4 w-4" /> Riwayat Pengerjaan ({attempts.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('remedial')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            subTab === 'remedial' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-700 hover:text-slate-900'
+          }`}
+        >
+          <Send className="h-4 w-4" />
+          <span>Permintaan Remedial ({remedialRequests.length})</span>
+          {pendingRemedialTotal > 0 && (
+            <span className="inline-flex items-center justify-center rounded-md bg-amber-600 px-2 py-0.5 text-xs font-mono font-bold text-white">
+              {pendingRemedialTotal} Baru
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -632,7 +822,7 @@ export function RekapAndAnalysisView({
                           )}
                         </td>
                         <td className="px-4 py-3.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               type="button"
                               onClick={() => {
@@ -663,6 +853,21 @@ export function RekapAndAnalysisView({
                                 <FileText className="h-4 w-4" /> PDF
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteConfirm({
+                                  title: `Hapus Rekapan Nilai: ${s.studentName}`,
+                                  subtitle: `${s.subject} · ${s.className} · Sem ${rowSem} (${rowYear}) — ${s.attempts.length} sesi pengerjaan`,
+                                  attemptIds: s.attempts.map((a) => a.id),
+                                  closeModalOnDelete: true,
+                                })
+                              }
+                              title="Hapus hasil rekapan siswa ini"
+                              className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-3 py-1.5 text-xs sm:text-sm font-semibold text-red-800 hover:bg-red-100 cursor-pointer"
+                            >
+                              <Trash2 className="h-4 w-4" /> Hapus
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -833,18 +1038,34 @@ export function RekapAndAnalysisView({
                           </span>
                         </td>
                         <td className="px-4 py-3.5 text-right">
-                          {matchedSummary && (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {matchedSummary && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedStudentSummary(matchedSummary);
+                                  setSelectedAttemptId(att.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                              >
+                                <Eye className="h-4 w-4" /> Detail
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => {
-                                setSelectedStudentSummary(matchedSummary);
-                                setSelectedAttemptId(att.id);
-                              }}
-                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+                              onClick={() =>
+                                setDeleteConfirm({
+                                  title: `Hapus Riwayat Sesi: ${att.studentName}`,
+                                  subtitle: `${att.attemptLabel} · ${att.subject} · ${att.className} (Sem ${attSem} ${attYear})`,
+                                  attemptIds: [att.id],
+                                })
+                              }
+                              title="Hapus riwayat sesi pengerjaan ini"
+                              className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-3 py-1.5 text-xs sm:text-sm font-semibold text-red-800 hover:bg-red-100 cursor-pointer"
                             >
-                              <Eye className="h-4 w-4" /> Detail
+                              <Trash2 className="h-4 w-4" /> Hapus
                             </button>
-                          )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -853,6 +1074,227 @@ export function RekapAndAnalysisView({
                     <tr>
                       <td colSpan={9} className="px-4 py-10 text-center text-base text-slate-600">
                         Belum ada riwayat pengerjaan siswa pada filter ini.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1C: PERMINTAAN REMEDIAL SISWA (KHUSUS PERSETUJUAN GURU MAPEL) */}
+      {subTab === 'remedial' && (
+        <div className="space-y-4">
+          {currentUserRole === 'admin' ? (
+            <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4 flex items-start gap-3">
+              <ShieldAlert className="h-6 w-6 text-amber-800 shrink-0 mt-0.5" />
+              <div className="space-y-1 text-sm sm:text-base text-amber-950">
+                <p className="font-bold">
+                  Mode Pantau Saja (Khusus Guru Mata Pelajaran)
+                </p>
+                <p>
+                  Admin hanya dapat melihat daftar pengajuan remedial siswa. Murid dapat mengerjakan remedial kembali{' '}
+                  <strong>jika dan hanya jika Guru Mata Pelajaran yang mengampu menyetujui</strong> permintaan tersebut.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border-2 border-[#0B3B8C]/25 bg-blue-50 p-4 flex items-start gap-3">
+              <Send className="h-6 w-6 text-[#0B3B8C] shrink-0 mt-0.5" />
+              <div className="space-y-1 text-sm sm:text-base text-slate-900">
+                <p className="font-bold text-[#0B3B8C]">
+                  Persetujuan Remedial Guru Mata Pelajaran
+                </p>
+                <p className="text-slate-800">
+                  Siswa yang telah menyelesaikan soal sampai akhir dapat mengajukan permintaan remedial. Klik{' '}
+                  <strong>Setujui</strong> agar siswa bisa membuka &amp; mengerjakan tes remedial pada mata pelajaran Anda.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-sm font-semibold text-amber-800">Menunggu Persetujuan</p>
+              <p className="font-mono text-3xl font-bold text-amber-800 mt-1 tabular-nums">
+                {remedialStats.pending}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-sm font-semibold text-emerald-800">Disetujui (Siap Dikerjakan)</p>
+              <p className="font-mono text-3xl font-bold text-emerald-800 mt-1 tabular-nums">
+                {remedialStats.approved}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-sm font-semibold text-red-700">Ditolak</p>
+              <p className="font-mono text-3xl font-bold text-red-700 mt-1 tabular-nums">
+                {remedialStats.rejected}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-sm font-semibold text-sky-800">Sudah Dikerjakan</p>
+              <p className="font-mono text-3xl font-bold text-sky-800 mt-1 tabular-nums">
+                {remedialStats.consumed}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-slate-900">
+                  Daftar Pengajuan Remedial Siswa
+                </h3>
+                <p className="text-sm text-slate-700 mt-0.5">
+                  Menampilkan pengajuan remedial dari siswa yang telah menyelesaikan asesmen hingga akhir.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all' as const, label: `Semua (${remedialStats.total})` },
+                  { id: 'pending' as const, label: `Menunggu (${remedialStats.pending})` },
+                  { id: 'approved' as const, label: `Disetujui (${remedialStats.approved})` },
+                  { id: 'rejected' as const, label: `Ditolak (${remedialStats.rejected})` },
+                  { id: 'consumed' as const, label: `Sudah Dipakai (${remedialStats.consumed})` },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setRemedialStatusFilter(f.id)}
+                    className={`px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition-colors cursor-pointer ${
+                      remedialStatusFilter === f.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm sm:text-base">
+                <thead className="bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-3.5 text-left">Siswa &amp; Kelas</th>
+                    <th className="px-4 py-3.5 text-left">Mata Pelajaran</th>
+                    <th className="px-4 py-3.5 text-left">Tahap &amp; Nilai Terakhir</th>
+                    <th className="px-4 py-3.5 text-left">Alasan / Catatan Siswa</th>
+                    <th className="px-4 py-3.5 text-left">Status Persetujuan</th>
+                    <th className="px-4 py-3.5 text-right">Keputusan Guru Mapel</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleRemedialRequests.map((r) => (
+                    <tr key={r.id} className="hover:bg-slate-50 align-top">
+                      <td className="px-4 py-3.5">
+                        <p className="font-semibold text-slate-900">{r.studentName}</p>
+                        <p className="text-xs sm:text-sm font-mono text-slate-600">
+                          {r.studentUsername} · {r.className} (Absen {r.absentNumber})
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-semibold text-slate-900">{r.subject}</p>
+                        <p className="text-xs sm:text-sm text-slate-600">
+                          Sem {normalizeSemester(r.semester)} · {r.academicYear}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-semibold text-slate-900">{r.nextAttemptLabel}</p>
+                        <p className="text-xs sm:text-sm font-mono text-slate-700">
+                          Nilai sebelumnya: <strong>{r.latestScore.toFixed(1)}</strong>
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 max-w-xs">
+                        <p className="text-sm text-slate-800 whitespace-pre-wrap">
+                          {r.reason || 'Mengajukan perbaikan nilai melalui remedial.'}
+                        </p>
+                        <p className="text-xs text-slate-600 font-mono mt-1">
+                          Diajukan: {new Date(r.requestedAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 space-y-1">
+                        {r.status === 'pending' && (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs sm:text-sm font-bold text-amber-900">
+                            <Clock className="h-3.5 w-3.5" /> Menunggu Guru Mapel
+                          </span>
+                        )}
+                        {r.status === 'approved' && (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs sm:text-sm font-bold text-emerald-900">
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Disetujui Guru
+                          </span>
+                        )}
+                        {r.status === 'rejected' && (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-xs sm:text-sm font-bold text-red-900">
+                            <Ban className="h-3.5 w-3.5" /> Ditolak Guru
+                          </span>
+                        )}
+                        {r.status === 'consumed' && (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs sm:text-sm font-bold text-sky-900">
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Sudah Dikerjakan
+                          </span>
+                        )}
+                        {r.reviewedByTeacherName && (
+                          <p className="text-xs text-slate-700">
+                            Oleh: <strong>{r.reviewedByTeacherName}</strong>
+                          </p>
+                        )}
+                        {r.reviewNote && (
+                          <p className="text-xs text-slate-700 italic">
+                            Catatan: &ldquo;{r.reviewNote}&rdquo;
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        {currentUserRole === 'admin' ? (
+                          <span className="inline-block rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                            Khusus Guru Mapel
+                          </span>
+                        ) : r.status === 'consumed' ? (
+                          <span className="text-xs sm:text-sm font-medium text-slate-600">
+                            Selesai digunakan
+                          </span>
+                        ) : (
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            {(r.status === 'pending' || r.status === 'rejected') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReviewNoteInput(r.reviewNote || '');
+                                  setReviewModal({ req: r, decision: 'approve' });
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                {r.status === 'rejected' ? 'Setujui Ulang' : 'Setujui'}
+                              </button>
+                            )}
+                            {(r.status === 'pending' || r.status === 'approved') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReviewNoteInput(r.reviewNote || '');
+                                  setReviewModal({ req: r, decision: 'reject' });
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs sm:text-sm font-semibold text-red-800 hover:bg-red-100 cursor-pointer"
+                              >
+                                <Ban className="h-4 w-4" />
+                                {r.status === 'approved' ? 'Batalkan' : 'Tolak'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {visibleRemedialRequests.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-base text-slate-600">
+                        Belum ada permintaan remedial siswa pada filter ini.
                       </td>
                     </tr>
                   )}
@@ -1162,6 +1604,19 @@ export function RekapAndAnalysisView({
                   {att.attemptLabel} ({att.score.toFixed(1)})
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() =>
+                  setDeleteConfirm({
+                    title: `Hapus Sesi: ${liveSelectedSummary.studentName}`,
+                    subtitle: `${activeInspectionAttempt.attemptLabel} · ${liveSelectedSummary.subject} · ${liveSelectedSummary.className}`,
+                    attemptIds: [activeInspectionAttempt.id],
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-1.5 text-sm font-semibold text-red-800 hover:bg-red-100 cursor-pointer ml-auto"
+              >
+                <Trash2 className="h-4 w-4" /> Hapus Sesi Ini
+              </button>
             </div>
 
             {/* Attempt Completion Context Banner */}
@@ -1374,6 +1829,145 @@ export function RekapAndAnalysisView({
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* DELETE CONFIRMATION MODAL FOR STUDENT RECAP / ATTEMPTS */}
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="h-11 w-11 rounded-full bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900">
+                  {deleteConfirm.title}
+                </h3>
+                <p className="text-sm sm:text-base font-medium text-slate-700 mt-1">
+                  {deleteConfirm.subtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-sm sm:text-base text-red-950 leading-relaxed">
+              Data nilai, riwayat jawaban, dan log pelanggaran untuk hasil tes ini akan dihapus permanen tanpa menghapus akun siswa. Siswa dapat mengerjakan ulang dari awal jika masih memiliki token aktif.
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={deletingAttempts}
+                onClick={() => setDeleteConfirm(null)}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm sm:text-base font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingAttempts}
+                onClick={handleConfirmDeleteAttempts}
+                className="inline-flex items-center gap-2 rounded-lg bg-red-700 px-4 py-2.5 text-sm sm:text-base font-semibold text-white hover:bg-red-800 cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="h-4 w-4" />
+                {deletingAttempts ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TEACHER REMEDIAL APPROVAL / REJECTION MODAL */}
+      {reviewModal && currentUserRole === 'teacher' && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div
+                className={`h-11 w-11 rounded-full flex items-center justify-center shrink-0 ${
+                  reviewModal.decision === 'approve'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-red-100 text-red-700'
+                }`}
+              >
+                {reviewModal.decision === 'approve' ? (
+                  <CheckCircle2 className="h-5 w-5" />
+                ) : (
+                  <Ban className="h-5 w-5" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900">
+                  {reviewModal.decision === 'approve'
+                    ? `Setujui ${reviewModal.req.nextAttemptLabel}?`
+                    : `Tolak ${reviewModal.req.nextAttemptLabel}?`}
+                </h3>
+                <p className="text-sm sm:text-base font-medium text-slate-700 mt-1">
+                  {reviewModal.req.studentName} · Kelas {reviewModal.req.className} · {reviewModal.req.subject}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-sm sm:text-base space-y-1">
+              <p className="text-slate-700">
+                Nilai sebelumnya: <strong className="font-mono text-slate-900">{reviewModal.req.latestScore.toFixed(1)}</strong>
+              </p>
+              <p className="text-slate-800">
+                Alasan siswa: <span className="italic">&ldquo;{reviewModal.req.reason || '-'}&rdquo;</span>
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                Catatan Guru Mata Pelajaran (Opsional)
+              </label>
+              <textarea
+                rows={3}
+                value={reviewNoteInput}
+                onChange={(e) => setReviewNoteInput(e.target.value)}
+                placeholder={
+                  reviewModal.decision === 'approve'
+                    ? 'cth: Silakan kerjakan remedial dengan teliti...'
+                    : 'cth: Nilai sudah memenuhi KKM / hubungi guru terlebih dahulu...'
+                }
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm sm:text-base text-slate-900 bg-white"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={reviewingRequest}
+                onClick={() => {
+                  setReviewModal(null);
+                  setReviewNoteInput('');
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm sm:text-base font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={reviewingRequest}
+                onClick={handleConfirmReview}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm sm:text-base font-semibold text-white cursor-pointer disabled:opacity-60 ${
+                  reviewModal.decision === 'approve'
+                    ? 'bg-emerald-700 hover:bg-emerald-800'
+                    : 'bg-red-700 hover:bg-red-800'
+                }`}
+              >
+                {reviewModal.decision === 'approve' ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    {reviewingRequest ? 'Menyetujui...' : 'Ya, Setujui Remedial'}
+                  </>
+                ) : (
+                  <>
+                    <Ban className="h-4 w-4" />
+                    {reviewingRequest ? 'Menolak...' : 'Ya, Tolak Permintaan'}
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>

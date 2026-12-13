@@ -16,6 +16,8 @@ import type {
   Question,
   QuestionAnalysisItem,
   QuestionType,
+  RemedialRequest,
+  RemedialRequestStatus,
   SemesterType,
   StudentAnswerRecord,
   SubjectToken,
@@ -168,6 +170,32 @@ const SCHEMA_SQL = `
     question_number INTEGER NOT NULL DEFAULT 1,
     device_type TEXT NOT NULL DEFAULT 'Desktop',
     created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS remedial_requests (
+    id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    student_id TEXT NOT NULL,
+    student_username TEXT NOT NULL,
+    student_name TEXT NOT NULL,
+    class_name TEXT NOT NULL,
+    absent_number TEXT NOT NULL DEFAULT '',
+    teacher_id TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL,
+    semester TEXT NOT NULL DEFAULT 'Ganjil',
+    academic_year TEXT NOT NULL DEFAULT '2026/2027',
+    next_attempt_number INTEGER NOT NULL DEFAULT 2,
+    next_attempt_label TEXT NOT NULL DEFAULT 'Remedial 1',
+    latest_score REAL NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected', 'consumed')),
+    reviewed_by_teacher_id TEXT,
+    reviewed_by_teacher_name TEXT,
+    review_note TEXT NOT NULL DEFAULT '',
+    requested_at TEXT NOT NULL,
+    reviewed_at TEXT,
+    consumed_attempt_id TEXT,
+    FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE
   );
 `;
 
@@ -541,6 +569,38 @@ export function rowToAttempt(row: Record<string, unknown>): ExamAttempt {
     finishedAt: row.finished_at ? String(row.finished_at) : null,
     lastHeartbeatAt: String(row.last_heartbeat_at),
     completionReason,
+  };
+}
+
+export function rowToRemedialRequest(row: Record<string, unknown>): RemedialRequest {
+  const rawStatus = String(row.status || 'pending').trim();
+  const validStatuses = new Set<RemedialRequestStatus>(['pending', 'approved', 'rejected', 'consumed']);
+  const status: RemedialRequestStatus = validStatuses.has(rawStatus as RemedialRequestStatus)
+    ? (rawStatus as RemedialRequestStatus)
+    : 'pending';
+  return {
+    id: String(row.id),
+    attemptId: String(row.attempt_id),
+    studentId: String(row.student_id),
+    studentUsername: String(row.student_username || ''),
+    studentName: String(row.student_name || ''),
+    className: String(row.class_name),
+    absentNumber: String(row.absent_number || ''),
+    teacherId: String(row.teacher_id || ''),
+    subject: String(row.subject),
+    semester: normalizeSemester(row.semester),
+    academicYear: String(row.academic_year || '').trim() || DEFAULT_ACADEMIC_YEAR,
+    nextAttemptNumber: Number(row.next_attempt_number || 2),
+    nextAttemptLabel: String(row.next_attempt_label || 'Remedial 1'),
+    latestScore: Number(row.latest_score || 0),
+    reason: String(row.reason || ''),
+    status,
+    reviewedByTeacherId: row.reviewed_by_teacher_id ? String(row.reviewed_by_teacher_id) : null,
+    reviewedByTeacherName: row.reviewed_by_teacher_name ? String(row.reviewed_by_teacher_name) : null,
+    reviewNote: String(row.review_note || ''),
+    requestedAt: String(row.requested_at || nowIso()),
+    reviewedAt: row.reviewed_at ? String(row.reviewed_at) : null,
+    consumedAttemptId: row.consumed_attempt_id ? String(row.consumed_attempt_id) : null,
   };
 }
 
@@ -1414,6 +1474,7 @@ export function renameClassGlobally(oldName: string, newName: string): {
 
     db.prepare('UPDATE exam_attempts SET class_name = ? WHERE class_name = ?').run(newTrim, oldTrim);
     db.prepare('UPDATE cheat_logs SET class_name = ? WHERE class_name = ?').run(newTrim, oldTrim);
+    db.prepare('UPDATE remedial_requests SET class_name = ? WHERE class_name = ?').run(newTrim, oldTrim);
 
     db.exec('COMMIT');
   } catch (err) {
@@ -1663,6 +1724,7 @@ export function renameSubjectGlobally(oldName: string, newName: string): {
 
     db.prepare('UPDATE exam_attempts SET subject = ? WHERE subject = ?').run(newTrim, oldTrim);
     db.prepare('UPDATE cheat_logs SET subject = ? WHERE subject = ?').run(newTrim, oldTrim);
+    db.prepare('UPDATE remedial_requests SET subject = ? WHERE subject = ?').run(newTrim, oldTrim);
 
     db.exec('COMMIT');
   } catch (err) {
@@ -1967,6 +2029,16 @@ export function buildPortableSnapshot(scope?: {
     cheatLogs = cheatLogs.filter((c) => allowedSubj.has(c.subject) && allowedCls.has(c.className));
   }
 
+  const reqRows = db.prepare('SELECT * FROM remedial_requests ORDER BY requested_at ASC').all() as Array<
+    Record<string, unknown>
+  >;
+  let remedialRequests = reqRows.map(rowToRemedialRequest);
+  if (isTeacher) {
+    remedialRequests = remedialRequests.filter(
+      (r) => allowedSubj.has(r.subject) && allowedCls.has(r.className)
+    );
+  }
+
   return {
     formatVersion: 1,
     exportedAt: nowIso(),
@@ -1980,6 +2052,7 @@ export function buildPortableSnapshot(scope?: {
     questions,
     examAttempts,
     cheatLogs,
+    remedialRequests,
     deletedIds: isTeacher ? [] : Array.from(getDeletedSeedIds()),
   };
 }
@@ -2313,6 +2386,26 @@ export function mergeSnapshotIntoDb(
       }
     }
 
+    const rawRemedialReqs = Array.isArray(snapshot.remedialRequests) ? snapshot.remedialRequests : [];
+    for (const r of rawRemedialReqs) {
+      if (!r || !r.id || !r.attemptId || !r.studentId || !r.subject || !r.className) continue;
+      if (deletedSet.has(String(r.id)) || deletedSet.has(String(r.attemptId)) || deletedSet.has(String(r.studentId))) {
+        continue;
+      }
+      if (isTeacher && (!allowedSubj.has(String(r.subject)) || !allowedCls.has(String(r.className)))) continue;
+      const stu = db.prepare('SELECT id FROM users WHERE id = ?').get(String(r.studentId)) as
+        | { id: string }
+        | undefined;
+      if (!stu) continue;
+
+      const existing = db.prepare('SELECT id FROM remedial_requests WHERE id = ?').get(String(r.id)) as
+        | { id: string }
+        | undefined;
+      if (!existing) {
+        upsertRemedialRequestRow(r);
+      }
+    }
+
     db.exec('COMMIT');
 
     if (!respectLocalDeletes) {
@@ -2322,6 +2415,7 @@ export function mergeSnapshotIntoDb(
       for (const t of rawTokens) if (t?.id && currentDeleted.delete(String(t.id))) changed = true;
       for (const q of rawQuestions) if (q?.id && currentDeleted.delete(String(q.id))) changed = true;
       for (const a of rawAttempts) if (a?.id && currentDeleted.delete(String(a.id))) changed = true;
+      for (const r of rawRemedialReqs) if (r?.id && currentDeleted.delete(String(r.id))) changed = true;
       if (changed) saveDeletedSeedIds(currentDeleted);
     }
   } catch (err) {
@@ -2565,6 +2659,74 @@ function upsertExamAttemptRow(a: ExamAttempt, resolveTid: (cand: string) => stri
   );
 }
 
+function remedialStatusPriority(status: RemedialRequestStatus): number {
+  if (status === 'consumed') return 4;
+  if (status === 'approved' || status === 'rejected') return 3;
+  return 1;
+}
+
+function mergeRemedialRequestRecords(localReq: RemedialRequest, remoteReq: RemedialRequest): RemedialRequest {
+  const lPri = remedialStatusPriority(localReq.status);
+  const rPri = remedialStatusPriority(remoteReq.status);
+  if (lPri !== rPri) {
+    return lPri > rPri ? localReq : remoteReq;
+  }
+  const lTime = new Date(localReq.reviewedAt || localReq.requestedAt || 0).getTime() || 0;
+  const rTime = new Date(remoteReq.reviewedAt || remoteReq.requestedAt || 0).getTime() || 0;
+  return lTime >= rTime ? localReq : remoteReq;
+}
+
+function upsertRemedialRequestRow(r: RemedialRequest) {
+  const rSem = normalizeSemester(r.semester);
+  const rAy = String(r.academicYear || '').trim() || DEFAULT_ACADEMIC_YEAR;
+  db.prepare(
+    `INSERT INTO remedial_requests (
+      id, attempt_id, student_id, student_username, student_name, class_name, absent_number,
+      teacher_id, subject, semester, academic_year, next_attempt_number, next_attempt_label,
+      latest_score, reason, status, reviewed_by_teacher_id, reviewed_by_teacher_name, review_note,
+      requested_at, reviewed_at, consumed_attempt_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      class_name = excluded.class_name,
+      absent_number = excluded.absent_number,
+      teacher_id = excluded.teacher_id,
+      subject = excluded.subject,
+      semester = excluded.semester,
+      academic_year = excluded.academic_year,
+      latest_score = excluded.latest_score,
+      reason = excluded.reason,
+      status = excluded.status,
+      reviewed_by_teacher_id = excluded.reviewed_by_teacher_id,
+      reviewed_by_teacher_name = excluded.reviewed_by_teacher_name,
+      review_note = excluded.review_note,
+      reviewed_at = excluded.reviewed_at,
+      consumed_attempt_id = excluded.consumed_attempt_id`
+  ).run(
+    String(r.id),
+    String(r.attemptId),
+    String(r.studentId),
+    String(r.studentUsername || ''),
+    String(r.studentName || ''),
+    String(r.className),
+    String(r.absentNumber || ''),
+    String(r.teacherId || ''),
+    String(r.subject),
+    rSem,
+    rAy,
+    Number(r.nextAttemptNumber || 2),
+    String(r.nextAttemptLabel || getAttemptLabel(Number(r.nextAttemptNumber || 2))),
+    Number(r.latestScore || 0),
+    String(r.reason || ''),
+    String(r.status || 'pending'),
+    r.reviewedByTeacherId ? String(r.reviewedByTeacherId) : null,
+    r.reviewedByTeacherName ? String(r.reviewedByTeacherName) : null,
+    String(r.reviewNote || ''),
+    String(r.requestedAt || nowIso()),
+    r.reviewedAt ? String(r.reviewedAt) : null,
+    r.consumedAttemptId ? String(r.consumedAttemptId) : null
+  );
+}
+
 export function mergeRemoteIntoLocalPreservingActive(payload: RemotePersistentStatePayload) {
   const snap = payload.snapshot;
   if (!snap || typeof snap !== 'object') return;
@@ -2589,6 +2751,11 @@ export function mergeRemoteIntoLocalPreservingActive(payload: RemotePersistentSt
   try {
     for (const delId of mergedDeleted) {
       if (!delId) continue;
+      db.prepare('DELETE FROM remedial_requests WHERE id = ? OR attempt_id = ? OR student_id = ?').run(
+        delId,
+        delId,
+        delId
+      );
       db.prepare('DELETE FROM cheat_logs WHERE attempt_id = ? OR student_id = ?').run(delId, delId);
       db.prepare('DELETE FROM exam_attempts WHERE id = ? OR student_id = ?').run(delId, delId);
       db.prepare('DELETE FROM tokens WHERE id = ?').run(delId);
@@ -2729,6 +2896,30 @@ export function mergeRemoteIntoLocalPreservingActive(payload: RemotePersistentSt
       );
     }
 
+    const localReqsById = new Map<string, RemedialRequest>();
+    const existingReqRows = db.prepare('SELECT * FROM remedial_requests').all() as Array<Record<string, unknown>>;
+    for (const r of existingReqRows) {
+      const reqObj = rowToRemedialRequest(r);
+      localReqsById.set(reqObj.id, reqObj);
+    }
+    for (const remoteReq of Array.isArray(snap.remedialRequests) ? snap.remedialRequests : []) {
+      if (!remoteReq || !remoteReq.id || !remoteReq.attemptId || !remoteReq.studentId) continue;
+      if (
+        mergedDeleted.has(String(remoteReq.id)) ||
+        mergedDeleted.has(String(remoteReq.attemptId)) ||
+        mergedDeleted.has(String(remoteReq.studentId))
+      ) {
+        continue;
+      }
+      const stu = db.prepare('SELECT id FROM users WHERE id = ?').get(String(remoteReq.studentId)) as
+        | { id: string }
+        | undefined;
+      if (!stu) continue;
+      const localReq = localReqsById.get(String(remoteReq.id));
+      const merged = localReq ? mergeRemedialRequestRecords(localReq, remoteReq) : remoteReq;
+      upsertRemedialRequestRow(merged);
+    }
+
     if (Array.isArray(snap.classes)) {
       const mergedCls = Array.from(new Set([...getClassList(), ...snap.classes.map(String)])).filter(
         (c) => !mergedDeletedClasses.has(c)
@@ -2800,9 +2991,13 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
     db.prepare('SELECT * FROM exam_attempts').all() as Array<Record<string, unknown>>
   ).map(rowToAttempt);
   const localCheatLogs = db.prepare('SELECT * FROM cheat_logs').all() as Array<Record<string, unknown>>;
+  const localRemedialReqs = (
+    db.prepare('SELECT * FROM remedial_requests').all() as Array<Record<string, unknown>>
+  ).map(rowToRemedialRequest);
 
   db.exec('BEGIN');
   try {
+    db.exec('DELETE FROM remedial_requests');
     db.exec('DELETE FROM cheat_logs');
     db.exec('DELETE FROM exam_attempts');
     db.exec('DELETE FROM tokens');
@@ -2987,6 +3182,39 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
           String(lc.created_at || nowIso())
         );
       }
+    }
+
+    const mergedReqsById = new Map<string, RemedialRequest>();
+    for (const r of Array.isArray(snap.remedialRequests) ? snap.remedialRequests : []) {
+      if (!r || !r.id || !r.attemptId || !r.studentId) continue;
+      if (
+        remoteDeletedSet.has(String(r.id)) ||
+        remoteDeletedSet.has(String(r.attemptId)) ||
+        remoteDeletedSet.has(String(r.studentId))
+      ) {
+        continue;
+      }
+      mergedReqsById.set(String(r.id), r);
+    }
+    for (const localReq of localRemedialReqs) {
+      if (
+        remoteDeletedSet.has(localReq.id) ||
+        remoteDeletedSet.has(localReq.attemptId) ||
+        remoteDeletedSet.has(localReq.studentId)
+      ) {
+        continue;
+      }
+      const remoteMatch = mergedReqsById.get(localReq.id);
+      if (remoteMatch) {
+        mergedReqsById.set(localReq.id, mergeRemedialRequestRecords(localReq, remoteMatch));
+      }
+    }
+    for (const r of mergedReqsById.values()) {
+      const stu = db.prepare('SELECT id FROM users WHERE id = ?').get(String(r.studentId)) as
+        | { id: string }
+        | undefined;
+      if (!stu) continue;
+      upsertRemedialRequestRow(r);
     }
 
     if (Array.isArray(snap.classes)) saveClassList(snap.classes);

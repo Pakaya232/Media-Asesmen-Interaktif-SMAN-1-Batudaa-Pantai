@@ -44,6 +44,7 @@ import type {
   PortableDatabaseSnapshot,
   Question,
   QuestionAnalysisItem,
+  RemedialRequest,
   SemesterType,
   SubjectToken,
   SyncDiagnosticIssue,
@@ -125,13 +126,19 @@ export function StaffDashboard({
     questionAnalysis: QuestionAnalysisItem[];
     questions: Question[];
     cheatLogs: CheatLogEntry[];
+    remedialRequests?: RemedialRequest[];
   }>({
     summaries: [],
     attempts: [],
     questionAnalysis: [],
     questions: [],
     cheatLogs: [],
+    remedialRequests: [],
   });
+  const [rekapRequestedSubTab, setRekapRequestedSubTab] = useState<{
+    tab: 'scores' | 'history' | 'remedial' | 'items' | 'cheats' | 'sheet';
+    seq: number;
+  } | null>(null);
   const [diagnostics, setDiagnostics] = useState<{
     healthy: boolean;
     issues: SyncDiagnosticIssue[];
@@ -334,6 +341,7 @@ export function StaffDashboard({
           questionAnalysis: QuestionAnalysisItem[];
           questions: Question[];
           cheatLogs: CheatLogEntry[];
+          remedialRequests?: RemedialRequest[];
         };
         diagnostics: { healthy: boolean; issues: SyncDiagnosticIssue[] };
         dbMeta: DbInstanceMeta;
@@ -539,6 +547,7 @@ export function StaffDashboard({
         questionAnalysis: QuestionAnalysisItem[];
         questions: Question[];
         cheatLogs: CheatLogEntry[];
+        remedialRequests?: RemedialRequest[];
       }>('/api/rekap', token);
       if (seq !== rekapReqSeqRef.current) return;
       setRekapData(rekapRes);
@@ -584,7 +593,7 @@ export function StaffDashboard({
     if (ev.type === 'monitor:update') {
       scheduleMonitorRefresh();
     } else if (ev.type === 'sync:updated') {
-      if (ev.area === 'rekap') {
+      if (ev.area === 'rekap' || ev.area === 'remedial') {
         refreshRekapOnly();
         scheduleMonitorRefresh();
       } else {
@@ -661,6 +670,7 @@ export function StaffDashboard({
             questionAnalysis: QuestionAnalysisItem[];
             questions: Question[];
             cheatLogs: CheatLogEntry[];
+            remedialRequests?: RemedialRequest[];
           }>('/api/rekap', token),
         ]);
         setMonitorStudents(monRes.students);
@@ -892,6 +902,11 @@ export function StaffDashboard({
       return true;
     });
   }, [rekapData.summaries, rekapFilterSubject, rekapFilterClass]);
+
+  const pendingRemedialCount = useMemo(
+    () => (rekapData.remedialRequests || []).filter((r) => r.status === 'pending').length,
+    [rekapData.remedialRequests]
+  );
 
   const openNewUserModal = async (role: 'teacher' | 'student') => {
     const defaultSubject = availableSubjects[0] || DEFAULT_SUBJECTS[0];
@@ -1402,10 +1417,20 @@ export function StaffDashboard({
                       diagnostics.issues.length > 0 && (
                         <span className="hidden lg:block absolute -top-1 -right-1 h-2 w-2 rounded-full bg-amber-500" />
                       )}
+                    {sidebarCollapsed &&
+                      item.id === 'rekap' &&
+                      pendingRemedialCount > 0 && (
+                        <span className="hidden lg:block absolute -top-1 -right-1 h-2 w-2 rounded-full bg-amber-500" />
+                      )}
                   </span>
-                  <span className={`truncate whitespace-nowrap ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+                  <span className={`truncate whitespace-nowrap flex-1 text-left ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
                     {item.label}
                   </span>
+                  {!sidebarCollapsed && item.id === 'rekap' && pendingRemedialCount > 0 && (
+                    <span className="inline-flex items-center justify-center rounded-md bg-amber-500 px-2 py-0.5 text-xs font-mono font-bold text-slate-950 shrink-0">
+                      {pendingRemedialCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1597,7 +1622,7 @@ export function StaffDashboard({
 
       {/* Teacher Scope Info Banner */}
       {!isAdmin && (
-        <div className="max-w-7xl mx-auto w-full px-6 pt-4">
+        <div className="max-w-7xl mx-auto w-full px-6 pt-4 space-y-3">
           <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="font-bold text-slate-900">Ruang Lingkup Tugas (Sinkron Admin):</span>
@@ -1622,6 +1647,29 @@ export function StaffDashboard({
               </button>
             </div>
           </div>
+
+          {pendingRemedialCount > 0 && (
+            <div className="rounded-xl border-2 border-amber-400 bg-amber-50 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div className="space-y-0.5">
+                <p className="text-sm sm:text-base font-bold text-amber-950">
+                  Ada {pendingRemedialCount} Permintaan Remedial Siswa Menunggu Persetujuan Anda
+                </p>
+                <p className="text-xs sm:text-sm text-amber-900">
+                  Murid tidak dapat mengerjakan tes remedial sebelum Anda (Guru Mata Pelajaran) menyetujuinya.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRekapRequestedSubTab({ tab: 'remedial', seq: Date.now() });
+                  setActiveTab('rekap');
+                }}
+                className="inline-flex items-center gap-2 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 shrink-0 cursor-pointer"
+              >
+                Tinjau Permintaan Remedial
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -3406,6 +3454,7 @@ export function StaffDashboard({
         {activeTab === 'rekap' && (
           <RekapAndAnalysisView
             token={token}
+            currentUserRole={currentUser.role === 'teacher' ? 'teacher' : 'admin'}
             summaries={filteredSummaries}
             attempts={rekapData.attempts}
             questionAnalysis={rekapData.questionAnalysis}
@@ -3414,6 +3463,7 @@ export function StaffDashboard({
             students={students}
             tokens={tokens}
             cheatLogs={rekapData.cheatLogs}
+            remedialRequests={rekapData.remedialRequests || []}
             subjects={availableSubjects}
             classes={availableClasses}
             filterSubject={rekapFilterSubject}
@@ -3425,7 +3475,14 @@ export function StaffDashboard({
             onFilterSemesterChange={setRekapFilterSemester}
             onFilterAcademicYearChange={setRekapFilterAcademicYear}
             assessmentSettings={settings}
+            requestedSubTab={rekapRequestedSubTab}
             onRefresh={loadAllData}
+            onDeletedIds={(ids) => {
+              for (const id of ids) {
+                if (id) deletedIdsSessionRef.current.add(id);
+              }
+            }}
+            onNotify={showToast}
           />
         )}
 

@@ -12,7 +12,9 @@ import {
   LayoutGrid,
   Lock,
   LogOut,
+  RefreshCw,
   RotateCcw,
+  Send,
   ShieldAlert,
   Wifi,
   X,
@@ -25,6 +27,7 @@ import type {
   QuestionChartConfig,
   QuestionOption,
   QuestionType,
+  RemedialRequest,
   SemesterType,
   StudentAnswerRecord,
   UserAccount,
@@ -125,6 +128,15 @@ export function StudentAssessmentPortal({
   const [attempt, setAttempt] = useState<ExamAttempt | null>(null);
   const [allAttempts, setAllAttempts] = useState<ExamAttempt[]>([]);
   const [completedGroups, setCompletedGroups] = useState<CompletedSubjectGroup[]>([]);
+  const [remedialRequests, setRemedialRequests] = useState<RemedialRequest[]>([]);
+  const [remedialRequestModalOpen, setRemedialRequestModalOpen] = useState(false);
+  const [remedialReasonInput, setRemedialReasonInput] = useState('');
+  const [submittingRemedialRequest, setSubmittingRemedialRequest] = useState(false);
+  const [refreshingRemedialStatus, setRefreshingRemedialStatus] = useState(false);
+  const [remedialFeedbackMsg, setRemedialFeedbackMsg] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
   const [questions, setQuestions] = useState<StudentQuestionView[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, StudentAnswerRecord>>({});
@@ -191,8 +203,35 @@ export function StudentAssessmentPortal({
   remainingSecRef.current = remainingTestSec;
   indexRef.current = currentIndex;
   isOnlineRef.current = isOnline;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
 
-  // Keep WebSocket connected for real-time online presence & period updates
+  const refreshStudentRemedialStatus = useCallback(async () => {
+    if (phaseRef.current === 'exam') return;
+    setRefreshingRemedialStatus(true);
+    try {
+      const res = await apiFetch<{
+        completedGroups?: CompletedSubjectGroup[];
+        remedialRequests?: RemedialRequest[];
+        settings?: AssessmentSettings;
+      }>('/api/exam/active', token);
+      if (Array.isArray(res.completedGroups)) {
+        setCompletedGroups(res.completedGroups);
+      }
+      if (Array.isArray(res.remedialRequests)) {
+        setRemedialRequests(res.remedialRequests);
+      }
+      if (res.settings && onSettingsUpdatedRef.current) {
+        onSettingsUpdatedRef.current(res.settings);
+      }
+    } catch {
+      // ignore transient error
+    } finally {
+      setRefreshingRemedialStatus(false);
+    }
+  }, [token]);
+
+  // Keep WebSocket connected for real-time online presence, remedial approval & period updates
   useRealtimeWebSocket(token, (evt) => {
     if (evt.type === 'sync:updated' && evt.area === 'settings') {
       apiFetch<{ settings: AssessmentSettings }>('/api/settings/public', null)
@@ -204,6 +243,8 @@ export function StudentAssessmentPortal({
         .catch(() => {
           // ignore
         });
+    } else if (evt.type === 'sync:updated' && (evt.area === 'remedial' || evt.area === 'rekap')) {
+      void refreshStudentRemedialStatus();
     }
   });
 
@@ -245,6 +286,7 @@ export function StudentAssessmentPortal({
       attempt?: ExamAttempt;
       allAttempts?: ExamAttempt[];
       completedGroups?: CompletedSubjectGroup[];
+      remedialRequests?: RemedialRequest[];
       questions?: StudentQuestionView[];
     }) => {
       // Always clear stale blur/modals whenever transitioning into exam or result state
@@ -253,6 +295,7 @@ export function StudentAssessmentPortal({
       setNavigationNotice('');
       setNetworkSafeNotice('');
       setQuestionNavOpen(false);
+      setRemedialRequestModalOpen(false);
       wifiSetupUntilRef.current = 0;
       setWifiSetupRemainingSec(0);
       setWifiSetupUsesCount(0);
@@ -260,6 +303,9 @@ export function StudentAssessmentPortal({
 
       if (Array.isArray(res.completedGroups)) {
         setCompletedGroups(res.completedGroups);
+      }
+      if (Array.isArray(res.remedialRequests)) {
+        setRemedialRequests(res.remedialRequests);
       }
 
       if (!res.attempt || !res.questions) {
@@ -341,6 +387,7 @@ export function StudentAssessmentPortal({
             attempt?: ExamAttempt;
             allAttempts?: ExamAttempt[];
             completedGroups?: CompletedSubjectGroup[];
+            remedialRequests?: RemedialRequest[];
             questions?: StudentQuestionView[];
             availableClasses?: string[];
             settings?: AssessmentSettings;
@@ -363,6 +410,9 @@ export function StudentAssessmentPortal({
 
         if (Array.isArray(res.completedGroups)) {
           setCompletedGroups(res.completedGroups);
+        }
+        if (Array.isArray(res.remedialRequests)) {
+          setRemedialRequests(res.remedialRequests);
         }
 
         if (res.mode === 'none') {
@@ -420,6 +470,7 @@ export function StudentAssessmentPortal({
         attempt: ExamAttempt;
         allAttempts: ExamAttempt[];
         completedGroups?: CompletedSubjectGroup[];
+        remedialRequests?: RemedialRequest[];
         questions: StudentQuestionView[];
       }>('/api/exam/enter', token, {
         method: 'POST',
@@ -474,6 +525,7 @@ export function StudentAssessmentPortal({
           attempt?: ExamAttempt;
           allAttempts?: ExamAttempt[];
           completedGroups?: CompletedSubjectGroup[];
+          remedialRequests?: RemedialRequest[];
           questions?: StudentQuestionView[];
         }>('/api/exam/save-progress', token, {
           method: 'POST',
@@ -495,6 +547,7 @@ export function StudentAssessmentPortal({
             attempt: res.attempt,
             allAttempts: res.allAttempts,
             completedGroups: res.completedGroups,
+            remedialRequests: res.remedialRequests,
             questions: res.questions || questions,
           });
         }
@@ -1135,30 +1188,81 @@ export function StudentAssessmentPortal({
     syncProgressToServer(nextAnswers, currentIndex);
   };
 
-  const handleStartRemedial = async (targetSubject?: string, targetClass?: string) => {
+  const handleStartRemedial = async (
+    targetSubject?: string,
+    targetClass?: string,
+    targetSemester?: SemesterType,
+    targetAcademicYear?: string
+  ) => {
     const subj = targetSubject || attempt?.subject;
     const cls = targetClass || attempt?.className;
     if (!subj || !cls) return;
     setWindowBlurred(false);
     setEntryError('');
+    setRemedialFeedbackMsg(null);
     try {
       const res = await apiFetch<{
         mode: string;
         attempt: ExamAttempt;
         allAttempts: ExamAttempt[];
         completedGroups?: CompletedSubjectGroup[];
+        remedialRequests?: RemedialRequest[];
         questions: StudentQuestionView[];
       }>('/api/exam/remedial', token, {
         method: 'POST',
         body: JSON.stringify({
           subject: subj,
           className: cls,
+          semester: targetSemester || attempt?.semester || activeSemester,
+          academicYear: targetAcademicYear || attempt?.academicYear || activeAcademicYear,
           deviceType,
         }),
       });
       hydrateExamState(res);
     } catch (err) {
-      setNavigationNotice(err instanceof Error ? err.message : 'Gagal memulai remedial.');
+      const msg = err instanceof Error ? err.message : 'Gagal memulai remedial.';
+      setNavigationNotice(msg);
+      setRemedialFeedbackMsg({ type: 'err', text: msg });
+    }
+  };
+
+  const handleSubmitRemedialRequest = async (targetAttempt: ExamAttempt) => {
+    setSubmittingRemedialRequest(true);
+    setRemedialFeedbackMsg(null);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        alreadyPending?: boolean;
+        request: RemedialRequest;
+        remedialRequests: RemedialRequest[];
+      }>('/api/exam/request-remedial', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          subject: targetAttempt.subject,
+          className: targetAttempt.className,
+          semester: targetAttempt.semester || activeSemester,
+          academicYear: targetAttempt.academicYear || activeAcademicYear,
+          reason: remedialReasonInput.trim(),
+        }),
+      });
+      if (Array.isArray(res.remedialRequests)) {
+        setRemedialRequests(res.remedialRequests);
+      }
+      setRemedialReasonInput('');
+      setRemedialRequestModalOpen(false);
+      setRemedialFeedbackMsg({
+        type: 'ok',
+        text: res.alreadyPending
+          ? 'Permintaan remedial Anda sudah tercatat dan sedang menunggu persetujuan Guru Mata Pelajaran.'
+          : 'Permintaan remedial berhasil dikirim! Tunggu persetujuan dari Guru Mata Pelajaran sebelum mengerjakan ulang.',
+      });
+    } catch (err) {
+      setRemedialFeedbackMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengirim permintaan remedial.',
+      });
+    } finally {
+      setSubmittingRemedialRequest(false);
     }
   };
 
@@ -1785,6 +1889,150 @@ export function StudentAssessmentPortal({
                       <LogOut className="h-4 w-4" /> Kembali ke Halaman Login
                     </button>
                   </div>
+
+                  {/* PERMINTAAN & PERSETUJUAN REMEDIAL (WAJIB DISETUJUI GURU MAPEL, BUKAN ADMIN) */}
+                  {(() => {
+                    const matchedReq =
+                      remedialRequests.find((r) => r.attemptId === latestAttempt.id) || null;
+                    const nextRemNumber = latestAttempt.attemptNumber;
+                    const canStillRemedial = latestAttempt.attemptNumber < 4;
+
+                    return (
+                      <div className="rounded-xl border-2 border-slate-200 bg-slate-50 p-4 sm:p-5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="font-display text-base sm:text-lg font-bold text-[#0B3B8C]">
+                              Pengajuan Remedial Mata Pelajaran ({latestAttempt.subject})
+                            </h3>
+                            <p className="text-sm text-slate-700 mt-0.5">
+                              Siswa yang telah menyelesaikan soal sampai akhir dapat mengajukan remedial. Remedial hanya dapat dikerjakan jika disetujui oleh <strong>Guru Mata Pelajaran</strong> (bukan Admin).
+                            </p>
+                          </div>
+                          {canStillRemedial && (
+                            <button
+                              type="button"
+                              disabled={refreshingRemedialStatus}
+                              onClick={() => void refreshStudentRemedialStatus()}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer disabled:opacity-60"
+                            >
+                              <RefreshCw className={`h-4 w-4 ${refreshingRemedialStatus ? 'animate-spin' : ''}`} />
+                              Periksa Status
+                            </button>
+                          )}
+                        </div>
+
+                        {remedialFeedbackMsg && (
+                          <div
+                            className={`rounded-lg border px-4 py-3 text-sm font-semibold ${
+                              remedialFeedbackMsg.type === 'ok'
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                                : 'border-red-300 bg-red-50 text-red-950'
+                            }`}
+                          >
+                            {remedialFeedbackMsg.text}
+                          </div>
+                        )}
+
+                        {!canStillRemedial ? (
+                          <div className="rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700">
+                            Batas maksimal kesempatan Remedial (Remedial 1, 2, dan 3) untuk mata pelajaran ini telah tercapai.
+                          </div>
+                        ) : matchedReq?.status === 'approved' ? (
+                          <div className="rounded-xl border-2 border-emerald-400 bg-emerald-50 p-4 space-y-3">
+                            <div className="flex items-start gap-3">
+                              <CheckCircle2 className="h-6 w-6 text-emerald-700 shrink-0 mt-0.5" />
+                              <div className="space-y-1">
+                                <p className="text-base font-bold text-emerald-950">
+                                  Permintaan {matchedReq.nextAttemptLabel} Disetujui oleh Guru Mata Pelajaran
+                                </p>
+                                <p className="text-sm text-emerald-900">
+                                  Disetujui oleh: <strong>{matchedReq.reviewedByTeacherName || 'Guru Mata Pelajaran'}</strong>
+                                  {matchedReq.reviewedAt
+                                    ? ` · ${new Date(matchedReq.reviewedAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}`
+                                    : ''}
+                                </p>
+                                {matchedReq.reviewNote && (
+                                  <p className="text-sm text-emerald-950 bg-white/70 border border-emerald-200 rounded-lg px-3 py-2 mt-1">
+                                    Catatan Guru: {matchedReq.reviewNote}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleStartRemedial(
+                                    latestAttempt.subject,
+                                    latestAttempt.className,
+                                    resultSemester,
+                                    resultAcademicYear
+                                  )
+                                }
+                                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-5 py-3 text-sm sm:text-base font-bold text-white cursor-pointer shadow-xs"
+                              >
+                                <RotateCcw className="h-5 w-5" /> Mulai Kerjakan Remedial {nextRemNumber} Sekarang
+                              </button>
+                            </div>
+                          </div>
+                        ) : matchedReq?.status === 'pending' ? (
+                          <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-start gap-3">
+                              <Clock className="h-6 w-6 text-amber-700 shrink-0 mt-0.5" />
+                              <div className="space-y-1">
+                                <p className="text-base font-bold text-amber-950">
+                                  Menunggu Persetujuan Guru Mata Pelajaran ({matchedReq.nextAttemptLabel})
+                                </p>
+                                <p className="text-sm text-amber-900">
+                                  Diajukan pada{' '}
+                                  {new Date(matchedReq.requestedAt).toLocaleString('id-ID', {
+                                    dateStyle: 'short',
+                                    timeStyle: 'short',
+                                  })}
+                                  {matchedReq.reason ? ` · Alasan: "${matchedReq.reason}"` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <span className="inline-flex items-center rounded-lg bg-amber-200/80 border border-amber-400 px-3 py-1.5 text-xs sm:text-sm font-bold text-amber-950 shrink-0">
+                              Status: Menunggu Guru Mapel
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {matchedReq?.status === 'rejected' && (
+                              <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-950 space-y-1">
+                                <p className="font-bold">
+                                  Permintaan {matchedReq.nextAttemptLabel} Sebelumnya Ditolak oleh Guru Mata Pelajaran (
+                                  {matchedReq.reviewedByTeacherName || 'Guru Mapel'})
+                                </p>
+                                {matchedReq.reviewNote && (
+                                  <p>Catatan Guru: {matchedReq.reviewNote}</p>
+                                )}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <p className="text-sm text-slate-700">
+                                Status saat ini: <strong>{latestAttempt.attemptLabel}</strong> (Skor:{' '}
+                                <span className="font-mono font-bold">{latestAttempt.score.toFixed(1)}</span>) · Kesempatan berikutnya:{' '}
+                                <strong>Remedial {nextRemNumber}</strong>
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRemedialFeedbackMsg(null);
+                                  setRemedialReasonInput('');
+                                  setRemedialRequestModalOpen(true);
+                                }}
+                                className="inline-flex items-center gap-2 rounded-lg bg-amber-600 hover:bg-amber-700 px-5 py-2.5 text-sm sm:text-base font-bold text-white cursor-pointer"
+                              >
+                                <Send className="h-4 w-4" /> Ajukan Permintaan Remedial {nextRemNumber}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* SECTION A: MULTI-SUBJECT ACADEMIC TRANSCRIPT */}
@@ -2018,6 +2266,71 @@ export function StudentAssessmentPortal({
             </button>
           </div>
         </main>
+
+        {/* MODAL AJUKAN PERMINTAAN REMEDIAL KE GURU MATA PELAJARAN */}
+        {remedialRequestModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-xl">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-lg sm:text-xl font-bold text-[#0B3B8C]">
+                    Ajukan Permintaan Remedial {latestAttempt.attemptNumber}
+                  </h3>
+                  <p className="text-sm text-slate-700 mt-1">
+                    {latestAttempt.subject} · Kelas {latestAttempt.className} · Skor Saat Ini:{' '}
+                    <strong className="font-mono">{latestAttempt.score.toFixed(1)}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={submittingRemedialRequest}
+                  onClick={() => setRemedialRequestModalOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5 text-sm text-blue-950 leading-relaxed">
+                Permintaan ini hanya dapat disetujui oleh <strong>Guru Mata Pelajaran {latestAttempt.subject}</strong> (bukan Admin). Setelah disetujui Guru, tombol <strong>Mulai Kerjakan Remedial</strong> akan langsung terbuka.
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-slate-800 mb-1.5">
+                  Alasan / Catatan untuk Guru Mata Pelajaran (Opsional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={remedialReasonInput}
+                  onChange={(e) => setRemedialReasonInput(e.target.value)}
+                  maxLength={400}
+                  placeholder="Contoh: Ingin memperbaiki nilai karena kurang teliti saat mengerjakan soal..."
+                  className="w-full rounded-lg border-2 border-slate-300 px-3.5 py-2.5 text-sm sm:text-base text-slate-900 focus:border-[#0B3B8C] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={submittingRemedialRequest}
+                  onClick={() => setRemedialRequestModalOpen(false)}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingRemedialRequest}
+                  onClick={() => void handleSubmitRemedialRequest(latestAttempt)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#0B3B8C] hover:bg-[#0052CC] px-5 py-2.5 text-sm font-bold text-white cursor-pointer disabled:opacity-60"
+                >
+                  <Send className="h-4 w-4" />
+                  {submittingRemedialRequest ? 'Mengirim...' : 'Kirim Permintaan ke Guru Mapel'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

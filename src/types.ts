@@ -146,6 +146,33 @@ export interface ExamAttempt {
   completionReason?: 'normal' | 'timeout' | 'teacher_finish' | 'cheat' | 'teacher_kick';
 }
 
+export type RemedialRequestStatus = 'pending' | 'approved' | 'rejected' | 'consumed';
+
+export interface RemedialRequest {
+  id: string;
+  attemptId: string;
+  studentId: string;
+  studentUsername: string;
+  studentName: string;
+  className: string;
+  absentNumber: string;
+  teacherId: string;
+  subject: string;
+  semester: SemesterType;
+  academicYear: string;
+  nextAttemptNumber: number;
+  nextAttemptLabel: string;
+  latestScore: number;
+  reason: string;
+  status: RemedialRequestStatus;
+  reviewedByTeacherId?: string | null;
+  reviewedByTeacherName?: string | null;
+  reviewNote?: string;
+  requestedAt: string;
+  reviewedAt?: string | null;
+  consumedAttemptId?: string | null;
+}
+
 export interface CheatLogEntry {
   id: string;
   attemptId: string;
@@ -235,6 +262,7 @@ export interface PortableDatabaseSnapshot {
   questions: Question[];
   examAttempts: ExamAttempt[];
   cheatLogs: CheatLogEntry[];
+  remedialRequests?: RemedialRequest[];
   deletedIds?: string[];
 }
 

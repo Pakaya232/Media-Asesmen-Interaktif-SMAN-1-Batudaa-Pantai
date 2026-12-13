@@ -44,6 +44,7 @@ import {
   renameSubjectGlobally,
   rowToAttempt,
   rowToQuestion,
+  rowToRemedialRequest,
   rowToToken,
   rowToUser,
   sanitizeQuestionForStudent,
@@ -61,7 +62,14 @@ import {
   hasRemotePersistentStore,
   saveRemoteSession,
 } from './server/remoteSync.js';
-import type { ExamAttempt, Question, SemesterType, StudentAnswerRecord, UserAccount } from './src/types.js';
+import type {
+  ExamAttempt,
+  Question,
+  RemedialRequest,
+  SemesterType,
+  StudentAnswerRecord,
+  UserAccount,
+} from './src/types.js';
 import {
   DEFAULT_ACADEMIC_YEAR,
   DEFAULT_QUESTION_DURATION,
@@ -1975,6 +1983,59 @@ function buildCompletedGroups(attempts: ExamAttempt[]) {
   }));
 }
 
+function getStudentRemedialRequests(studentId: string): RemedialRequest[] {
+  const rows = db
+    .prepare('SELECT * FROM remedial_requests WHERE student_id = ? ORDER BY requested_at DESC')
+    .all(studentId) as Array<Record<string, unknown>>;
+  return rows.map(rowToRemedialRequest);
+}
+
+function isSubjectTeacherAuthorized(teacher: UserAccount, subject: string, className: string): boolean {
+  return (
+    teacher.role === 'teacher' &&
+    teacher.isActive &&
+    teacher.subjects.includes(subject) &&
+    teacher.classes.includes(className)
+  );
+}
+
+function getApprovedRemedialForAttempt(attempt: ExamAttempt): RemedialRequest | null {
+  const row = db
+    .prepare(
+      `SELECT * FROM remedial_requests
+       WHERE attempt_id = ? AND student_id = ? AND status = 'approved'
+       ORDER BY reviewed_at DESC, requested_at DESC LIMIT 1`
+    )
+    .get(attempt.id, attempt.studentId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const reqObj = rowToRemedialRequest(row);
+  if (!reqObj.reviewedByTeacherId) return null;
+  const teacherRow = db.prepare('SELECT * FROM users WHERE id = ?').get(reqObj.reviewedByTeacherId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!teacherRow) return null;
+  const teacher = rowToUser(teacherRow);
+  // Strictly require a subject teacher (NEVER admin)
+  if (!isSubjectTeacherAuthorized(teacher, attempt.subject, attempt.className)) {
+    return null;
+  }
+  return reqObj;
+}
+
+function buildRemedialRequestsForStaff(actor: UserAccount): RemedialRequest[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM remedial_requests
+       ORDER BY CASE status WHEN 'pending' THEN 1 WHEN 'approved' THEN 2 WHEN 'rejected' THEN 3 ELSE 4 END, requested_at DESC`
+    )
+    .all() as Array<Record<string, unknown>>;
+  let list = rows.map(rowToRemedialRequest);
+  if (actor.role === 'teacher') {
+    list = list.filter((r) => actor.subjects.includes(r.subject) && actor.classes.includes(r.className));
+  }
+  return list;
+}
+
 app.get('/api/exam/active', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
   const student = req.user!;
   const settings = getAssessmentSettings();
@@ -1984,12 +2045,19 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
     .all(student.id) as Array<Record<string, unknown>>;
 
   if (rows.length === 0) {
-    res.json({ mode: 'none', availableClasses, completedGroups: [], settings });
+    res.json({
+      mode: 'none',
+      availableClasses,
+      completedGroups: [],
+      remedialRequests: getStudentRemedialRequests(student.id),
+      settings,
+    });
     return;
   }
 
   let attempts = rows.map(rowToAttempt);
   const activeAttempt = attempts.find((a) => a.status === 'in_progress');
+  const remedialRequests = getStudentRemedialRequests(student.id);
 
   if (activeAttempt) {
     if (activeAttempt.remainingSeconds <= 0) {
@@ -2011,6 +2079,7 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
         attempt: activeAttempt,
         allAttempts: sameScopeAttempts,
         completedGroups: buildCompletedGroups(attempts),
+        remedialRequests,
         questions: buildOrderedQuestionsForAttempt(activeAttempt),
         availableClasses,
         settings,
@@ -2034,6 +2103,7 @@ app.get('/api/exam/active', requireAuth, requireRole('student'), (req: Authentic
     attempt: latest,
     allAttempts: sameScopeAttempts,
     completedGroups: buildCompletedGroups(attempts),
+    remedialRequests,
     questions: buildOrderedQuestionsForAttempt(latest),
     availableClasses,
     settings,
@@ -2148,6 +2218,7 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
 
   let priorAttempts: ExamAttempt[] = [];
   let nextAttemptNumber = 1;
+  let approvedRemedialToConsume: RemedialRequest | null = null;
 
   if (existingRows.length > 0) {
     const allAttempts = existingRows.map(rowToAttempt);
@@ -2164,6 +2235,7 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
           attempt: finalized,
           allAttempts: [finalized, ...allAttempts.slice(1)],
           completedGroups: buildCompletedGroups([finalized, ...allStudentAttempts.filter((a) => a.id !== finalized.id)]),
+          remedialRequests: getStudentRemedialRequests(student.id),
           questions: buildOrderedQuestionsForAttempt(finalized),
           settings,
         });
@@ -2183,22 +2255,42 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
         attempt: latest,
         allAttempts,
         completedGroups: buildCompletedGroups(allStudentAttempts),
+        remedialRequests: getStudentRemedialRequests(student.id),
         questions: buildOrderedQuestionsForAttempt(latest),
         settings,
       });
       return;
     }
 
-    // Remedial ONLY permitted for students force-terminated for cheating or kicked by teacher
+    // Remedial permitted for terminated_cheat OR completed attempts approved by subject teacher (NEVER admin)
     if (latest.status === 'terminated_cheat' && latest.attemptNumber < 4) {
       priorAttempts = allAttempts;
       nextAttemptNumber = latest.attemptNumber + 1;
+    } else if (latest.status === 'completed' && latest.attemptNumber < 4) {
+      const approvedReq = getApprovedRemedialForAttempt(latest);
+      if (approvedReq) {
+        priorAttempts = allAttempts;
+        nextAttemptNumber = latest.attemptNumber + 1;
+        approvedRemedialToConsume = approvedReq;
+      } else {
+        res.json({
+          mode: 'result',
+          attempt: latest,
+          allAttempts,
+          completedGroups: buildCompletedGroups(allStudentAttempts),
+          remedialRequests: getStudentRemedialRequests(student.id),
+          questions: buildOrderedQuestionsForAttempt(latest),
+          settings,
+        });
+        return;
+      }
     } else {
       res.json({
         mode: 'result',
         attempt: latest,
         allAttempts,
         completedGroups: buildCompletedGroups(allStudentAttempts),
+        remedialRequests: getStudentRemedialRequests(student.id),
         questions: buildOrderedQuestionsForAttempt(latest),
         settings,
       });
@@ -2300,13 +2392,150 @@ app.post('/api/exam/enter', requireAuth, requireRole('student'), (req: Authentic
   syncDevSnapshotIfApplicable();
   broadcastToStaff({ type: 'monitor:update', timestamp: ts });
 
+  if (approvedRemedialToConsume) {
+    db.prepare(
+      "UPDATE remedial_requests SET status = 'consumed', consumed_attempt_id = ? WHERE id = ?"
+    ).run(attempt.id, approvedRemedialToConsume.id);
+    syncDevSnapshotIfApplicable();
+    broadcastSyncToAll('remedial');
+  }
+
   res.status(201).json({
     mode: 'started',
     attempt,
     allAttempts: [attempt, ...priorAttempts],
     completedGroups: buildCompletedGroups(allStudentAttempts),
+    remedialRequests: getStudentRemedialRequests(student.id),
     questions: buildOrderedQuestionsForAttempt(attempt),
     settings,
+  });
+});
+
+app.post('/api/exam/request-remedial', requireAuth, requireRole('student'), (req: AuthenticatedRequest, res: Response) => {
+  const student = req.user!;
+  const settings = getAssessmentSettings();
+  const subject = String(req.body?.subject || '').trim();
+  const className = String(req.body?.className || '').trim();
+  const semester = req.body?.semester ? normalizeSemester(req.body.semester) : settings.activeSemester;
+  const academicYear = String(req.body?.academicYear || '').trim() || settings.activeAcademicYear;
+  const reason = String(req.body?.reason || '').trim().slice(0, 400);
+
+  if (!subject || !className) {
+    res.status(400).json({ error: 'Mata pelajaran dan kelas wajib diisi.' });
+    return;
+  }
+
+  const existingRows = db
+    .prepare(
+      'SELECT * FROM exam_attempts WHERE student_id = ? AND subject = ? AND class_name = ? AND semester = ? AND academic_year = ? ORDER BY attempt_number DESC'
+    )
+    .all(student.id, subject, className, semester, academicYear) as Array<Record<string, unknown>>;
+
+  if (existingRows.length === 0) {
+    res.status(400).json({ error: 'Belum ada hasil asesmen yang selesai untuk diajukan remedial.' });
+    return;
+  }
+
+  const allAttempts = existingRows.map(rowToAttempt);
+  const latest = allAttempts[0];
+
+  if (latest.status === 'in_progress') {
+    res.status(400).json({ error: 'Selesaikan terlebih dahulu sesi asesmen yang sedang berlangsung.' });
+    return;
+  }
+  if (latest.status !== 'completed') {
+    res.status(400).json({
+      error: 'Sesi yang dihentikan karena pelanggaran sudah dapat langsung mengerjakan remedial tanpa perlu pengajuan.',
+    });
+    return;
+  }
+  if (latest.attemptNumber >= 4) {
+    res.status(400).json({ error: 'Batas maksimal Remedial 1, 2, dan 3 telah tercapai.' });
+    return;
+  }
+
+  const existingReqRow = db
+    .prepare(
+      `SELECT * FROM remedial_requests
+       WHERE attempt_id = ? AND student_id = ? AND status IN ('pending', 'approved')
+       ORDER BY requested_at DESC LIMIT 1`
+    )
+    .get(latest.id, student.id) as Record<string, unknown> | undefined;
+
+  if (existingReqRow) {
+    const existingReq = rowToRemedialRequest(existingReqRow);
+    if (existingReq.status === 'approved') {
+      res.status(400).json({
+        error: 'Permintaan remedial Anda sudah disetujui Guru Mata Pelajaran. Silakan langsung mulai remedial.',
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      alreadyPending: true,
+      request: existingReq,
+      remedialRequests: getStudentRemedialRequests(student.id),
+    });
+    return;
+  }
+
+  // Resolve assigned subject teacher
+  let assignedTeacherId = latest.teacherId;
+  const teacherUsers = (
+    db.prepare("SELECT * FROM users WHERE role = 'teacher' AND is_active = 1").all() as Array<
+      Record<string, unknown>
+    >
+  ).map(rowToUser);
+  const matchedTeacher =
+    teacherUsers.find((t) => t.id === latest.teacherId && t.subjects.includes(subject) && t.classes.includes(className)) ||
+    teacherUsers.find((t) => t.subjects.includes(subject) && t.classes.includes(className));
+  if (matchedTeacher) {
+    assignedTeacherId = matchedTeacher.id;
+  }
+
+  const nextNum = latest.attemptNumber + 1;
+  const ts = nowIso();
+  const reqId = genId('rem');
+  const nextLabel = getAttemptLabel(nextNum);
+
+  db.prepare(
+    `INSERT INTO remedial_requests (
+      id, attempt_id, student_id, student_username, student_name, class_name, absent_number,
+      teacher_id, subject, semester, academic_year, next_attempt_number, next_attempt_label,
+      latest_score, reason, status, requested_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+  ).run(
+    reqId,
+    latest.id,
+    student.id,
+    student.username,
+    latest.studentName || student.fullName,
+    latest.className,
+    latest.absentNumber || '',
+    assignedTeacherId,
+    subject,
+    semester,
+    academicYear,
+    nextNum,
+    nextLabel,
+    latest.score,
+    reason,
+    ts
+  );
+
+  syncDevSnapshotIfApplicable();
+  broadcastToStaff({ type: 'monitor:update', timestamp: ts });
+  broadcastSyncToAll('remedial');
+
+  const createdRow = db.prepare('SELECT * FROM remedial_requests WHERE id = ?').get(reqId) as Record<
+    string,
+    unknown
+  >;
+
+  res.status(201).json({
+    ok: true,
+    request: rowToRemedialRequest(createdRow),
+    remedialRequests: getStudentRemedialRequests(student.id),
   });
 });
 
@@ -2344,21 +2573,32 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
       attempt: latest,
       allAttempts,
       completedGroups: buildCompletedGroups(allStudentRows),
+      remedialRequests: getStudentRemedialRequests(student.id),
       questions: buildOrderedQuestionsForAttempt(latest),
       settings,
     });
     return;
   }
 
-  if (latest.status !== 'terminated_cheat') {
-    res.status(400).json({
-      error: 'Remedial hanya diperuntukkan bagi murid yang dihentikan karena kecurangan atau dikeluarkan oleh Guru.',
-    });
+  if (latest.attemptNumber >= 4) {
+    res.status(400).json({ error: 'Batas maksimal Remedial 1, 2, dan 3 telah tercapai.' });
     return;
   }
 
-  if (latest.attemptNumber >= 4) {
-    res.status(400).json({ error: 'Batas maksimal Remedial 1, 2, dan 3 telah tercapai.' });
+  let approvedRequest: RemedialRequest | null = null;
+  if (latest.status === 'completed') {
+    approvedRequest = getApprovedRemedialForAttempt(latest);
+    if (!approvedRequest) {
+      res.status(403).json({
+        error:
+          'Permintaan remedial belum disetujui oleh Guru Mata Pelajaran. Silakan ajukan permintaan remedial dan tunggu persetujuan Guru Mata Pelajaran (bukan Admin).',
+      });
+      return;
+    }
+  } else if (latest.status !== 'terminated_cheat') {
+    res.status(400).json({
+      error: 'Status sesi pengerjaan ini belum dapat mengikuti remedial.',
+    });
     return;
   }
 
@@ -2466,8 +2706,17 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     attempt.lastHeartbeatAt
   );
 
+  if (approvedRequest) {
+    db.prepare(
+      "UPDATE remedial_requests SET status = 'consumed', consumed_attempt_id = ? WHERE id = ?"
+    ).run(attempt.id, approvedRequest.id);
+  }
+
   syncDevSnapshotIfApplicable();
   broadcastToStaff({ type: 'monitor:update', timestamp: ts });
+  if (approvedRequest) {
+    broadcastSyncToAll('remedial');
+  }
 
   const allStudentRows = (
     db.prepare('SELECT * FROM exam_attempts WHERE student_id = ? ORDER BY attempt_number DESC').all(student.id) as Array<
@@ -2480,6 +2729,7 @@ app.post('/api/exam/remedial', requireAuth, requireRole('student'), (req: Authen
     attempt,
     allAttempts: [attempt, ...allAttempts],
     completedGroups: buildCompletedGroups(allStudentRows),
+    remedialRequests: getStudentRemedialRequests(student.id),
     questions: buildOrderedQuestionsForAttempt(attempt),
   });
 });
@@ -2611,6 +2861,7 @@ app.post(
         attempt: finalized,
         allAttempts: allStudentRows.filter((a) => a.subject === finalized.subject && a.className === finalized.className),
         completedGroups: buildCompletedGroups(allStudentRows),
+        remedialRequests: getStudentRemedialRequests(req.user!.id),
         questions: buildOrderedQuestionsForAttempt(finalized),
       });
       return;
@@ -2895,6 +3146,7 @@ app.post('/api/exam/submit', requireAuth, requireRole('student'), (req: Authenti
     attempt,
     allAttempts,
     completedGroups: buildCompletedGroups(allStudentRows),
+    remedialRequests: getStudentRemedialRequests(attempt.studentId),
     questions: buildOrderedQuestionsForAttempt(attempt),
   });
 });
@@ -3136,6 +3388,7 @@ function buildStaffRekapPayload(
     questionAnalysis,
     questions,
     cheatLogs,
+    remedialRequests: buildRemedialRequestsForStaff(actor),
   };
 }
 
@@ -3147,6 +3400,82 @@ app.get('/api/rekap', requireAuth, requireRole('admin', 'teacher'), (req: Authen
   const academicYear = req.query.academicYear ? String(req.query.academicYear).trim() : undefined;
   res.json(buildStaffRekapPayload(req.user!, subject, className, semester, academicYear));
 });
+
+app.get(
+  '/api/remedial-requests',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    res.json({ remedialRequests: buildRemedialRequestsForStaff(req.user!) });
+  }
+);
+
+app.post(
+  '/api/remedial-requests/:id/review',
+  requireAuth,
+  (req: AuthenticatedRequest, res: Response) => {
+    const actor = req.user!;
+    // Strictly ONLY subject teachers can approve/reject remedial requests — NEVER Admin
+    if (actor.role !== 'teacher') {
+      res.status(403).json({
+        error:
+          'Hanya Guru Mata Pelajaran yang berwenang menyetujui atau menolak permintaan remedial siswa. Admin tidak dapat menyetujui remedial.',
+      });
+      return;
+    }
+
+    const reqId = String(req.params.id || '').trim();
+    const decision = req.body?.decision === 'reject' ? 'reject' : req.body?.decision === 'approve' ? 'approve' : '';
+    const reviewNote = String(req.body?.reviewNote || '').trim().slice(0, 400);
+
+    if (!reqId || !decision) {
+      res.status(400).json({ error: 'Keputusan persetujuan remedial (approve/reject) wajib diisi.' });
+      return;
+    }
+
+    const row = db.prepare('SELECT * FROM remedial_requests WHERE id = ?').get(reqId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Data permintaan remedial tidak ditemukan.' });
+      return;
+    }
+
+    const reqObj = rowToRemedialRequest(row);
+    if (!isSubjectTeacherAuthorized(actor, reqObj.subject, reqObj.className)) {
+      res.status(403).json({
+        error: `Akses ditolak: Anda bukan Guru Mata Pelajaran ${reqObj.subject} untuk kelas ${reqObj.className}.`,
+      });
+      return;
+    }
+
+    if (reqObj.status === 'consumed') {
+      res.status(400).json({ error: 'Permintaan remedial ini sudah digunakan oleh siswa untuk mengerjakan tes ulang.' });
+      return;
+    }
+
+    const nextStatus = decision === 'approve' ? 'approved' : 'rejected';
+    const ts = nowIso();
+    db.prepare(
+      `UPDATE remedial_requests
+       SET status = ?, reviewed_by_teacher_id = ?, reviewed_by_teacher_name = ?, review_note = ?, reviewed_at = ?
+       WHERE id = ?`
+    ).run(nextStatus, actor.id, actor.fullName, reviewNote, ts, reqId);
+
+    syncDevSnapshotIfApplicable();
+    broadcastToStaff({ type: 'monitor:update', timestamp: ts });
+    broadcastSyncToAll('remedial');
+
+    const updatedRow = db.prepare('SELECT * FROM remedial_requests WHERE id = ?').get(reqId) as Record<
+      string,
+      unknown
+    >;
+    res.json({
+      ok: true,
+      request: rowToRemedialRequest(updatedRow),
+    });
+  }
+);
 
 app.get(
   '/api/staff/bootstrap',
@@ -3305,6 +3634,107 @@ app.post(
     syncDevSnapshotIfApplicable();
     broadcastSyncToAll('rekap');
     res.json({ ok: true, score: newScore, attempt: { ...attempt, score: newScore } });
+  }
+);
+
+function performDeleteAttempts(rawIds: string[], actor: UserAccount): {
+  status: number;
+  error?: string;
+  deletedIds?: string[];
+} {
+  const uniqueIds = Array.from(new Set(rawIds.map((x) => String(x || '').trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return { status: 400, error: 'Pilih minimal satu data rekapan siswa untuk dihapus.' };
+  }
+
+  let foundCount = 0;
+  const deletedIds: string[] = [];
+
+  db.exec('BEGIN');
+  try {
+    for (const id of uniqueIds) {
+      const row = db.prepare('SELECT * FROM exam_attempts WHERE id = ?').get(id) as
+        | Record<string, unknown>
+        | undefined;
+      if (!row) continue;
+      foundCount++;
+      const attempt = rowToAttempt(row);
+      if (
+        actor.role === 'teacher' &&
+        (!actor.subjects.includes(attempt.subject) || !actor.classes.includes(attempt.className))
+      ) {
+        continue;
+      }
+      const relReqs = db
+        .prepare('SELECT id FROM remedial_requests WHERE attempt_id = ? OR consumed_attempt_id = ?')
+        .all(attempt.id, attempt.id) as Array<{ id: string }>;
+      for (const rr of relReqs) deletedIds.push(rr.id);
+      db.prepare('DELETE FROM remedial_requests WHERE attempt_id = ? OR consumed_attempt_id = ?').run(
+        attempt.id,
+        attempt.id
+      );
+      db.prepare('DELETE FROM cheat_logs WHERE attempt_id = ?').run(attempt.id);
+      db.prepare('DELETE FROM exam_attempts WHERE id = ?').run(attempt.id);
+      deletedIds.push(attempt.id);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    return {
+      status: 500,
+      error: err instanceof Error ? err.message : 'Gagal menghapus data rekapan siswa.',
+    };
+  }
+
+  if (foundCount === 0) {
+    return { status: 404, error: 'Data rekapan siswa tidak ditemukan.' };
+  }
+  if (deletedIds.length === 0) {
+    return { status: 403, error: 'Anda tidak memiliki akses menghapus rekapan kelas/mapel ini.' };
+  }
+
+  syncDevSnapshotIfApplicable({ deletedIds });
+  broadcastToStaff({ type: 'monitor:update', timestamp: nowIso() });
+  broadcastSyncToAll('rekap');
+  return { status: 200, deletedIds };
+}
+
+app.post(
+  '/api/rekap/delete-attempts',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const rawIds: string[] = Array.isArray(req.body?.attemptIds)
+      ? req.body.attemptIds.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [];
+    const result = performDeleteAttempts(rawIds, req.user!);
+    if (result.error || !result.deletedIds) {
+      res.status(result.status).json({ error: result.error || 'Gagal menghapus rekapan siswa.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      deletedCount: result.deletedIds.length,
+      deletedIds: result.deletedIds,
+    });
+  }
+);
+
+app.delete(
+  '/api/rekap/attempts/:id',
+  requireAuth,
+  requireRole('admin', 'teacher'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const result = performDeleteAttempts([String(req.params.id || '')], req.user!);
+    if (result.error || !result.deletedIds) {
+      res.status(result.status).json({ error: result.error || 'Gagal menghapus rekapan siswa.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      deletedCount: result.deletedIds.length,
+      deletedIds: result.deletedIds,
+    });
   }
 );
 
