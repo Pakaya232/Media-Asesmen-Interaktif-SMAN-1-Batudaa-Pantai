@@ -331,27 +331,27 @@ export function QuestionEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
-          <div>
-            <h3 className="font-display text-xl font-bold text-slate-900">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50 gap-3">
+          <div className="min-w-0">
+            <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900">
               {initialQuestion ? 'Edit Soal Asesmen' : 'Tambah Soal Manual'}
             </h3>
-            <p className="text-sm text-slate-700 mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-700 mt-0.5">
               Tampilan pratinjau di kanan identik dengan yang akan dikerjakan oleh siswa.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900"
+            className="p-2 rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900 shrink-0"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6">
           {error && (
             <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm sm:text-base font-medium text-red-900">
               {error}
@@ -783,8 +783,8 @@ export function QuestionEditorModal({
                     3 Pernyataan Benar - Salah
                   </label>
                   {bsStatements.map((st, idx) => (
-                    <div key={st.id} className="flex items-center gap-2">
-                      <span className="text-sm font-mono font-bold text-slate-700 w-7">P{idx + 1}</span>
+                    <div key={st.id} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <span className="text-sm font-mono font-bold text-slate-700 w-7 shrink-0">P{idx + 1}</span>
                       <input
                         type="text"
                         value={st.textHtml}
@@ -794,7 +794,7 @@ export function QuestionEditorModal({
                           setBsStatements(next);
                         }}
                         placeholder={`Pernyataan ${idx + 1}`}
-                        className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900"
+                        className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900"
                       />
                       <select
                         value={st.correct ? 'true' : 'false'}
@@ -803,7 +803,7 @@ export function QuestionEditorModal({
                           next[idx] = { ...st, correct: e.target.value === 'true' };
                           setBsStatements(next);
                         }}
-                        className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white text-slate-900"
+                        className="w-full sm:w-auto rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white text-slate-900"
                       >
                         <option value="true">Benar</option>
                         <option value="false">Salah</option>
@@ -821,7 +821,7 @@ export function QuestionEditorModal({
                     </label>
                     {options.map((opt, idx) => (
                       <div key={opt.id} className="flex items-center gap-2">
-                        <span className="text-sm font-mono font-bold text-slate-700 w-8">{opt.id}</span>
+                        <span className="text-sm font-mono font-bold text-slate-700 w-8 shrink-0">{opt.id}</span>
                         <input
                           type="text"
                           value={opt.textHtml}
@@ -831,7 +831,7 @@ export function QuestionEditorModal({
                             setOptions(next);
                           }}
                           placeholder={`Opsi jawaban ${idx + 1}`}
-                          className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900"
+                          className="flex-1 min-w-0 rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900"
                         />
                       </div>
                     ))}
@@ -841,8 +841,8 @@ export function QuestionEditorModal({
                       3 Pernyataan (Sisi Kiri) & Pasangan Benar
                     </label>
                     {matchingStatements.map((st, idx) => (
-                      <div key={st.id} className="flex items-center gap-2">
-                        <span className="text-sm font-mono font-bold text-slate-700 w-8">P{idx + 1}</span>
+                      <div key={st.id} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                        <span className="text-sm font-mono font-bold text-slate-700 w-8 shrink-0">P{idx + 1}</span>
                         <input
                           type="text"
                           value={st.textHtml}
@@ -852,7 +852,7 @@ export function QuestionEditorModal({
                             setMatchingStatements(next);
                           }}
                           placeholder={`Pernyataan ${idx + 1}`}
-                          className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900"
+                          className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-3.5 py-2.5 text-base text-slate-900"
                         />
                         <select
                           value={st.correctOptionId}
@@ -861,7 +861,7 @@ export function QuestionEditorModal({
                             next[idx] = { ...st, correctOptionId: e.target.value };
                             setMatchingStatements(next);
                           }}
-                          className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white text-slate-900"
+                          className="w-full sm:w-auto rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-semibold bg-white text-slate-900"
                         >
                           {options.map((o) => (
                             <option key={o.id} value={o.id}>
@@ -924,7 +924,7 @@ export function QuestionEditorModal({
                   </span>
                 </div>
 
-                <div className="bg-white rounded-lg border border-slate-200 p-4 space-y-4">
+                <div className="bg-white rounded-lg border border-slate-200 p-4 space-y-4 min-w-0">
                   <RichQuestionRenderer
                     html={promptHtml}
                     chartConfig={useChart ? chartConfig : null}
@@ -939,12 +939,14 @@ export function QuestionEditorModal({
                       {options.map((o) => (
                         <div
                           key={o.id}
-                          className="flex items-start gap-2.5 rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-800"
+                          className="flex items-start gap-2.5 rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-800 min-w-0"
                         >
                           <span className="h-6 w-6 rounded-md border border-slate-300 bg-slate-50 font-mono text-xs font-bold text-slate-800 flex items-center justify-center shrink-0">
                             {o.id}
                           </span>
-                          <RichQuestionRenderer html={o.textHtml || '...'} className="text-sm" />
+                          <div className="min-w-0 flex-1">
+                            <RichQuestionRenderer html={o.textHtml || '...'} className="text-sm" />
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -958,12 +960,14 @@ export function QuestionEditorModal({
                       {options.map((o) => (
                         <div
                           key={o.id}
-                          className="flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/30 px-3 py-2.5 text-sm text-slate-800"
+                          className="flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/30 px-3 py-2.5 text-sm text-slate-800 min-w-0"
                         >
                           <span className="h-6 w-6 rounded border border-indigo-300 bg-white font-mono text-xs font-bold text-indigo-800 flex items-center justify-center shrink-0">
                             {o.id}
                           </span>
-                          <RichQuestionRenderer html={o.textHtml || '...'} className="text-sm" />
+                          <div className="min-w-0 flex-1">
+                            <RichQuestionRenderer html={o.textHtml || '...'} className="text-sm" />
+                          </div>
                         </div>
                       ))}
                     </div>

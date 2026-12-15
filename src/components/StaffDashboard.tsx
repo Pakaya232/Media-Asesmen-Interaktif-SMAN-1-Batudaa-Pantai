@@ -1352,7 +1352,7 @@ export function StaffDashboard({
                   <p className="font-display text-sm font-bold tracking-tight text-white truncate">
                     SMAN 1 Batudaa Pantai
                   </p>
-                  <p className="text-[11px] font-semibold text-[#FDE047] truncate">
+                  <p className="text-xs font-semibold text-[#FDE047] truncate">
                     {isAdmin ? 'Admin & Operator' : 'Guru Mata Pelajaran'}
                   </p>
                 </div>
@@ -1533,9 +1533,9 @@ export function StaffDashboard({
 
       {/* Serverless Temporary Storage Notice (shown on Vercel only when Upstash Redis is not yet connected) */}
       {serverMeta?.isServerless && serverMeta?.hasPersistentStorage === false && (
-        <div className="max-w-7xl mx-auto w-full px-6 pt-4">
+        <div className="max-w-7xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4">
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
+            <div className="space-y-0.5 min-w-0 flex-1">
               <p className="font-bold">
                 Vercel masih memakai penyimpanan sementara (/tmp) — Database Cloud belum terhubung
               </p>
@@ -1556,17 +1556,17 @@ export function StaffDashboard({
 
       {/* Toast Notification */}
       {toast && (
-        <div className="max-w-7xl mx-auto w-full px-6 pt-4">
+        <div className="max-w-7xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4">
           <div
             role="status"
-            className={`rounded-xl border px-4 py-3 text-sm flex items-center justify-between ${
+            className={`rounded-xl border px-4 py-3 text-sm flex items-center justify-between gap-3 ${
               toast.type === 'ok'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                 : 'border-red-200 bg-red-50 text-red-900'
             }`}
           >
-            <span>{toast.text}</span>
-            <button type="button" onClick={() => setToast(null)} className="text-xs underline ml-4">
+            <span className="min-w-0 flex-1">{toast.text}</span>
+            <button type="button" onClick={() => setToast(null)} className="text-xs underline shrink-0">
               Tutup
             </button>
           </div>
@@ -1575,7 +1575,7 @@ export function StaffDashboard({
 
       {/* Active Token Quick Bar (Manual Refresh — No Auto-Expiry Timer) */}
       {tokens.some((tk) => tk.isActive) && (
-        <div className="max-w-7xl mx-auto w-full px-6 pt-4">
+        <div className="max-w-7xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4">
           <div className="bg-slate-900 text-white rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-sky-300 shrink-0">
               <KeyRound className="h-4 w-4" />
@@ -1622,8 +1622,8 @@ export function StaffDashboard({
 
       {/* Teacher Scope Info Banner */}
       {!isAdmin && (
-        <div className="max-w-7xl mx-auto w-full px-6 pt-4 space-y-3">
-          <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4 space-y-3">
+          <div className="bg-white border border-slate-200 rounded-xl px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="font-bold text-slate-900">Ruang Lingkup Tugas (Sinkron Admin):</span>
               <span>Mapel: <strong className="text-slate-900">{currentUser.subjects.join(', ') || 'Belum ditentukan'}</strong></span>
@@ -1649,8 +1649,8 @@ export function StaffDashboard({
           </div>
 
           {pendingRemedialCount > 0 && (
-            <div className="rounded-xl border-2 border-amber-400 bg-amber-50 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-              <div className="space-y-0.5">
+            <div className="rounded-xl border-2 border-amber-400 bg-amber-50 px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div className="space-y-0.5 min-w-0 flex-1">
                 <p className="text-sm sm:text-base font-bold text-amber-950">
                   Ada {pendingRemedialCount} Permintaan Remedial Siswa Menunggu Persetujuan Anda
                 </p>
@@ -1673,7 +1673,7 @@ export function StaffDashboard({
         </div>
       )}
 
-      <main className="flex-1 max-w-7xl mx-auto w-full p-6 space-y-6">
+      <main className="flex-1 max-w-7xl mx-auto w-full p-3 sm:p-6 space-y-5 sm:space-y-6">
         {/* ACTIVE SEMESTER & ACADEMIC YEAR CONTROL BAR */}
         <section className="bg-white border-2 border-[#0B3B8C]/20 rounded-xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
           <div className="flex items-start sm:items-center gap-3 min-w-0">
@@ -1813,20 +1813,20 @@ export function StaffDashboard({
               {/* Filter, Search, Sort & Bulk Delete Bar */}
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="relative flex-1 min-w-[200px]">
+                  <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
                     <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={teacherSearch}
                       onChange={(e) => setTeacherSearch(e.target.value)}
                       placeholder="Cari nama guru atau username..."
-                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900"
+                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900 min-h-[42px]"
                     />
                   </div>
                   <select
                     value={teacherSubjectFilter}
                     onChange={(e) => setTeacherSubjectFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="">Semua Mapel</option>
                     {availableSubjects.map((s) => (
@@ -1836,7 +1836,7 @@ export function StaffDashboard({
                   <select
                     value={teacherClassFilter}
                     onChange={(e) => setTeacherClassFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="">Semua Kelas</option>
                     {availableClasses.map((c) => (
@@ -1846,7 +1846,7 @@ export function StaffDashboard({
                   <select
                     value={teacherStatusFilter}
                     onChange={(e) => setTeacherStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="all">Semua Status</option>
                     <option value="active">Aktif</option>
@@ -1855,7 +1855,7 @@ export function StaffDashboard({
                   <select
                     value={teacherSortBy}
                     onChange={(e) => setTeacherSortBy(e.target.value as 'name_asc' | 'name_desc' | 'status')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="name_asc">Urut: Nama A–Z</option>
                     <option value="name_desc">Urut: Nama Z–A</option>
@@ -2055,20 +2055,20 @@ export function StaffDashboard({
 
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="relative flex-1 min-w-[200px]">
+                  <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
                     <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={studentSearch}
                       onChange={(e) => setStudentSearch(e.target.value)}
                       placeholder="Cari nama murid, kelas, atau username..."
-                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900"
+                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900 min-h-[42px]"
                     />
                   </div>
                   <select
                     value={studentClassFilter}
                     onChange={(e) => setStudentClassFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="">Semua Kelas ({students.length} Murid)</option>
                     {availableClasses.map((c) => (
@@ -2080,7 +2080,7 @@ export function StaffDashboard({
                   <select
                     value={studentStatusFilter}
                     onChange={(e) => setStudentStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="all">Semua Status</option>
                     <option value="active">Aktif</option>
@@ -2091,7 +2091,7 @@ export function StaffDashboard({
                     onChange={(e) =>
                       setStudentSortBy(e.target.value as 'name_asc' | 'name_desc' | 'class' | 'username')
                     }
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="class">Urut: Kelas lalu Nama</option>
                     <option value="name_asc">Urut: Nama A–Z</option>
@@ -2524,20 +2524,20 @@ export function StaffDashboard({
               {/* Filter, Search, Sort & Bulk Delete Tokens */}
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="relative flex-1 min-w-[200px]">
+                  <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
                     <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={tokenSearch}
                       onChange={(e) => setTokenSearch(e.target.value)}
                       placeholder="Cari kode token, mapel, atau kelas..."
-                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900"
+                      className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900 min-h-[42px]"
                     />
                   </div>
                   <select
                     value={tokenSubjectFilter}
                     onChange={(e) => setTokenSubjectFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="">Semua Mapel</option>
                     {availableSubjects.map((s) => (
@@ -2547,7 +2547,7 @@ export function StaffDashboard({
                   <select
                     value={tokenClassFilter}
                     onChange={(e) => setTokenClassFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="">Semua Kelas</option>
                     {availableClasses.map((c) => (
@@ -2557,7 +2557,7 @@ export function StaffDashboard({
                   <select
                     value={tokenSemesterFilter}
                     onChange={(e) => setTokenSemesterFilter(e.target.value as '' | SemesterType)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="">Semua Semester</option>
                     <option value="Ganjil">Semester Ganjil</option>
@@ -2566,7 +2566,7 @@ export function StaffDashboard({
                   <select
                     value={tokenAcademicYearFilter}
                     onChange={(e) => setTokenAcademicYearFilter(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="">Semua Tahun Ajaran</option>
                     {availableAcademicYears.map((y) => (
@@ -2576,7 +2576,7 @@ export function StaffDashboard({
                   <select
                     value={tokenStatusFilter}
                     onChange={(e) => setTokenStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="all">Semua Status</option>
                     <option value="active">Aktif</option>
@@ -2589,7 +2589,7 @@ export function StaffDashboard({
                         e.target.value as 'subject_asc' | 'class_asc' | 'questions_desc' | 'status'
                       )
                     }
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white text-slate-800"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white text-slate-800 min-h-[42px]"
                   >
                     <option value="subject_asc">Urut: Mapel A–Z</option>
                     <option value="class_asc">Urut: Kelas</option>
@@ -2930,21 +2930,21 @@ export function StaffDashboard({
             {/* Filter, Search, Sort & Bulk Action Bar */}
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative flex-1 min-w-[200px]">
+                <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
                   <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={questionSearch}
                     onChange={(e) => setQuestionSearch(e.target.value)}
                     placeholder="Cari isi soal, mapel, atau kelas..."
-                    className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900"
+                    className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900 min-h-[42px]"
                   />
                 </div>
                 {isAdmin && (
                   <select
                     value={filterTeacherId}
                     onChange={(e) => setFilterTeacherId(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                    className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
                   >
                     <option value="">Semua Guru</option>
                     {teachers.map((t) => (
@@ -2957,7 +2957,7 @@ export function StaffDashboard({
                 <select
                   value={filterSubject}
                   onChange={(e) => setFilterSubject(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                  className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
                 >
                   <option value="">Semua Mata Pelajaran</option>
                   {availableSubjects.map((s) => (
@@ -2969,7 +2969,7 @@ export function StaffDashboard({
                 <select
                   value={filterClass}
                   onChange={(e) => setFilterClass(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                  className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
                 >
                   <option value="">Semua Kelas</option>
                   {availableClasses.map((c) => (
@@ -2981,7 +2981,7 @@ export function StaffDashboard({
                 <select
                   value={questionTypeFilter}
                   onChange={(e) => setQuestionTypeFilter(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                  className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
                 >
                   <option value="">Semua Tipe</option>
                   {Object.entries(QUESTION_TYPE_LABELS).map(([k, label]) => (
@@ -2993,7 +2993,7 @@ export function StaffDashboard({
                 <select
                   value={questionSemesterFilter}
                   onChange={(e) => setQuestionSemesterFilter(e.target.value as '' | SemesterType)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                  className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
                 >
                   <option value="">Semua Semester</option>
                   <option value="Ganjil">Semester Ganjil</option>
@@ -3002,7 +3002,7 @@ export function StaffDashboard({
                 <select
                   value={questionAcademicYearFilter}
                   onChange={(e) => setQuestionAcademicYearFilter(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                  className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
                 >
                   <option value="">Semua Tahun Ajaran</option>
                   {availableAcademicYears.map((y) => (
@@ -3016,7 +3016,7 @@ export function StaffDashboard({
                   onChange={(e) =>
                     setQuestionSortBy(e.target.value as 'newest' | 'oldest' | 'class' | 'type')
                   }
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+                  className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
                 >
                   <option value="class">Urut: Kelas</option>
                   <option value="newest">Urut: Terbaru</option>
@@ -3226,7 +3226,7 @@ export function StaffDashboard({
                           return (
                             <article
                               key={q.id}
-                              className={`bg-white border rounded-xl p-5 space-y-4 ${
+                              className={`bg-white border rounded-xl p-3.5 sm:p-5 space-y-4 min-w-0 ${
                                 isChecked ? 'border-sky-400 ring-1 ring-sky-200' : 'border-slate-200'
                               }`}
                             >
@@ -3340,14 +3340,16 @@ export function StaffDashboard({
                                     return (
                                       <div
                                         key={o.id}
-                                        className={`rounded-lg border px-3.5 py-2.5 text-sm flex items-start gap-2 ${
+                                        className={`rounded-lg border px-3.5 py-2.5 text-sm sm:text-base flex items-start gap-2 min-w-0 ${
                                           isKey
                                             ? 'border-emerald-300 bg-emerald-50 text-emerald-950 font-medium'
                                             : 'border-slate-200 bg-slate-50 text-slate-800'
                                         }`}
                                       >
-                                        <span className="font-mono font-bold">{o.id}.</span>
-                                        <RichQuestionRenderer html={o.textHtml} className="text-sm" />
+                                        <span className="font-mono font-bold shrink-0">{o.id}.</span>
+                                        <div className="min-w-0 flex-1">
+                                          <RichQuestionRenderer html={o.textHtml} className="text-sm sm:text-base" />
+                                        </div>
                                       </div>
                                     );
                                   })}
@@ -3355,15 +3357,17 @@ export function StaffDashboard({
                               )}
 
                               {q.type === 'BS' && (
-                                <div className="rounded-lg border border-slate-200 overflow-hidden text-sm">
+                                <div className="rounded-lg border border-slate-200 overflow-hidden text-sm sm:text-base">
                                   {q.bsStatements.map((s, si) => (
                                     <div
                                       key={s.id}
-                                      className="px-3.5 py-2.5 border-b last:border-b-0 border-slate-100 flex items-center justify-between gap-2"
+                                      className="px-3.5 py-2.5 border-b last:border-b-0 border-slate-100 flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2"
                                     >
-                                      <div className="flex items-start gap-2">
+                                      <div className="flex items-start gap-2 min-w-0 flex-1">
                                         <span className="font-mono font-semibold text-slate-600 shrink-0">P{si + 1}.</span>
-                                        <RichQuestionRenderer html={s.textHtml} className="text-sm" />
+                                        <div className="min-w-0 flex-1">
+                                          <RichQuestionRenderer html={s.textHtml} className="text-sm sm:text-base" />
+                                        </div>
                                       </div>
                                       <span className="font-semibold text-emerald-800 shrink-0">
                                         Kunci: {s.correct ? 'Benar' : 'Salah'}
@@ -3374,18 +3378,22 @@ export function StaffDashboard({
                               )}
 
                               {q.type === 'MENJODOHKAN' && (
-                                <div className="rounded-lg border border-slate-200 p-3.5 text-sm space-y-2 bg-slate-50">
+                                <div className="rounded-lg border border-slate-200 p-3.5 text-sm sm:text-base space-y-2 bg-slate-50">
                                   {q.matchingStatements.map((ms, mi) => {
                                     const opt = q.options.find((o) => o.id === ms.correctOptionId);
                                     return (
-                                      <div key={ms.id} className="flex flex-wrap items-center justify-between gap-2">
-                                        <div className="font-medium flex items-start gap-2">
-                                          <span className="font-mono text-slate-600">P{mi + 1}.</span>
-                                          <RichQuestionRenderer html={ms.textHtml} className="text-sm" />
+                                      <div key={ms.id} className="flex flex-wrap items-start justify-between gap-2">
+                                        <div className="font-medium flex items-start gap-2 min-w-0 flex-1">
+                                          <span className="font-mono text-slate-600 shrink-0">P{mi + 1}.</span>
+                                          <div className="min-w-0 flex-1">
+                                            <RichQuestionRenderer html={ms.textHtml} className="text-sm sm:text-base" />
+                                          </div>
                                         </div>
-                                        <div className="text-sky-800 font-semibold flex items-center gap-1.5">
-                                          <span>→</span>
-                                          <RichQuestionRenderer html={opt ? opt.textHtml : ms.correctOptionId} className="text-sm" />
+                                        <div className="text-sky-800 font-semibold flex items-start gap-1.5 min-w-0">
+                                          <span className="shrink-0">→</span>
+                                          <div className="min-w-0">
+                                            <RichQuestionRenderer html={opt ? opt.textHtml : ms.correctOptionId} className="text-sm sm:text-base" />
+                                          </div>
                                         </div>
                                       </div>
                                     );
@@ -3572,7 +3580,7 @@ export function StaffDashboard({
 
               <div>
                 <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                  Username {userModalRole === 'student' && '(Otomatis Acak / Bisa Diubah)'}
+                  Username {userModalRole === 'student' && '(Otomatis Berurut / Bisa Diubah)'}
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -3580,7 +3588,7 @@ export function StaffDashboard({
                     required
                     value={formUsername}
                     onChange={(e) => setFormUsername(e.target.value)}
-                    placeholder={userModalRole === 'teacher' ? 'cth: guru_ekonomi' : 'cth: SBP-4821'}
+                    placeholder={userModalRole === 'teacher' ? 'cth: guru_ekonomi' : 'cth: murid01'}
                     className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2.5 text-base font-mono text-slate-900"
                   />
                   {userModalRole === 'student' && (
@@ -3595,7 +3603,7 @@ export function StaffDashboard({
                       }}
                       className="px-3.5 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-slate-800 hover:bg-slate-50"
                     >
-                      Acak
+                      Otomatis
                     </button>
                   )}
                 </div>
@@ -4186,8 +4194,8 @@ export function StaffDashboard({
 
       {/* BACKUP & RESTORE PERMANENT DATA MODAL */}
       {backupModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl p-4 sm:p-6 space-y-5 max-h-[92vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
                 <h3 className="font-display text-xl font-bold text-slate-900">

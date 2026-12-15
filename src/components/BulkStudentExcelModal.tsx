@@ -197,7 +197,7 @@ export function BulkStudentExcelModal({
                 Tambah Murid Per Kelas (Copy-Paste dari Excel)
               </h3>
               <p className="text-sm text-slate-700 mt-0.5">
-                Salin daftar nama murid dari Excel/Spreadsheet lalu tempel langsung di bawah — username acak &amp; password (Murid123) dibuat otomatis.
+                Salin daftar nama murid dari Excel/Spreadsheet lalu tempel langsung di bawah — username berurut (murid01, dst.) &amp; password (Murid123) dibuat otomatis.
               </p>
             </div>
           </div>
@@ -259,7 +259,7 @@ export function BulkStudentExcelModal({
                     <th className="px-4 py-3 text-left w-12">No</th>
                     <th className="px-4 py-3 text-left">Nama Lengkap</th>
                     <th className="px-4 py-3 text-left">Kelas</th>
-                    <th className="px-4 py-3 text-left">Username Acak</th>
+                    <th className="px-4 py-3 text-left">Username</th>
                     <th className="px-4 py-3 text-left">Password</th>
                   </tr>
                 </thead>
@@ -372,7 +372,7 @@ export function BulkStudentExcelModal({
                     Pratinjau Daftar Murid Terdeteksi ({parsedRows.length} Murid · Kelas {targetClass})
                   </h4>
                   <span className="text-xs sm:text-sm text-slate-700">
-                    Username acak &amp; password <span className="font-mono font-semibold">Murid123</span> dibuat otomatis
+                    Username berurut otomatis &amp; password <span className="font-mono font-semibold">Murid123</span> dibuat otomatis
                   </span>
                 </div>
                 <div className="border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
@@ -393,7 +393,7 @@ export function BulkStudentExcelModal({
                           <td className="px-3 py-2.5 font-semibold text-slate-900">{row.fullName}</td>
                           <td className="px-3 py-2.5 text-slate-800">{targetClass}</td>
                           <td className="px-3 py-2.5 font-mono text-slate-700">
-                            {row.customUsername || 'Otomatis (SBP-XXXX)'}
+                            {row.customUsername || 'Otomatis (muridXX)'}
                           </td>
                           <td className="px-3 py-2.5 text-right">
                             <button

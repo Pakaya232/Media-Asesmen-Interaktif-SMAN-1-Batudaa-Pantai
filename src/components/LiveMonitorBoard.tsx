@@ -190,8 +190,8 @@ export function LiveMonitorBoard({
     const isBusy = Boolean(busyAttemptIds[confirmAction.attemptId]);
 
     return (
-      <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-        <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-xl">
+      <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+        <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-4 sm:p-6 space-y-4 shadow-xl">
           <div className="flex items-start gap-3">
             <div
               className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${
@@ -252,36 +252,36 @@ export function LiveMonitorBoard({
       <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col overflow-hidden">
         {renderConfirmModal()}
         {/* Papan Interaktif Digital Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 px-8 py-5 border-b-2 border-[#F5B800] bg-gradient-to-r from-[#0B3B8C] via-[#1E3A8A] to-[#4A3880]">
-          <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 px-4 sm:px-8 py-4 sm:py-5 border-b-2 border-[#F5B800] bg-gradient-to-r from-[#0B3B8C] via-[#1E3A8A] to-[#4A3880]">
+          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
             <DualLogoMark size="sm" surface="dark" />
-            <div>
-              <p className="text-sm font-bold tracking-wide text-[#FDE047]">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold tracking-wide text-[#FDE047] truncate">
                 PAPAN INTERAKTIF DIGITAL · SMAN 1 BATUDAA PANTAI · TA {activeAcademicYear}
               </p>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+              <h2 className="font-display text-lg sm:text-2xl lg:text-3xl font-bold text-white truncate">
                 Monitoring {getAssessmentTitle(activeSemester)}
               </h2>
             </div>
           </div>
 
-          <div className="flex items-center gap-6">
-            <div className="flex items-center gap-6 text-base">
+          <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+            <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-sm sm:text-base">
               <div>
                 <span className="text-slate-300">Belum: </span>
-                <span className="font-mono text-2xl font-bold text-white tabular-nums">
+                <span className="font-mono text-xl sm:text-2xl font-bold text-white tabular-nums">
                   {grouped.notStarted.length}
                 </span>
               </div>
               <div>
                 <span className="text-amber-300">Sementara: </span>
-                <span className="font-mono text-2xl font-bold text-amber-300 tabular-nums">
+                <span className="font-mono text-xl sm:text-2xl font-bold text-amber-300 tabular-nums">
                   {grouped.inProgress.length}
                 </span>
               </div>
               <div>
                 <span className="text-emerald-300">Selesai: </span>
-                <span className="font-mono text-2xl font-bold text-emerald-300 tabular-nums">
+                <span className="font-mono text-xl sm:text-2xl font-bold text-emerald-300 tabular-nums">
                   {grouped.completed.length}
                 </span>
               </div>
@@ -290,7 +290,7 @@ export function LiveMonitorBoard({
             <button
               type="button"
               onClick={() => setSmartboardMode(false)}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-600 px-4 py-2.5 text-base font-semibold text-white hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-600 px-3.5 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base font-semibold text-white hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Minimize2 className="h-5 w-5" /> Keluar Mode Papan
             </button>
@@ -298,7 +298,7 @@ export function LiveMonitorBoard({
         </div>
 
         {/* 3 Large Columns for Classroom Display */}
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-6 p-6 overflow-y-auto">
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 p-3.5 sm:p-6 overflow-y-auto">
           {/* Column 1: Belum Mengerjakan */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
@@ -481,24 +481,24 @@ export function LiveMonitorBoard({
       {renderConfirmModal()}
 
       {/* Toolbar, Search, Filter & Sort */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1">
-            <div className="relative min-w-[200px] flex-1 max-w-xs">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+            <div className="relative w-full sm:min-w-[200px] sm:flex-1 sm:max-w-xs">
               <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari nama, username, kelas..."
-                className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm bg-white"
+                className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base bg-white min-h-[42px]"
               />
             </div>
 
             <select
               value={filterSubject}
               onChange={(e) => onFilterSubjectChange(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+              className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white min-h-[42px]"
             >
               <option value="">Semua Mata Pelajaran</option>
               {subjects.map((s) => (
@@ -511,7 +511,7 @@ export function LiveMonitorBoard({
             <select
               value={filterClass}
               onChange={(e) => onFilterClassChange(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+              className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white min-h-[42px]"
             >
               <option value="">Semua Kelas</option>
               {classes.map((c) => (
@@ -524,7 +524,7 @@ export function LiveMonitorBoard({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+              className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white min-h-[42px]"
             >
               <option value="all">Semua Status</option>
               <option value="not_started">Belum Mengerjakan</option>
@@ -535,7 +535,7 @@ export function LiveMonitorBoard({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+              className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base bg-white min-h-[42px]"
             >
               <option value="name_asc">Urut: Nama A–Z</option>
               <option value="name_desc">Urut: Nama Z–A</option>

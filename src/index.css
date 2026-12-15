@@ -14,15 +14,22 @@
     --brand-gold-dark: #B45309;
   }
 
-  /* Universal cross-age comfortable scaling (SD students through ~60yo supervisors) */
+  /* Universal cross-age & cross-device scaling (HP, Tablet, Laptop/Desktop) */
   html {
-    font-size: 16.5px;
+    font-size: 16px;
     -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
   }
 
-  @media (min-width: 768px) {
+  @media (min-width: 640px) {
     html {
-      font-size: 17.5px;
+      font-size: 16.5px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    html {
+      font-size: 17px;
     }
   }
 
@@ -32,6 +39,8 @@
     color: #0F172A;
     line-height: 1.55;
     letter-spacing: 0.005em;
+    overflow-x: clip;
+    min-width: 0;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -55,12 +64,14 @@
 
 /* TKA Rich Question Content Formatting (tables, justified prose, math, charts) */
 .tka-rich-content {
-  font-size: 1.03rem;
-  line-height: 1.75;
+  font-size: clamp(0.97rem, 0.35vw + 0.9rem, 1.06rem);
+  line-height: 1.72;
   color: #0F172A;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
-  overflow-x: auto;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .tka-rich-content p {
@@ -71,35 +82,138 @@
   margin-bottom: 0;
 }
 
-.tka-rich-content table {
+.tka-rich-content hr {
+  border: 0;
+  border-top: 1px solid #CBD5E1;
+  margin: 0.9rem 0;
+}
+
+.tka-rich-content .tka-stimulus-box {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-left: 4px solid #0B3B8C;
+  padding: 0.85rem 1rem;
+  border-radius: 0.65rem;
+  margin-bottom: 0.9rem;
+}
+
+@media (min-width: 640px) {
+  .tka-rich-content .tka-stimulus-box {
+    padding: 1rem 1.25rem;
+  }
+}
+
+/* Responsive framed table wrapper so wide tables stay structured without crushing columns */
+.tka-rich-content .tka-table-wrap {
   width: 100%;
   max-width: 100%;
-  border-collapse: collapse;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   margin: 0.9rem 0;
-  font-size: 0.96rem;
+  border: 1.5px solid #94A3B8;
+  border-radius: 0.75rem;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.tka-rich-content table {
+  width: 100%;
+  min-width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  font-size: clamp(0.9rem, 0.3vw + 0.84rem, 0.98rem);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Standalone fallback if a table exists directly inside contentEditable preview without wrapper */
+.tka-rich-content > table {
+  border: 1.5px solid #94A3B8;
+  margin: 0.9rem 0;
 }
 
 .tka-rich-content th,
 .tka-rich-content td {
-  border: 1px solid #94A3B8;
-  padding: 0.55rem 0.8rem;
+  border-right: 1px solid #CBD5E1;
+  border-bottom: 1px solid #CBD5E1;
+  padding: 0.6rem 0.8rem;
   text-align: left;
   vertical-align: top;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: break-word;
+  hyphens: none;
 }
 
-.tka-rich-content th {
-  background-color: #F1F5F9;
+.tka-rich-content tr > th:last-child,
+.tka-rich-content tr > td:last-child {
+  border-right: 0;
+}
+
+.tka-rich-content .tka-table-wrap tr:last-child > td,
+.tka-rich-content .tka-table-wrap tbody:last-child > tr:last-child > th {
+  border-bottom: 0;
+}
+
+/* Keep 4+ column question tables neat and legible on mobile phones via smooth horizontal scroll */
+.tka-rich-content table[data-cols="4"] th,
+.tka-rich-content table[data-cols="4"] td,
+.tka-rich-content table[data-cols="5"] th,
+.tka-rich-content table[data-cols="5"] td,
+.tka-rich-content table[data-cols="6"] th,
+.tka-rich-content table[data-cols="6"] td,
+.tka-rich-content table[data-cols="7"] th,
+.tka-rich-content table[data-cols="7"] td,
+.tka-rich-content table[data-cols="8"] th,
+.tka-rich-content table[data-cols="8"] td {
+  min-width: 7.25rem;
+}
+
+.tka-rich-content table[data-cols="3"] th,
+.tka-rich-content table[data-cols="3"] td {
+  min-width: 5.5rem;
+}
+
+@media (min-width: 640px) {
+  .tka-rich-content th,
+  .tka-rich-content td {
+    padding: 0.65rem 0.9rem;
+  }
+}
+
+.tka-rich-content thead th,
+.tka-rich-content tr:first-child th {
+  background-color: #EFF6FF;
   font-weight: 700;
-  color: #0F172A;
+  color: #0B3B8C;
+  border-bottom: 2px solid #94A3B8;
+}
+
+.tka-rich-content tbody tr:nth-child(even) td {
+  background-color: #F8FAFC;
+}
+
+.tka-rich-content table p {
+  margin-bottom: 0.25rem;
+}
+
+.tka-rich-content table p:last-child {
+  margin-bottom: 0;
+}
+
+.tka-rich-content .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
 }
 
 .tka-rich-content img {
   max-width: 100%;
   height: auto;
   border-radius: 0.5rem;
-  margin: 0.75rem 0;
+  margin: 0.75rem auto;
   border: 1px solid #CBD5E1;
+  display: block;
 }
 
 .tka-rich-content ul {

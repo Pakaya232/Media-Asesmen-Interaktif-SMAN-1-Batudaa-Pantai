@@ -1333,10 +1333,10 @@ export function StudentAssessmentPortal({
           </div>
         </header>
 
-        <main className="flex-1 flex items-center justify-center p-6 md:p-10">
-          <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+        <main className="flex-1 flex items-center justify-center p-3 sm:p-6 md:p-10">
+          <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 items-stretch">
             {/* Institutional Brief Card */}
-            <section className="lg:col-span-6 bg-gradient-to-br from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white rounded-2xl border-b-4 border-[#F5B800] shadow-lg p-8 md:p-10 flex flex-col justify-between">
+            <section className="lg:col-span-6 bg-gradient-to-br from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white rounded-2xl border-b-4 border-[#F5B800] shadow-lg p-5 sm:p-8 md:p-10 flex flex-col justify-between">
               <div>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-7">
                   <DualLogoMark size="lg" surface="dark" />
@@ -1379,7 +1379,7 @@ export function StudentAssessmentPortal({
             </section>
 
             {/* Right Student Data & Token Entry Card */}
-            <section className="lg:col-span-6 bg-white border border-blue-200/80 shadow-lg rounded-2xl p-6 sm:p-8 space-y-5 flex flex-col justify-center">
+            <section className="lg:col-span-6 bg-white border border-blue-200/80 shadow-lg rounded-2xl p-5 sm:p-8 space-y-5 flex flex-col justify-center">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
                 <div>
                   <p className="text-sm font-bold text-[#4A3880]">
@@ -1561,22 +1561,22 @@ export function StudentAssessmentPortal({
 
     return (
       <div className="min-h-screen bg-[#F4F7FC] flex flex-col">
-        <header className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white border-b-4 border-[#F5B800] px-4 sm:px-6 py-3.5 sticky top-0 z-20 shadow-sm">
-          <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">
+        <header className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white border-b-4 border-[#F5B800] px-3 sm:px-6 py-3 sm:py-3.5 sticky top-0 z-20 shadow-sm">
+          <div className="max-w-5xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <DualLogoMark size="sm" surface="dark" />
               <div className="min-w-0">
-                <span className="font-display text-base sm:text-xl font-bold text-white block truncate">
+                <span className="font-display text-base sm:text-xl font-bold text-white block leading-snug">
                   {isTerminatedCheat
                     ? 'SMAN 1 Batudaa Pantai — Status Remedial Asesmen'
                     : `SMAN 1 Batudaa Pantai — ${resultTitle}`}
                 </span>
-                <p className="text-xs font-semibold text-amber-200">
+                <p className="text-xs sm:text-sm font-semibold text-amber-200">
                   Tahun Ajaran {resultAcademicYear}
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
               {!isTerminatedCheat && (
                 <button
                   type="button"
@@ -1592,7 +1592,7 @@ export function StudentAssessmentPortal({
                       { semester: resultSemester, academicYear: resultAcademicYear }
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B800] px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                  className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 rounded-lg bg-[#F5B800] px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
                 >
                   <FileText className="h-4 w-4" /> Unduh Hasil Asesmen (PDF)
                 </button>
@@ -1607,22 +1607,22 @@ export function StudentAssessmentPortal({
                   setWindowBlurred(false);
                   setPhase('entry');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/20 cursor-pointer"
+                className="flex-1 sm:flex-initial justify-center inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-white/20 cursor-pointer"
               >
-                <KeyRound className="h-4 w-4" /> Masuk dengan Token
+                <KeyRound className="h-4 w-4" /> Masuk Token
               </button>
               <button
                 type="button"
                 onClick={onLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/20 cursor-pointer"
+                className="flex-1 sm:flex-initial justify-center inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-white/20 cursor-pointer"
               >
-                <LogOut className="h-4 w-4" /> Kembali ke Halaman Login
+                <LogOut className="h-4 w-4" /> Keluar
               </button>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 max-w-5xl mx-auto w-full p-4 sm:p-6 space-y-5">
+        <main className="flex-1 max-w-5xl mx-auto w-full p-3 sm:p-6 space-y-5">
           {/* Subject switcher if student has finished multiple subjects */}
           {completedGroups.length > 1 && (
             <div className="bg-white border border-blue-200 rounded-xl p-3.5 flex flex-wrap items-center gap-2">
@@ -1764,7 +1764,7 @@ export function StudentAssessmentPortal({
                 </p>
               </div>
 
-              <div className="p-6 sm:p-8 space-y-7">
+              <div className="p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-7">
                 {/* Assessment Citation & Identity Grid */}
                 <div className="space-y-4">
                   <p className="text-center text-sm sm:text-base italic text-slate-700">
@@ -2345,116 +2345,128 @@ export function StudentAssessmentPortal({
         windowBlurred && phase === 'exam' ? 'blur-md' : ''
       }`}
     >
-      {/* Exam Header (Per-Test Timer) */}
-      <header className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white px-4 sm:px-5 py-3 sticky top-0 z-30 border-b-4 border-[#F5B800]">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <DualLogoMark size="xs" surface="dark" />
-            <div>
-              <p className="font-display text-base font-bold text-white leading-tight">
-                {getAssessmentShortTitle(attempt?.semester || activeSemester)} · {attempt?.subject} ({attempt?.className})
-              </p>
-              <p className="text-sm text-blue-100">
-                {attempt?.studentName} · Absen {attempt?.absentNumber} · {attempt?.attemptLabel}
-              </p>
+      {/* Exam Header (Per-Test Timer & Integrated Question Navigator — Zero Overlap on All Devices) */}
+      <header className="bg-gradient-to-r from-[#0B3B8C] via-[#17469E] to-[#4A3880] text-white px-3 sm:px-5 py-2.5 sm:py-3 sticky top-0 z-30 border-b-4 border-[#F5B800] shadow-sm">
+        <div className="max-w-7xl mx-auto space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <DualLogoMark size="xs" surface="dark" />
+              <div className="min-w-0">
+                <p className="font-display text-sm sm:text-base font-bold text-white leading-tight truncate">
+                  {getAssessmentShortTitle(attempt?.semester || activeSemester)} · {attempt?.subject} ({attempt?.className})
+                </p>
+                <p className="text-xs sm:text-sm text-blue-100 truncate">
+                  {attempt?.studentName} · Absen {attempt?.absentNumber} · {attempt?.attemptLabel}
+                </p>
+              </div>
+            </div>
+
+            {/* Desktop Progress Bar */}
+            <div className="flex-1 max-w-xs hidden lg:block">
+              <div className="flex items-center justify-between text-xs sm:text-sm text-slate-200 mb-1">
+                <span>Progres Pengerjaan</span>
+                <span className="font-mono font-semibold tabular-nums">
+                  {answeredCount}/{questions.length} ({progressPct}%)
+                </span>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-sky-400 transition-all"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Timer + Tab Counter + Action Controls */}
+            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto">
+              <div className="flex items-center gap-3 sm:gap-4">
+                <div className="text-left sm:text-right">
+                  <p className="text-xs text-blue-100 leading-none">Sisa Waktu</p>
+                  <p
+                    className={`font-mono text-base sm:text-lg font-bold tabular-nums flex items-center gap-1 mt-0.5 ${
+                      remainingTestSec <= 60 ? 'text-red-300' : 'text-amber-300'
+                    }`}
+                  >
+                    <Clock className="h-4 w-4 shrink-0" />
+                    {formatSeconds(remainingTestSec)}
+                  </p>
+                </div>
+
+                <div className="text-left sm:text-right">
+                  <p className="text-xs text-blue-100 leading-none">Keluar Tab</p>
+                  <p
+                    className={`font-mono text-base sm:text-lg font-bold tabular-nums mt-0.5 ${
+                      cheatCount > 0 ? 'text-red-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    {cheatCount}/3
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQuestionNavOpen(true)}
+                  title="Buka Daftar Nomor Soal"
+                  className="rounded-lg bg-white text-slate-900 hover:bg-blue-50 px-2.5 sm:px-3 py-2 min-h-[40px] text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <LayoutGrid className="h-4 w-4 text-[#0B3B8C] shrink-0" />
+                  <span>
+                    Soal {currentIndex + 1}/{questions.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={activateWifiSetupMode}
+                  title="Aktifkan izin sementara untuk menyetel Wi-Fi / Data melalui Pengaturan Cepat atau Pengaturan Ponsel"
+                  className={`rounded-lg px-2.5 sm:px-3 py-2 min-h-[40px] text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border cursor-pointer ${
+                    wifiSetupRemainingSec > 0
+                      ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                      : 'border-slate-500 bg-slate-800/90 text-slate-100 hover:bg-slate-700'
+                  }`}
+                >
+                  <Wifi className="h-4 w-4 shrink-0" />
+                  <span>{wifiSetupRemainingSec > 0 ? `Wi-Fi (${wifiSetupRemainingSec}d)` : 'Wi-Fi'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isFinishLockedByWaitTimer}
+                  onClick={attemptFinishFlow}
+                  className={`rounded-lg px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                    isFinishLockedByWaitTimer
+                      ? 'bg-slate-700 text-slate-200 cursor-not-allowed'
+                      : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
+                  }`}
+                >
+                  {isFinishLockedByWaitTimer ? (
+                    <>
+                      <Lock className="h-4 w-4 shrink-0" /> Tunggu {formatSeconds(remainingWaitSeconds)}
+                    </>
+                  ) : (
+                    'Selesaikan Tes'
+                  )}
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Progress Bar */}
-          <div className="flex-1 max-w-xs hidden md:block">
-            <div className="flex items-center justify-between text-xs sm:text-sm text-slate-200 mb-1">
-              <span>Progres Pengerjaan</span>
-              <span className="font-mono font-semibold tabular-nums">
-                {answeredCount}/{questions.length} ({progressPct}%)
-              </span>
-            </div>
-            <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+          {/* Slim Mobile & Tablet Progress Bar */}
+          <div className="lg:hidden flex items-center gap-2.5 pt-0.5">
+            <div className="flex-1 h-2 rounded-full bg-slate-900/60 overflow-hidden">
               <div
-                className="h-full bg-sky-400 transition-all"
+                className="h-full bg-[#F5B800] transition-all"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <div className="text-right">
-              <p className="text-xs text-slate-300">Sisa Waktu Tes</p>
-              <p
-                className={`font-mono text-base sm:text-lg font-bold tabular-nums flex items-center gap-1.5 ${
-                  remainingTestSec <= 60 ? 'text-red-300' : 'text-amber-300'
-                }`}
-              >
-                <Clock className="h-4 w-4" />
-                {formatSeconds(remainingTestSec)}
-              </p>
-            </div>
-
-            <div className="text-right">
-              <p className="text-xs text-slate-300">Keluar Tab</p>
-              <p
-                className={`font-mono text-base sm:text-lg font-bold tabular-nums ${
-                  cheatCount > 0 ? 'text-red-300' : 'text-emerald-300'
-                }`}
-              >
-                {cheatCount}/3
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={activateWifiSetupMode}
-              title="Aktifkan izin sementara untuk menyetel Wi-Fi / Data melalui Pengaturan Cepat atau Pengaturan Ponsel"
-              className={`rounded-lg px-3 py-2 text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border cursor-pointer ${
-                wifiSetupRemainingSec > 0
-                  ? 'border-sky-400 bg-sky-500/20 text-sky-100'
-                  : 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
-              }`}
-            >
-              <Wifi className="h-4 w-4" />
-              {wifiSetupRemainingSec > 0 ? `Setel Wi-Fi (${wifiSetupRemainingSec}d)` : 'Setel Wi-Fi'}
-            </button>
-
-            <button
-              type="button"
-              disabled={isFinishLockedByWaitTimer}
-              onClick={attemptFinishFlow}
-              className={`rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                isFinishLockedByWaitTimer
-                  ? 'bg-slate-700 text-slate-200 cursor-not-allowed'
-                  : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
-              }`}
-            >
-              {isFinishLockedByWaitTimer ? (
-                <>
-                  <Lock className="h-4 w-4" /> Tunggu {formatSeconds(remainingWaitSeconds)}
-                </>
-              ) : (
-                'Selesaikan Tes'
-              )}
-            </button>
+            <span className="text-xs font-mono font-semibold text-blue-100 tabular-nums shrink-0">
+              {answeredCount}/{questions.length} terjawab ({progressPct}%)
+            </span>
           </div>
         </div>
       </header>
-
-      {/* Minimized Top-Right Floating Question Number Box */}
-      <div className="fixed top-[74px] right-4 z-30">
-        <button
-          type="button"
-          onClick={() => setQuestionNavOpen(true)}
-          title="Klik untuk membuka Daftar Nomor Soal"
-          className="rounded-xl border border-slate-300 bg-white/95 backdrop-blur-xs shadow-md px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-slate-50 cursor-pointer transition-all"
-        >
-          <LayoutGrid className="h-5 w-5 text-sky-700 shrink-0" />
-          <div className="text-left leading-tight">
-            <p className="text-sm font-bold text-slate-900">
-              No. {currentIndex + 1}/{questions.length}
-            </p>
-            <p className="text-xs font-mono font-semibold text-emerald-800 tabular-nums">
-              {answeredCount} terjawab
-            </p>
-          </div>
-        </button>
-      </div>
 
       {(!isOnline || hasUnsyncedDraft) && (
         <div className="bg-amber-600 text-white text-sm font-semibold text-center py-2.5 px-4">
@@ -2525,8 +2537,8 @@ export function StudentAssessmentPortal({
       )}
 
       {/* TKA Full-Width Question Stage */}
-      <main className="flex-1 max-w-5xl mx-auto w-full p-4 md:p-6 pt-16 md:pt-8">
-        <section className="bg-white border border-slate-200 rounded-2xl p-6 md:p-8 space-y-6">
+      <main className="flex-1 max-w-5xl mx-auto w-full p-2.5 sm:p-4 md:p-6">
+        <section className="bg-white border border-slate-200 rounded-xl sm:rounded-2xl p-4 sm:p-6 md:p-8 space-y-5 sm:space-y-6 shadow-xs">
           {currentQuestion && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
@@ -2593,7 +2605,7 @@ export function StudentAssessmentPortal({
                           key={opt.id}
                           type="button"
                           onClick={() => updateAnswerForCurrent({ selectedKeys: [opt.id] })}
-                          className={`w-full text-left rounded-xl border p-4 flex items-start gap-3.5 transition-colors cursor-pointer ${
+                          className={`w-full text-left rounded-xl border p-3.5 sm:p-4 flex items-start gap-3 sm:gap-3.5 transition-colors cursor-pointer min-w-0 ${
                             selected
                               ? 'border-sky-600 bg-sky-50 text-slate-900'
                               : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-900'
@@ -2608,7 +2620,9 @@ export function StudentAssessmentPortal({
                           >
                             {labelLetter}
                           </span>
-                          <RichQuestionRenderer html={opt.textHtml} className="text-base pt-0.5" />
+                          <div className="min-w-0 flex-1 pt-0.5">
+                            <RichQuestionRenderer html={opt.textHtml} className="text-base" />
+                          </div>
                         </button>
                       );
                     })}
@@ -2670,7 +2684,7 @@ export function StudentAssessmentPortal({
                                 });
                               }
                             }}
-                            className={`w-full text-left rounded-xl border-2 p-4 flex items-start gap-3.5 transition-colors cursor-pointer ${
+                            className={`w-full text-left rounded-xl border-2 p-3.5 sm:p-4 flex items-start gap-3 sm:gap-3.5 transition-colors cursor-pointer min-w-0 ${
                               selected
                                 ? 'border-indigo-600 bg-indigo-50/70 text-slate-900'
                                 : reachedMax
@@ -2687,7 +2701,7 @@ export function StudentAssessmentPortal({
                             >
                               {selected ? <Check className="h-4 w-4" /> : labelLetter}
                             </span>
-                            <div className="flex-1 pt-0.5">
+                            <div className="min-w-0 flex-1 pt-0.5">
                               <RichQuestionRenderer html={opt.textHtml} className="text-base" />
                             </div>
                           </button>
@@ -2697,76 +2711,141 @@ export function StudentAssessmentPortal({
                   );
                 })()}
 
-                {/* c. Benar - Salah (3 statements) */}
+                {/* c. Benar - Salah (3 statements — stacked cards on mobile, structured table on tablet/desktop) */}
                 {currentQuestion.type === 'BS' && (
-                  <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                    <table className="w-full text-base">
-                      <thead className="bg-slate-50 text-sm font-bold text-slate-800 border-b border-slate-200">
-                        <tr>
-                          <th className="p-4 text-left">Pernyataan</th>
-                          <th className="p-4 text-center w-28">Benar</th>
-                          <th className="p-4 text-center w-28">Salah</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {currentQuestion.bsStatements.map((st, idx) => {
-                          const val = currentAnswer?.bsAnswers?.[st.id];
-                          return (
-                            <tr key={st.id}>
-                              <td className="p-4 text-slate-900">
-                                <div className="flex items-start gap-2.5">
-                                  <span className="font-mono font-bold text-slate-700 shrink-0">
-                                    {idx + 1}.
-                                  </span>
-                                  <RichQuestionRenderer html={st.textHtml} className="text-base" />
-                                </div>
-                              </td>
-                              <td className="p-4 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateAnswerForCurrent({
-                                      bsAnswers: {
-                                        ...(currentAnswer?.bsAnswers || {}),
-                                        [st.id]: true,
-                                      },
-                                    })
-                                  }
-                                  className={`px-4 py-2 rounded-lg text-sm font-bold border cursor-pointer ${
-                                    val === true
-                                      ? 'bg-emerald-600 text-white border-emerald-600'
-                                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  Benar
-                                </button>
-                              </td>
-                              <td className="p-4 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateAnswerForCurrent({
-                                      bsAnswers: {
-                                        ...(currentAnswer?.bsAnswers || {}),
-                                        [st.id]: false,
-                                      },
-                                    })
-                                  }
-                                  className={`px-4 py-2 rounded-lg text-sm font-bold border cursor-pointer ${
-                                    val === false
-                                      ? 'bg-red-600 text-white border-red-600'
-                                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  Salah
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <>
+                    {/* Mobile Cards (< md) */}
+                    <div className="md:hidden space-y-3">
+                      {currentQuestion.bsStatements.map((st, idx) => {
+                        const val = currentAnswer?.bsAnswers?.[st.id];
+                        return (
+                          <div
+                            key={st.id}
+                            className="rounded-xl border border-slate-300 bg-white p-4 space-y-3"
+                          >
+                            <div className="flex items-start gap-2.5 text-slate-900 min-w-0">
+                              <span className="font-mono font-bold text-[#0B3B8C] shrink-0">
+                                {idx + 1}.
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <RichQuestionRenderer html={st.textHtml} className="text-base" />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateAnswerForCurrent({
+                                    bsAnswers: {
+                                      ...(currentAnswer?.bsAnswers || {}),
+                                      [st.id]: true,
+                                    },
+                                  })
+                                }
+                                className={`min-h-[44px] px-4 py-2.5 rounded-lg text-sm font-bold border cursor-pointer transition-colors ${
+                                  val === true
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                Benar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateAnswerForCurrent({
+                                    bsAnswers: {
+                                      ...(currentAnswer?.bsAnswers || {}),
+                                      [st.id]: false,
+                                    },
+                                  })
+                                }
+                                className={`min-h-[44px] px-4 py-2.5 rounded-lg text-sm font-bold border cursor-pointer transition-colors ${
+                                  val === false
+                                    ? 'bg-red-600 text-white border-red-600'
+                                    : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                Salah
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Tablet & Desktop Table (md+) */}
+                    <div className="hidden md:block border border-slate-300 rounded-xl overflow-x-auto bg-white">
+                      <table className="w-full text-base">
+                        <thead className="bg-slate-50 text-sm font-bold text-slate-800 border-b border-slate-200">
+                          <tr>
+                            <th className="p-4 text-left">Pernyataan</th>
+                            <th className="p-4 text-center w-28">Benar</th>
+                            <th className="p-4 text-center w-28">Salah</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {currentQuestion.bsStatements.map((st, idx) => {
+                            const val = currentAnswer?.bsAnswers?.[st.id];
+                            return (
+                              <tr key={st.id}>
+                                <td className="p-4 text-slate-900">
+                                  <div className="flex items-start gap-2.5 min-w-0">
+                                    <span className="font-mono font-bold text-slate-700 shrink-0">
+                                      {idx + 1}.
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <RichQuestionRenderer html={st.textHtml} className="text-base" />
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="p-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateAnswerForCurrent({
+                                        bsAnswers: {
+                                          ...(currentAnswer?.bsAnswers || {}),
+                                          [st.id]: true,
+                                        },
+                                      })
+                                    }
+                                    className={`px-4 py-2 rounded-lg text-sm font-bold border cursor-pointer ${
+                                      val === true
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    Benar
+                                  </button>
+                                </td>
+                                <td className="p-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateAnswerForCurrent({
+                                        bsAnswers: {
+                                          ...(currentAnswer?.bsAnswers || {}),
+                                          [st.id]: false,
+                                        },
+                                      })
+                                    }
+                                    className={`px-4 py-2 rounded-lg text-sm font-bold border cursor-pointer ${
+                                      val === false
+                                        ? 'bg-red-600 text-white border-red-600'
+                                        : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    Salah
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
 
                 {/* d. Menjodohkan (3 statements, 5 options — 1-to-1 unique option lock) */}
@@ -2800,11 +2879,13 @@ export function StudentAssessmentPortal({
                                   : 'text-slate-800'
                               }`}
                             >
-                              <div className="flex items-start gap-2">
+                              <div className="flex items-start gap-2 min-w-0 flex-1">
                                 <span className="font-mono font-bold text-slate-900 shrink-0">
                                   {letter}.
                                 </span>
-                                <RichQuestionRenderer html={opt.textHtml} className="text-sm sm:text-base" />
+                                <div className="min-w-0 flex-1">
+                                  <RichQuestionRenderer html={opt.textHtml} className="text-sm sm:text-base" />
+                                </div>
                               </div>
                               {ownerIdx !== undefined && (
                                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-800 shrink-0">
@@ -2822,13 +2903,15 @@ export function StudentAssessmentPortal({
                           return (
                             <div
                               key={ms.id}
-                              className="rounded-xl border border-slate-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                              className="rounded-xl border border-slate-300 p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
                             >
-                              <div className="text-base text-slate-900 flex items-start gap-2">
+                              <div className="text-base text-slate-900 flex items-start gap-2 min-w-0 flex-1">
                                 <span className="font-mono font-bold text-slate-700 shrink-0">
                                   P{idx + 1}.
                                 </span>
-                                <RichQuestionRenderer html={ms.textHtml} className="text-base" />
+                                <div className="min-w-0 flex-1">
+                                  <RichQuestionRenderer html={ms.textHtml} className="text-base" />
+                                </div>
                               </div>
                               <select
                                 value={chosen}
@@ -2847,7 +2930,7 @@ export function StudentAssessmentPortal({
                                   }
                                   updateAnswerForCurrent({ matchingAnswers: nextMap });
                                 }}
-                                className="rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm font-semibold bg-white sm:w-80 shrink-0 text-slate-900"
+                                className="rounded-lg border border-slate-300 px-3.5 py-2.5 min-h-[44px] text-sm sm:text-base font-semibold bg-white w-full md:w-80 lg:w-96 shrink-0 text-slate-900"
                               >
                                 <option value="">
                                   {chosen ? '-- Kosongkan / Lepas Pasangan --' : '-- Pilih Pasangan --'}
@@ -2934,27 +3017,28 @@ export function StudentAssessmentPortal({
               </div>
 
               {/* Navigation Buttons */}
-              <div className="pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="pt-5 border-t border-slate-200 grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3">
                 <button
                   type="button"
                   disabled={currentIndex === 0}
                   onClick={() => navigateToQuestion(currentIndex - 1)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 sm:px-4 py-3 min-h-[46px] text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
                 >
-                  <ChevronLeft className="h-4 w-4" /> Soal Sebelumnya
+                  <ChevronLeft className="h-4 w-4 shrink-0" />
+                  <span>Sebelumnya</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => updateAnswerForCurrent({ isFlagged: !currentAnswer?.isFlagged })}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-4 py-3 text-sm font-semibold cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3.5 sm:px-4 py-3 min-h-[46px] text-sm font-semibold cursor-pointer ${
                     currentAnswer?.isFlagged
                       ? 'border-amber-500 bg-amber-50 text-amber-900'
                       : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
                   }`}
                 >
-                  <Flag className="h-4 w-4" />{' '}
-                  {currentAnswer?.isFlagged ? 'Ditandai Ragu' : 'Ragu-ragu'}
+                  <Flag className="h-4 w-4 shrink-0" />
+                  <span>{currentAnswer?.isFlagged ? 'Ditandai Ragu' : 'Ragu-ragu'}</span>
                 </button>
 
                 {currentIndex < questions.length - 1 ? (
@@ -2964,16 +3048,17 @@ export function StudentAssessmentPortal({
                       setNavigationNotice('');
                       navigateToQuestion(currentIndex + 1);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-800 cursor-pointer"
+                    className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-5 py-3 min-h-[46px] text-sm sm:text-base font-bold text-white hover:bg-slate-800 cursor-pointer"
                   >
-                    Simpan &amp; Lanjut <ChevronRight className="h-4 w-4" />
+                    <span>Simpan &amp; Lanjut</span>
+                    <ChevronRight className="h-4 w-4 shrink-0" />
                   </button>
                 ) : (
                   <button
                     type="button"
                     disabled={isFinishLockedByWaitTimer}
                     onClick={attemptFinishFlow}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-5 py-3 text-sm font-bold ${
+                    className={`col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-5 py-3 min-h-[46px] text-sm sm:text-base font-bold ${
                       isFinishLockedByWaitTimer
                         ? 'bg-slate-300 text-slate-700 cursor-not-allowed'
                         : 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer'
@@ -2981,12 +3066,12 @@ export function StudentAssessmentPortal({
                   >
                     {isFinishLockedByWaitTimer ? (
                       <>
-                        <Lock className="h-4 w-4" /> Selesai Aktif dalam{' '}
+                        <Lock className="h-4 w-4 shrink-0" /> Selesai Aktif dalam{' '}
                         {formatSeconds(remainingWaitSeconds)}
                       </>
                     ) : (
                       <>
-                        <CheckCircle2 className="h-4 w-4" /> Kumpulkan Jawaban
+                        <CheckCircle2 className="h-4 w-4 shrink-0" /> Kumpulkan Jawaban
                       </>
                     )}
                   </button>

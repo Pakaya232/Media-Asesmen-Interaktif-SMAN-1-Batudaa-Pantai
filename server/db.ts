@@ -345,14 +345,46 @@ export function genId(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
 }
 
-export function generateRandomStudentUsername(): string {
-  for (let i = 0; i < 20; i++) {
-    const code = `SBP-${crypto.randomInt(1000, 9999)}`;
-    const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(code);
-    if (!existing) return code;
+export function generateNextStudentUsername(reservedLower?: Set<string>): string {
+  const rows = db.prepare('SELECT username FROM users').all() as Array<{ username: string }>;
+  const usedLower = new Set<string>();
+  let maxNum = 0;
+
+  for (const r of rows) {
+    const uname = String(r.username || '').trim();
+    if (!uname) continue;
+    usedLower.add(uname.toLowerCase());
+    const m = /^murid(\d+)$/i.exec(uname);
+    if (m) {
+      const n = Number.parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
   }
-  return `SBP-${Date.now().toString().slice(-5)}`;
+
+  if (reservedLower) {
+    for (const r of reservedLower) {
+      const low = String(r || '').trim().toLowerCase();
+      if (!low) continue;
+      usedLower.add(low);
+      const m = /^murid(\d+)$/i.exec(low);
+      if (m) {
+        const n = Number.parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+  }
+
+  let nextNum = maxNum + 1;
+  while (true) {
+    const candidate = `murid${String(nextNum).padStart(2, '0')}`;
+    if (!usedLower.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+    nextNum++;
+  }
 }
+
+export const generateRandomStudentUsername = generateNextStudentUsername;
 
 export function generateTokenCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -997,6 +1029,7 @@ export function seedDatabaseIfNeeded() {
 
   applySchoolRosterAndCatalogMigrationV2();
   ensureClassXBCoverageMigrationV3();
+  ensureSequentialMuridUsernamesMigrationV4();
 
   getClassList();
   getSubjectList();
@@ -1184,19 +1217,18 @@ export function applySchoolRosterAndCatalogMigrationV2(force = false) {
        VALUES (?, ?, ?, ?, 'student', '[]', ?, 1, ?)`
     );
 
+    let seqCounter = 1;
     for (const cls of targetClasses) {
-      const names = SCHOOL_ROSTER_V2[cls];
+      const names = [...SCHOOL_ROSTER_V2[cls]].sort((a, b) => a.localeCompare(b));
       names.forEach((fullName, idx) => {
         let uname = '';
-        for (let attempt = 0; attempt < 50; attempt++) {
-          const candidate = `SBP-${crypto.randomInt(1000, 9999)}`;
+        while (true) {
+          const candidate = `murid${String(seqCounter).padStart(2, '0')}`;
+          seqCounter++;
           if (!usedUsernames.has(candidate.toLowerCase())) {
             uname = candidate;
             break;
           }
-        }
-        if (!uname) {
-          uname = `SBP-${cls}${String(idx + 1).padStart(2, '0')}`;
         }
         usedUsernames.add(uname.toLowerCase());
         const stuId = `usr_murid_${cls.toLowerCase()}_${String(idx + 1).padStart(2, '0')}`;
@@ -1317,6 +1349,116 @@ export function ensureClassXBCoverageMigrationV3(force = false) {
   }
 
   if (updatedCount > 0) {
+    syncDevSnapshotIfApplicable({ incrementMutation: true });
+  }
+}
+
+export function ensureSequentialMuridUsernamesMigrationV4(force = false) {
+  const alreadyRow = db
+    .prepare("SELECT value FROM system_meta WHERE key = 'student_username_murid_seq_v4'")
+    .get() as { value: string } | undefined;
+  if (!force && alreadyRow?.value === '1') {
+    return;
+  }
+
+  const studentRows = db
+    .prepare("SELECT id, username, full_name, classes_json, created_at FROM users WHERE role = 'student'")
+    .all() as Array<{
+    id: string;
+    username: string;
+    full_name: string;
+    classes_json: string;
+    created_at: string;
+  }>;
+
+  if (studentRows.length === 0) {
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('student_username_murid_seq_v4', '1')").run();
+    return;
+  }
+
+  const nonStudentRows = db
+    .prepare("SELECT username FROM users WHERE role != 'student'")
+    .all() as Array<{ username: string }>;
+  const reservedNonStudent = new Set(nonStudentRows.map((r) => String(r.username || '').toLowerCase()));
+
+  const parsedStudents = studentRows.map((row) => {
+    let firstClass = '';
+    try {
+      const cls = JSON.parse(row.classes_json || '[]');
+      if (Array.isArray(cls) && cls.length > 0) firstClass = String(cls[0] || '');
+    } catch {
+      firstClass = '';
+    }
+    return {
+      id: String(row.id),
+      oldUsername: String(row.username || ''),
+      fullName: String(row.full_name || ''),
+      firstClass,
+      createdAt: String(row.created_at || ''),
+    };
+  });
+
+  parsedStudents.sort((a, b) => {
+    const cmpClass = a.firstClass.localeCompare(b.firstClass);
+    if (cmpClass !== 0) return cmpClass;
+    const cmpName = a.fullName.localeCompare(b.fullName);
+    if (cmpName !== 0) return cmpName;
+    const cmpCreated = a.createdAt.localeCompare(b.createdAt);
+    if (cmpCreated !== 0) return cmpCreated;
+    return a.id.localeCompare(b.id);
+  });
+
+  let seq = 1;
+  const assignments: Array<{ id: string; oldUsername: string; newUsername: string }> = [];
+  for (const stu of parsedStudents) {
+    let candidate = '';
+    while (true) {
+      candidate = `murid${String(seq).padStart(2, '0')}`;
+      seq++;
+      if (!reservedNonStudent.has(candidate.toLowerCase())) break;
+    }
+    assignments.push({
+      id: stu.id,
+      oldUsername: stu.oldUsername,
+      newUsername: candidate,
+    });
+  }
+
+  const changedAssignments = assignments.filter((a) => a.oldUsername !== a.newUsername);
+
+  db.exec('BEGIN');
+  try {
+    if (changedAssignments.length > 0) {
+      const tmpStmt = db.prepare('UPDATE users SET username = ? WHERE id = ?');
+      for (const a of changedAssignments) {
+        tmpStmt.run(`__tmp_murid_v4_${a.id}`, a.id);
+      }
+      const finalUserStmt = db.prepare('UPDATE users SET username = ? WHERE id = ?');
+      const updateAttemptStmt = db.prepare('UPDATE exam_attempts SET student_username = ? WHERE student_id = ?');
+      const updateRemedialStmt = db.prepare('UPDATE remedial_requests SET student_username = ? WHERE student_id = ?');
+      for (const a of changedAssignments) {
+        finalUserStmt.run(a.newUsername, a.id);
+        updateAttemptStmt.run(a.newUsername, a.id);
+        updateRemedialStmt.run(a.newUsername, a.id);
+      }
+    } else {
+      // Ensure denormalized student_username matches users.username
+      const updateAttemptStmt = db.prepare('UPDATE exam_attempts SET student_username = ? WHERE student_id = ?');
+      const updateRemedialStmt = db.prepare('UPDATE remedial_requests SET student_username = ? WHERE student_id = ?');
+      for (const a of assignments) {
+        updateAttemptStmt.run(a.newUsername, a.id);
+        updateRemedialStmt.run(a.newUsername, a.id);
+      }
+    }
+
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('student_username_murid_seq_v4', '1')").run();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  if (changedAssignments.length > 0) {
     syncDevSnapshotIfApplicable({ incrementMutation: true });
   }
 }
@@ -2522,7 +2664,7 @@ export function buildInternalRemoteState(rev: number): RemotePersistentStatePayl
     deletedSubjects: Array.from(getDeletedNamesMeta('deleted_subjects')),
     passwordHashes,
     sessionSecret: getSessionSigningSecret(),
-    rosterVersion: 3,
+    rosterVersion: 4,
     sessions: activeSessionRows.map((s) => ({
       token: String(s.token),
       userId: String(s.user_id),
@@ -3275,14 +3417,22 @@ export function applyRemotePersistentState(payload: RemotePersistentStatePayload
   if (!payload.rosterVersion || payload.rosterVersion < 2) {
     applySchoolRosterAndCatalogMigrationV2(true);
     ensureClassXBCoverageMigrationV3(true);
+    ensureSequentialMuridUsernamesMigrationV4(true);
     markRemoteStateDirty();
   } else if (payload.rosterVersion < 3) {
     db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('roster_migration_v2', '1')").run();
     ensureClassXBCoverageMigrationV3(true);
+    ensureSequentialMuridUsernamesMigrationV4(true);
+    markRemoteStateDirty();
+  } else if (payload.rosterVersion < 4) {
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('roster_migration_v2', '1')").run();
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('xb_coverage_migration_v3', '1')").run();
+    ensureSequentialMuridUsernamesMigrationV4(true);
     markRemoteStateDirty();
   } else {
     db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('roster_migration_v2', '1')").run();
     db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('xb_coverage_migration_v3', '1')").run();
+    db.prepare("INSERT OR REPLACE INTO system_meta (key, value) VALUES ('student_username_murid_seq_v4', '1')").run();
   }
 }
 

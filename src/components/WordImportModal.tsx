@@ -172,27 +172,27 @@ export function WordImportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
-          <div>
-            <h3 className="font-display text-xl font-bold text-slate-900">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50 gap-3">
+          <div className="min-w-0">
+            <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900">
               Impor Soal &amp; Stimulus Otomatis dari Dokumen Word (.docx)
             </h3>
-            <p className="text-sm text-slate-700 mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-700 mt-0.5">
               Menyalin wacana/stimulus, teks rata kiri-kanan, gambar, grafik, tabel, dan rumus matematika secara utuh ke Bank Soal.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900"
+            className="p-2 rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900 shrink-0"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm sm:text-base font-medium text-red-900">
               {error}
@@ -285,7 +285,7 @@ export function WordImportModal({
 
           <div
             onClick={() => fileRef.current?.click()}
-            className="border-2 border-dashed border-slate-300 rounded-xl p-8 text-center hover:border-sky-600 hover:bg-sky-50/40 transition-colors cursor-pointer"
+            className="border-2 border-dashed border-slate-300 rounded-xl p-5 sm:p-8 text-center hover:border-sky-600 hover:bg-sky-50/40 transition-colors cursor-pointer"
           >
             <UploadCloud className="h-10 w-10 text-slate-500 mx-auto mb-2" />
             <p className="text-base font-bold text-slate-900">
@@ -461,14 +461,16 @@ export function WordImportModal({
                         {q.options.map((opt) => (
                           <div
                             key={opt.id}
-                            className={`rounded-lg border px-3.5 py-2.5 flex items-start gap-2 ${
+                            className={`rounded-lg border px-3.5 py-2.5 flex items-start gap-2 min-w-0 ${
                               q.correctKeys.includes(opt.id)
                                 ? 'border-emerald-300 bg-emerald-50 text-emerald-950 font-medium'
                                 : 'border-slate-200 bg-white text-slate-800'
                             }`}
                           >
-                            <span className="font-mono font-bold">{opt.id}.</span>
-                            <RichQuestionRenderer html={opt.textHtml} className="text-sm" />
+                            <span className="font-mono font-bold shrink-0">{opt.id}.</span>
+                            <div className="min-w-0 flex-1">
+                              <RichQuestionRenderer html={opt.textHtml} className="text-sm" />
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -524,7 +526,7 @@ export function WordImportModal({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
           <span className="text-sm text-slate-700">
             Stimulus, gambar, grafik, tabel, rumus, dan perataan paragraf ikut tersimpan ke Bank Soal.
           </span>

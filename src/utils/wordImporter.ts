@@ -141,6 +141,18 @@ function applyParagraphAlignmentsToHtml(html: string, alignments: string[]): str
       p.style.textAlign = align;
     }
   });
+
+  // Remove rigid Word table/column widths & attributes so tables remain cleanly responsive
+  for (const col of Array.from(root.querySelectorAll('colgroup, col'))) {
+    col.remove();
+  }
+  for (const tblEl of Array.from(root.querySelectorAll('table, tr, td, th'))) {
+    tblEl.removeAttribute('width');
+    tblEl.removeAttribute('height');
+    tblEl.removeAttribute('nowrap');
+    tblEl.removeAttribute('style');
+  }
+
   return root.innerHTML;
 }
 

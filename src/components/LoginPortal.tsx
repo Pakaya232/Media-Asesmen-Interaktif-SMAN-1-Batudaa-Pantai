@@ -107,13 +107,13 @@ export function LoginPortal({
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-5 sm:p-8">
+      <main className="flex-1 flex items-center justify-center p-3 sm:p-8">
         <div className="w-full max-w-xl">
           {/* Login Card */}
           <section className="bg-white border border-blue-200/80 rounded-2xl shadow-lg overflow-hidden">
             {/* Institutional Emblem Masthead Inside Login Card */}
-            <div className="bg-gradient-to-r from-[#0B3B8C] via-[#1D4ED8] to-[#4A3880] px-6 sm:px-8 py-5 text-white border-b-2 border-[#F5B800]">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="bg-gradient-to-r from-[#0B3B8C] via-[#1D4ED8] to-[#4A3880] px-4 sm:px-8 py-4 sm:py-5 text-white border-b-2 border-[#F5B800]">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-4">
                 <DualLogoMark size="lg" surface="dark" />
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold uppercase tracking-wide text-amber-300">
@@ -129,7 +129,7 @@ export function LoginPortal({
               </div>
             </div>
 
-            <div className="p-6 sm:p-8 flex flex-col justify-center">
+            <div className="p-5 sm:p-8 flex flex-col justify-center">
               <div className="mb-6">
                 <h2 className="font-display text-2xl font-bold text-[#0B3B8C]">Masuk Portal</h2>
                 <p className="text-base text-slate-700 mt-1">

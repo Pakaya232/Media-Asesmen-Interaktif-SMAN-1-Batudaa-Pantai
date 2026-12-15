@@ -21,7 +21,7 @@ import {
   ensureRemoteStateSynced,
   flushRemoteStateIfDirty,
   genId,
-  generateRandomStudentUsername,
+  generateNextStudentUsername,
   generateTokenCode,
   getAttemptLabel,
   getAssessmentSettings,
@@ -473,7 +473,7 @@ app.post('/api/users', requireAuth, requireRole('admin', 'teacher'), (req: Authe
   }
 
   if (role === 'student' && !username) {
-    username = generateRandomStudentUsername();
+    username = generateNextStudentUsername();
   }
   if (!username) {
     res.status(400).json({ error: 'Username wajib diisi.' });
@@ -554,7 +554,7 @@ app.post(
         }
         if (!username) {
           do {
-            username = generateRandomStudentUsername();
+            username = generateNextStudentUsername(seenUsernames);
           } while (seenUsernames.has(username.toLowerCase()));
         }
         seenUsernames.add(username.toLowerCase());
@@ -628,6 +628,19 @@ app.put('/api/users/:id', requireAuth, requireRole('admin', 'teacher'), (req: Au
   db.prepare(
     'UPDATE users SET username = ?, full_name = ?, subjects_json = ?, classes_json = ?, is_active = ? WHERE id = ?'
   ).run(username, fullName, JSON.stringify(subjects), JSON.stringify(classes), isActive, target.id);
+
+  if (target.role === 'student' && (username !== target.username || fullName !== target.fullName)) {
+    db.prepare('UPDATE exam_attempts SET student_username = ?, student_name = ? WHERE student_id = ?').run(
+      username,
+      fullName,
+      target.id
+    );
+    db.prepare('UPDATE remedial_requests SET student_username = ?, student_name = ? WHERE student_id = ?').run(
+      username,
+      fullName,
+      target.id
+    );
+  }
 
   if (isActive === 0) {
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(target.id);
@@ -818,7 +831,7 @@ app.post(
 );
 
 app.get('/api/users/generate-username', requireAuth, requireRole('admin', 'teacher'), (_req, res: Response) => {
-  res.json({ username: generateRandomStudentUsername() });
+  res.json({ username: generateNextStudentUsername() });
 });
 
 // ---------- CLASS MANAGEMENT ROUTES (ADMIN & TEACHER) ----------

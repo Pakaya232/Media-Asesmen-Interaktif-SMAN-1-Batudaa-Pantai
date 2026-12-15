@@ -498,23 +498,23 @@ export function RekapAndAnalysisView({
   return (
     <div className="space-y-6">
       {/* Top Search, Filter, Sort & Export Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1">
-          <div className="relative min-w-[200px] flex-1 max-w-xs">
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+          <div className="relative w-full sm:min-w-[200px] sm:flex-1 sm:max-w-xs">
             <Search className="h-4 w-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari siswa, kelas, mapel..."
-              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
             />
           </div>
 
           <select
             value={filterSubject}
             onChange={(e) => onFilterSubjectChange(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+            className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
           >
             <option value="">Semua Mata Pelajaran</option>
             {subjects.map((s) => (
@@ -527,7 +527,7 @@ export function RekapAndAnalysisView({
           <select
             value={filterClass}
             onChange={(e) => onFilterClassChange(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+            className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
           >
             <option value="">Semua Kelas</option>
             {classes.map((c) => (
@@ -541,7 +541,7 @@ export function RekapAndAnalysisView({
             <select
               value={filterSemester}
               onChange={(e) => onFilterSemesterChange(e.target.value as '' | SemesterType)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+              className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
             >
               <option value="">Semua Semester</option>
               <option value="Ganjil">Semester Ganjil</option>
@@ -553,7 +553,7 @@ export function RekapAndAnalysisView({
             <select
               value={filterAcademicYear}
               onChange={(e) => onFilterAcademicYearChange(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+              className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
             >
               <option value="">Semua Tahun Ajaran</option>
               {availableYears.map((y) => (
@@ -567,7 +567,7 @@ export function RekapAndAnalysisView({
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white"
+            className="w-full sm:w-auto max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:text-base text-slate-900 bg-white min-h-[42px]"
           >
             <option value="name_asc">Urut: Nama A–Z</option>
             <option value="name_desc">Urut: Nama Z–A</option>
@@ -621,7 +621,7 @@ export function RekapAndAnalysisView({
       </div>
 
       {/* Sub-navigation Segmented Tabs */}
-      <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-slate-200/80 rounded-xl">
+      <div className="flex flex-wrap sm:inline-flex items-center gap-1.5 p-1.5 bg-slate-200/80 rounded-xl w-full sm:w-auto">
         <button
           type="button"
           onClick={() => setSubTab('scores')}
@@ -1566,11 +1566,11 @@ export function RekapAndAnalysisView({
 
       {/* PER-STUDENT ANSWER INSPECTION & MANUAL ESSAY GRADING MODAL */}
       {liveSelectedSummary && activeInspectionAttempt && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
-              <div>
-                <h3 className="font-display text-xl font-bold text-slate-900">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900 truncate">
                   Analisis Jawaban: {liveSelectedSummary.studentName}
                 </h3>
                 <p className="text-sm sm:text-base text-slate-700 mt-0.5">
@@ -1583,13 +1583,13 @@ export function RekapAndAnalysisView({
               <button
                 type="button"
                 onClick={() => setSelectedStudentSummary(null)}
-                className="p-2 rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900"
+                className="p-2 rounded-lg text-slate-600 hover:bg-slate-200 hover:text-slate-900 shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="px-6 py-3 border-b border-slate-200 flex flex-wrap items-center gap-2 bg-white">
+            <div className="px-4 sm:px-6 py-3 border-b border-slate-200 flex flex-wrap items-center gap-2 bg-white">
               {liveSelectedSummary.attempts.map((att) => (
                 <button
                   key={att.id}
@@ -1623,7 +1623,7 @@ export function RekapAndAnalysisView({
             {(() => {
               const comp = describeAttemptCompletion(activeInspectionAttempt);
               return (
-                <div className="px-6 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="px-4 sm:px-6 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-sm">
                   <div>
                     <span className="font-semibold text-slate-800">Cara Penyelesaian: </span>
                     <span
@@ -1648,7 +1648,7 @@ export function RekapAndAnalysisView({
               );
             })()}
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
               {activeInspectionAttempt.questionOrder.map((qId, idx) => {
                 const q = questionMap.get(qId);
                 const rec = activeInspectionAttempt.answers[qId];
@@ -1659,7 +1659,7 @@ export function RekapAndAnalysisView({
                 );
 
                 return (
-                  <div key={qId} className="rounded-xl border border-slate-200 p-5 space-y-3.5">
+                  <div key={qId} className="rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3.5 min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
                       <span className="text-sm sm:text-base font-bold text-slate-900">
                         Soal #{idx + 1} · {q ? QUESTION_TYPE_LABELS[q.type] : 'Soal'}
@@ -1734,10 +1734,12 @@ export function RekapAndAnalysisView({
                               q.correctKeys.map((key) => {
                                 const opt = q.options.find((o) => o.id === key);
                                 return (
-                                  <div key={key} className="flex items-start gap-2">
+                                  <div key={key} className="flex items-start gap-2 min-w-0">
                                     <span className="font-mono font-bold shrink-0">{key}.</span>
                                     {opt ? (
-                                      <RichQuestionRenderer html={opt.textHtml} className="text-sm sm:text-base text-emerald-950" />
+                                      <div className="min-w-0 flex-1">
+                                        <RichQuestionRenderer html={opt.textHtml} className="text-sm sm:text-base text-emerald-950" />
+                                      </div>
                                     ) : (
                                       <span>{key}</span>
                                     )}
@@ -1756,7 +1758,9 @@ export function RekapAndAnalysisView({
                               <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 border-b last:border-b-0 border-emerald-200/70 pb-1 last:pb-0">
                                 <div className="flex items-start gap-2 min-w-0 flex-1">
                                   <span className="font-mono font-bold shrink-0">P{si + 1}.</span>
-                                  <RichQuestionRenderer html={s.textHtml} className="text-sm sm:text-base text-emerald-950" />
+                                  <div className="min-w-0 flex-1">
+                                    <RichQuestionRenderer html={s.textHtml} className="text-sm sm:text-base text-emerald-950" />
+                                  </div>
                                 </div>
                                 <span className="font-bold text-emerald-900 bg-white/80 border border-emerald-300 rounded px-2 py-0.5 text-xs sm:text-sm shrink-0">
                                   {s.correct ? 'Benar' : 'Salah'}
@@ -1771,14 +1775,18 @@ export function RekapAndAnalysisView({
                             {q.matchingStatements.map((ms, mi) => {
                               const opt = q.options.find((o) => o.id === ms.correctOptionId);
                               return (
-                                <div key={ms.id} className="flex flex-wrap items-center gap-2 border-b last:border-b-0 border-emerald-200/70 pb-1 last:pb-0">
+                                <div key={ms.id} className="flex flex-wrap items-start gap-2 border-b last:border-b-0 border-emerald-200/70 pb-1 last:pb-0 min-w-0">
                                   <span className="font-mono font-bold shrink-0">P{mi + 1}.</span>
-                                  <RichQuestionRenderer html={ms.textHtml} className="text-sm sm:text-base text-emerald-950" />
-                                  <span className="font-bold">→</span>
-                                  <RichQuestionRenderer
-                                    html={opt ? opt.textHtml : ms.correctOptionId}
-                                    className="text-sm sm:text-base font-semibold text-emerald-950"
-                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <RichQuestionRenderer html={ms.textHtml} className="text-sm sm:text-base text-emerald-950" />
+                                  </div>
+                                  <span className="font-bold shrink-0">→</span>
+                                  <div className="min-w-0 flex-1">
+                                    <RichQuestionRenderer
+                                      html={opt ? opt.textHtml : ms.correctOptionId}
+                                      className="text-sm sm:text-base font-semibold text-emerald-950"
+                                    />
+                                  </div>
                                 </div>
                               );
                             })}
